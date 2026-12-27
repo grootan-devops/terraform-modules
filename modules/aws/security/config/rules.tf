@@ -116,38 +116,18 @@ resource "aws_config_remediation_configuration" "this" {
   retry_attempt_seconds      = each.value.automatic ? each.value.retry_seconds : null
 
   dynamic "parameter" {
-    for_each = each.value.role_arn[*]
+    for_each = merge(
+      { for role in each.value.role_arn[*] : "AutomationAssumeRole" => { resource = null, value = role, values = null } },
+      { for name in each.value.resource_parameter[*] : name => { resource = "RESOURCE_ID", value = null, values = null } },
+      { for name, value in each.value.parameters : name => { resource = null, value = value, values = null } },
+      { for name, values in each.value.list_parameters : name => { resource = null, value = length(values) == 1 ? values[0] : null, values = length(values) == 1 ? null : values } },
+    )
 
     content {
-      name         = "AutomationAssumeRole"
-      static_value = parameter.value
-    }
-  }
-
-  dynamic "parameter" {
-    for_each = each.value.resource_parameter[*]
-
-    content {
-      name           = parameter.value
-      resource_value = "RESOURCE_ID"
-    }
-  }
-
-  dynamic "parameter" {
-    for_each = each.value.parameters
-
-    content {
-      name         = parameter.key
-      static_value = parameter.value
-    }
-  }
-
-  dynamic "parameter" {
-    for_each = each.value.list_parameters
-
-    content {
-      name          = parameter.key
-      static_values = parameter.value
+      name           = parameter.key
+      resource_value = parameter.value.resource
+      static_value   = parameter.value.value
+      static_values  = parameter.value.values
     }
   }
 
@@ -162,6 +142,11 @@ resource "aws_config_remediation_configuration" "this" {
     precondition {
       condition     = contains(concat(keys(local.catalog_rules), keys(var.rules)), each.key)
       error_message = "remediations has ${each.key}, but this rule is not on. Turn on its service in resources, give the rule its values, or add it to rules."
+    }
+
+    precondition {
+      condition     = length("${local.rendered_name}-${each.key}") <= 64
+      error_message = "The rule ${local.rendered_name}-${each.key} has ${length("${local.rendered_name}-${each.key}")} characters, and the provider takes at most 64 for a repair. Add this check to rules with managed_rule and a short key, and to disabled_rules of its service. Or use a shorter application or name, which makes all rules again."
     }
   }
 }

@@ -16,7 +16,7 @@ resource "aws_bedrockagentcore_policy_engine" "this" {
 resource "aws_bedrockagentcore_policy" "permit" {
   for_each = { for label, kind in local.policy_kinds : label => kind if kind == "permit" }
 
-  name             = each.key
+  name             = local.policy_names[each.key]
   policy_engine_id = aws_bedrockagentcore_policy_engine.this["this"].policy_engine_id
   validation_mode  = local.policy_validation_mode
 
@@ -32,7 +32,7 @@ resource "aws_bedrockagentcore_policy" "permit" {
 resource "aws_bedrockagentcore_policy" "forbid" {
   for_each = { for label, kind in local.policy_kinds : label => kind if kind == "forbid" }
 
-  name             = each.key
+  name             = local.policy_names[each.key]
   policy_engine_id = aws_bedrockagentcore_policy_engine.this["this"].policy_engine_id
   validation_mode  = local.policy_validation_mode
 

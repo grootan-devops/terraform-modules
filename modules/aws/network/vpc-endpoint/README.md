@@ -358,7 +358,7 @@ Checked with `hashicorp/aws` 6.75.0 on 2026-12-23.
 | Public access | None: the interfaces have private addresses. The Instance Connect endpoint is reached through AWS with IAM. |
 | High availability | One interface per subnet. Give subnets in two or more zones. |
 | Secrets | None. |
-| Cost | Nothing without `endpoints`. See [Cost](#cost). |
+| Cost | Nothing without an endpoint. See [Cost](#cost). |
 
 ### Alarms
 
@@ -393,6 +393,7 @@ The role that applies also needs `ec2:DescribeVpcEndpointServices`.
 | Item | Billed |
 | --- | --- |
 | Interface and GatewayLoadBalancer endpoint | Per hour for each zone, and per GB. Cross-Region traffic is extra |
+| OpenSearch and Redshift endpoint | Like an interface endpoint |
 | Resource endpoint | Per hour, and per GB |
 | ServiceNetwork endpoint | No hourly price for the endpoint; the resources in the network per hour, and per GB |
 | Instance Connect endpoint | No charge of its own; data between zones is billed |

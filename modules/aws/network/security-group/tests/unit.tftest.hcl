@@ -188,7 +188,7 @@ run "tags_bad_key" {
   command = plan
 
   variables {
-    tags = { "bad key" = "v" }
+    tags = { "bad*key" = "v" }
   }
 
   expect_failures = [var.tags]

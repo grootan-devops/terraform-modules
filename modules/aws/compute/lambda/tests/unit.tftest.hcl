@@ -1015,6 +1015,11 @@ run "capacity_own" {
     condition     = length(aws_lambda_alias.pipeline) == 0 && output.alias_arn == "arn:aws:lambda:us-east-1:111122223333:function:shop-prod-orders" && output.invoke_arn == "invoke-function" && output.capacity_provider_arn != null
     error_message = "The callers use the wrong ARN."
   }
+
+  assert {
+    condition     = module.capacity_log_group[0].name == "/aws/lambda/capacity-provider/shop-prod-orders"
+    error_message = "Lambda would make the log group of the servers by itself, without the key and an end date."
+  }
 }
 
 run "capacity_auto" {
@@ -1044,7 +1049,7 @@ run "capacity_existing" {
   }
 
   assert {
-    condition     = length(aws_lambda_capacity_provider.this) == 0 && length(module.operator_role) == 0 && local.capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shared" && length(aws_lambda_function_event_invoke_config.this) == 1
+    condition     = length(aws_lambda_capacity_provider.this) == 0 && length(module.operator_role) == 0 && length(module.capacity_log_group) == 0 && local.capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shared" && length(aws_lambda_function_event_invoke_config.this) == 1
     error_message = "The existing capacity provider is not used."
   }
 }
@@ -2019,6 +2024,153 @@ run "capacity_own_terraform" {
   assert {
     condition     = aws_lambda_function.terraform[0].publish_to == "LATEST_PUBLISHED" && aws_lambda_function.terraform[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].capacity_provider_arn == "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shop-prod-orders" && aws_lambda_function.terraform[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].per_execution_environment_max_concurrency == 20 && aws_lambda_function.terraform[0].capacity_provider_config[0].lambda_managed_instances_capacity_provider_config[0].execution_environment_memory_gib_per_vcpu == 4 && aws_lambda_function.terraform[0].accelerator_config[0].accelerator_memory_size == 6
     error_message = "The function does not use the servers."
+  }
+}
+
+run "from_jar" {
+  command   = apply
+  state_key = "from_jar"
+
+  variables {
+    runtime = "java25"
+    handler = "shop.Orders::handleRequest"
+    code    = { file = "tests/orders.jar" }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].filename == "tests/orders.jar"
+    error_message = "A .jar must be possible for Java."
+  }
+}
+
+run "durable_dead_letter_queue" {
+  command   = apply
+  state_key = "durable_dead_letter_queue"
+
+  variables {
+    durable = { execution_timeout = 604800 }
+    async   = { retries = 1, on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:failed" } }
+    alarms  = { create = true }
+  }
+
+  assert {
+    condition     = aws_lambda_function.pipeline[0].dead_letter_config[0].target_arn == "arn:aws:sqs:us-east-1:111122223333:failed" && length(aws_lambda_function_event_invoke_config.this["alias"].destination_config) == 0 && aws_lambda_function_event_invoke_config.this["alias"].maximum_retry_attempts == 1
+    error_message = "A durable function needs a dead-letter queue and no destination."
+  }
+
+  assert {
+    condition     = jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "SendSqs"]).Resource) == jsonencode(["arn:aws:sqs:us-east-1:111122223333:failed"]) && contains([for item in local.statements : try(item.Sid, "-")], "UseTargetKeys")
+    error_message = "The role cannot send to the dead-letter queue."
+  }
+
+  assert {
+    condition     = local.alarms["delivery_failures"].metric_name == "DeadLetterErrors"
+    error_message = "The alarm watches destinations, which a durable function does not have."
+  }
+}
+
+run "durable_dead_letter_topic_terraform" {
+  command   = apply
+  state_key = "durable_dead_letter_topic_terraform"
+
+  variables {
+    code    = { managed_by = "terraform", file = "tests/code.zip" }
+    durable = { execution_timeout = 604800 }
+    async   = { on_failure = { arn = "arn:aws:sns:us-east-1:111122223333:failed" } }
+  }
+
+  assert {
+    condition     = aws_lambda_function.terraform[0].dead_letter_config[0].target_arn == "arn:aws:sns:us-east-1:111122223333:failed"
+    error_message = "The dead-letter queue is missing when Terraform releases the code."
+  }
+}
+
+run "async_without_durable_has_no_dead_letter_queue" {
+  command   = apply
+  state_key = "async_without_durable"
+
+  variables {
+    async = { on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:failed" } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.pipeline[0].dead_letter_config) == 0 && aws_lambda_function_event_invoke_config.this["alias"].destination_config[0].on_failure[0].destination == "arn:aws:sqs:us-east-1:111122223333:failed"
+    error_message = "A normal function must use a destination."
+  }
+}
+
+run "durable_with_a_queue" {
+  command   = apply
+  state_key = "durable_with_a_queue"
+
+  variables {
+    durable       = { execution_timeout = 1800 }
+    function_url  = {}
+    event_sources = { orders = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:orders" } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.this) == 1
+    error_message = "A durable run of 30 minutes must be possible from a queue."
+  }
+}
+
+run "durable_with_a_queue_on_servers" {
+  command   = apply
+  state_key = "durable_with_a_queue_on_servers"
+
+  variables {
+    memory_size       = 2048
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:shared" }
+    durable           = { execution_timeout = 5400 }
+    event_sources     = { orders = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:orders" } }
+  }
+
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.this) == 1
+    error_message = "A durable run of 90 minutes must be possible from a queue on servers."
+  }
+}
+
+run "stream_failures_to_a_bucket" {
+  command   = apply
+  state_key = "stream_failures_to_a_bucket"
+
+  variables {
+    event_sources = { table = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/orders/stream/2026", on_failure = { arn = "arn:aws:s3:::shop-failed" } } }
+    alarms        = { create = true }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["table"].destination_config[0].on_failure[0].destination_arn == "arn:aws:s3:::shop-failed" && jsonencode(one([for item in local.statements : item if try(item.Sid, "-") == "SendS3"]).Resource) == jsonencode(["arn:aws:s3:::shop-failed", "arn:aws:s3:::shop-failed/*"])
+    error_message = "A stream must be able to keep failed records in a bucket."
+  }
+
+  assert {
+    condition     = local.alarms["delivery_failures"].metric_name == "DestinationDeliveryFailures"
+    error_message = "Nobody hears that failed records did not reach the bucket."
+  }
+}
+
+run "kafka_retries" {
+  command   = apply
+  state_key = "kafka_retries"
+
+  variables {
+    event_sources = {
+      own     = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "orders", pollers = { min = 1, max = 5 }, retries = 0, max_age_seconds = 3600, split_on_error = true, partial_failures = true }
+      default = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "prices", pollers = { min = 1, max = 5 } }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["own"].maximum_retry_attempts == 0 && aws_lambda_event_source_mapping.this["own"].maximum_record_age_in_seconds == 3600 && aws_lambda_event_source_mapping.this["own"].bisect_batch_on_function_error == true && jsonencode(aws_lambda_event_source_mapping.this["own"].function_response_types) == jsonencode(["ReportBatchItemFailures"])
+    error_message = "The retries of Kafka are wrong."
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.this["default"].maximum_retry_attempts == -1 && aws_lambda_event_source_mapping.this["default"].maximum_record_age_in_seconds == -1 && local.event_sources["default"].split_on_error == null && !local.event_sources["default"].partial_failures
+    error_message = "Kafka must repeat until the records expire by default."
   }
 }
 
@@ -3049,7 +3201,7 @@ run "wrong_event_sources_18" {
   command = plan
 
   variables {
-    event_sources = { s = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/o/stream/1", on_failure = { arn = "arn:aws:s3:::b" } } }
+    event_sources = { s = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/o/stream/1", on_failure = { arn = "arn:aws:lambda:us-east-1:111122223333:function:f" } } }
   }
 
   expect_failures = [var.event_sources]
@@ -3659,4 +3811,146 @@ run "wrong_scaling_schedule_zero" {
   }
 
   expect_failures = [var.provisioned_scaling]
+}
+
+run "wrong_code_6" {
+  command = plan
+
+  variables {
+    code = { file = "orders-jar" }
+  }
+
+  expect_failures = [var.code]
+}
+
+run "wrong_durable_with_a_queue" {
+  command = plan
+
+  variables {
+    durable       = { execution_timeout = 1801 }
+    event_sources = { orders = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:orders" } }
+  }
+
+  expect_failures = [var.durable]
+}
+
+run "wrong_durable_with_a_queue_on_servers" {
+  command = plan
+
+  variables {
+    memory_size       = 2048
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
+    durable           = { execution_timeout = 5401 }
+    event_sources     = { orders = { type = "sqs", arn = "arn:aws:sqs:us-east-1:111122223333:orders" } }
+  }
+
+  expect_failures = [var.durable]
+}
+
+run "wrong_durable_with_an_address" {
+  command = plan
+
+  variables {
+    durable      = { execution_timeout = 1801 }
+    function_url = {}
+  }
+
+  expect_failures = [var.durable]
+}
+
+run "wrong_durable_with_an_invocation" {
+  command = plan
+
+  variables {
+    durable    = { execution_timeout = 1801 }
+    invocation = {}
+  }
+
+  expect_failures = [var.durable]
+}
+
+run "wrong_durable_source_on_failure" {
+  command = plan
+
+  variables {
+    durable       = { execution_timeout = 60 }
+    event_sources = { table = { type = "dynamodb", arn = "arn:aws:dynamodb:us-east-1:111122223333:table/orders/stream/2026", on_failure = { arn = "arn:aws:sqs:us-east-1:111122223333:failed" } } }
+  }
+
+  expect_failures = [var.durable]
+}
+
+run "wrong_async_durable_on_failure" {
+  command = plan
+
+  variables {
+    durable = { execution_timeout = 60 }
+    async   = { on_failure = { arn = "arn:aws:s3:::shop-failed" } }
+  }
+
+  expect_failures = [var.async]
+}
+
+run "wrong_async_durable_on_success" {
+  command = plan
+
+  variables {
+    durable = { execution_timeout = 60 }
+    async   = { on_success = { arn = "arn:aws:sqs:us-east-1:111122223333:done" } }
+  }
+
+  expect_failures = [var.async]
+}
+
+run "wrong_capacity_provider_runtime" {
+  command = plan
+
+  variables {
+    runtime           = "python3.12"
+    memory_size       = 2048
+    capacity_provider = { arn = "arn:aws:lambda:us-east-1:111122223333:capacity-provider:x" }
+  }
+
+  expect_failures = [var.capacity_provider]
+}
+
+run "wrong_event_sources_max_concurrency" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "sqs", max_concurrency = 1001, arn = "arn:aws:sqs:us-east-1:111122223333:q" } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_kafka_retries_without_pollers" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "t", retries = 3 } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "wrong_event_sources_kafka_parallel" {
+  command = plan
+
+  variables {
+    event_sources = { s = { type = "msk", arn = "arn:aws:kafka:us-east-1:111122223333:cluster/shop/abc-1", topic = "t", pollers = { min = 1, max = 5 }, parallel = 2 } }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "bucket_key_without_bucket_fails" {
+  command = plan
+
+  variables {
+    file_system = { arn = "arn:aws:s3files:us-east-1:111122223333:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0", path = "/mnt/data", bucket_kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/33333333-3333-4333-8333-333333333333" }
+    network     = { subnet_ids = ["subnet-0123456789abcdef0"], security_group_ids = ["sg-0123456789abcdef0"] }
+  }
+
+  expect_failures = [var.file_system]
 }

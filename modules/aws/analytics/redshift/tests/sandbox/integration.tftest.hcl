@@ -1,3 +1,23 @@
+variable "sandbox_subnet_ids" {
+  type = list(string)
+}
+
+variable "sandbox_security_group_id" {
+  type = string
+}
+
+variable "sandbox_secret_arn" {
+  type = string
+}
+
+variable "sandbox_table_arn" {
+  type = string
+}
+
+variable "sandbox_topic_arn" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -274,8 +274,8 @@ variable "services" {
   }
 
   validation {
-    condition     = alltrue([for key, item in var.services : item == null || try(length(item.sources) <= 20 && alltrue([for source in values(item.sources) : length([for used in [length(source.tags) > 0, source.terraform_state_url != null, source.cloudformation_stack_arn != null, source.design_file_url != null, source.eks != null] : used if used]) == 1]), false)])
-    error_message = "services sources: at most 20, each with exactly one of tags, terraform_state_url, cloudformation_stack_arn, eks and design_file_url. Invalid keys: ${join(", ", [for key, item in var.services : key if !(item == null || try(length(item.sources) <= 20 && alltrue([for source in values(item.sources) : length([for used in [length(source.tags) > 0, source.terraform_state_url != null, source.cloudformation_stack_arn != null, source.design_file_url != null, source.eks != null] : used if used]) == 1]), false))])}."
+    condition     = alltrue([for key, item in var.services : item == null || try(alltrue([for source in values(item.sources) : length([for used in [length(source.tags) > 0, source.terraform_state_url != null, source.cloudformation_stack_arn != null, source.design_file_url != null, source.eks != null] : used if used]) == 1]), false)])
+    error_message = "services sources need exactly one of tags, terraform_state_url, cloudformation_stack_arn, eks and design_file_url. Invalid keys: ${join(", ", [for key, item in var.services : key if !(item == null || try(alltrue([for source in values(item.sources) : length([for used in [length(source.tags) > 0, source.terraform_state_url != null, source.cloudformation_stack_arn != null, source.design_file_url != null, source.eks != null] : used if used]) == 1]), false))])}."
   }
 
   validation {

@@ -677,3 +677,99 @@ run "alarms_threshold_fails" {
 
   expect_failures = [var.alarms]
 }
+
+run "disabled_key_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    query_logs  = { create = true, vpc_ids = { hub = "vpc-0123456789abcdef0" } }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = false, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Disabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_of_aws_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    query_logs  = { create = true, vpc_ids = { hub = "vpc-0123456789abcdef0" } }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = true, key_manager = "AWS", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_spec_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    query_logs  = { create = true, vpc_ids = { hub = "vpc-0123456789abcdef0" } }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = true, key_manager = "CUSTOMER", key_spec = "RSA_2048", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_usage_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    query_logs  = { create = true, vpc_ids = { hub = "vpc-0123456789abcdef0" } }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "SIGN_VERIFY" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_of_another_account_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    query_logs  = { create = true, vpc_ids = { hub = "vpc-0123456789abcdef0" } }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "444455556666", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_of_another_region_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    query_logs  = { create = true, vpc_ids = { hub = "vpc-0123456789abcdef0" } }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:us-west-2:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}

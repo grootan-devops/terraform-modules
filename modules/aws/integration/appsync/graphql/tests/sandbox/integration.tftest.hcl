@@ -142,6 +142,11 @@ run "less" {
     condition     = output.id == run.full.id && length(aws_appsync_function.this) == 1 && length(output.data_source_role_arns) == 0
     error_message = "A function, data sources, logs and metrics must go in one step, and the API must stay."
   }
+
+  assert {
+    condition     = length(aws_appsync_graphql_api.this.enhanced_metrics_config) == 0 && length(aws_appsync_graphql_api.this.log_config) == 0 && !aws_appsync_graphql_api.this.xray_enabled
+    error_message = "AWS must have turned off the metrics, logs and traces."
+  }
 }
 
 run "no_change" {
@@ -172,8 +177,8 @@ run "no_change" {
   }
 
   assert {
-    condition     = length(aws_appsync_graphql_api.this.enhanced_metrics_config) == 0 && length(aws_appsync_graphql_api.this.log_config) == 0 && !aws_appsync_graphql_api.this.xray_enabled
-    error_message = "AWS must have turned off the metrics, logs and traces."
+    condition     = output.id == run.less.id
+    error_message = "A second plan must keep the API."
   }
 }
 

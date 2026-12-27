@@ -78,7 +78,7 @@ For `licenses`:
 
 | Rule | Value | Core | Instance | Socket | vCPU |
 | --- | --- | --- | --- | --- | --- |
-| `allowedTenancy` | `EC2-Default`, `EC2-DedicatedInstance`, `EC2-DedicatedHost`, or several with a comma | Yes | Yes | Yes | Yes |
+| `allowedTenancy` | `EC2-Default`, `EC2-DedicatedInstance`, `EC2-DedicatedHost`, or several with a comma | Only `EC2-DedicatedHost` | Yes | Only `EC2-DedicatedHost` | Yes |
 | `includedStoppedInstances` | `True` counts stopped servers too | Yes | Yes | Yes | Yes |
 | `licenseAffinityToHost` | Days that a license stays on a host, 1 to 180 | Yes | No | Yes | No |
 | `honorVcpuOptimization` | `True` counts only the vCPUs that you turned on | No | No | No | Yes |
@@ -87,6 +87,9 @@ For `licenses`:
 | `minimumVcpus`, `maximumVcpus` | 1 to 10000 | No | Yes | No | Yes |
 
 **AWS does not check your contract.** You are responsible that the rules fit it.
+
+Not confirmed: the user guide of AWS also names the rules for cores and sockets for `Instance`, the description of its API does not. The
+module refuses them.
 
 ### Accounts and Regions
 
@@ -210,6 +213,7 @@ second account gets too. All IDs are placeholders.
 | --- | --- |
 | `counting_type`, `rules` | **Replaces the license.** AWS refuses it while a resource uses it: remove `resource_arns` first |
 | `count`, `hard_limit`, `description`, the name | In place |
+| `count` taken out | AWS keeps the old number, and each plan wants to remove it again. `terraform apply -replace=...` makes the license new |
 | `license_arn` or `share_with` of a grant | Replaces the grant. The other account must accept again |
 | A label | Replaces that entry |
 
@@ -259,7 +263,8 @@ topic; without an entry there are none.
 
 ### Sandbox test
 
-`tests/sandbox` creates a license of each counting type with rules, and three alarms. How to run it:
+`tests/sandbox` creates a license of each counting type with rules, and three alarms, then applies the same again, which must change
+nothing. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It costs a few cents for the alarms, leaves nothing behind and works in any Region.

@@ -15,7 +15,7 @@ resource "aws_backup_plan" "this" {
       start_window                 = rule.value.start_within_minutes
       completion_window            = rule.value.finish_within_minutes
       enable_continuous_backup     = rule.value.continuous
-      recovery_point_tags          = merge(rule.value.tags, local.tags)
+      recovery_point_tags          = merge(rule.value.tags, local.governance_tags)
 
       lifecycle {
         delete_after                              = rule.value.keep_days

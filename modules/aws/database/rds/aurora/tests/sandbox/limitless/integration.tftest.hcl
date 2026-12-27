@@ -115,7 +115,7 @@ run "limitless_no_change" {
 
   assert {
     condition     = output.resource_id == run.limitless.resource_id
-    error_message = "A second plan must be empty."
+    error_message = "A second plan must keep the cluster."
   }
 }
 

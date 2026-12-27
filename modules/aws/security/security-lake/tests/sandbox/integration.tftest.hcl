@@ -109,7 +109,7 @@ run "subscribers" {
         principal    = split(":", run.setup_kms.arn)[4]
         external_id  = "sl-sbx-web"
         sources      = ["SH_FINDINGS"]
-        notification = { endpoint = "https://example.com/new-files" }
+        notification = { https = { endpoint = "https://example.com/new-files" } }
       }
     }
   }

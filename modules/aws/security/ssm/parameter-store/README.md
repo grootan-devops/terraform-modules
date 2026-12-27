@@ -340,6 +340,7 @@ After the apply, [store the three secrets and the one of batch](#store-a-secret)
 | --- | --- |
 | `application`, `environment`, `name`, or a key of the maps | **Deletes the parameters and makes new ones. The values of secrets are lost** |
 | `value`, `values`, `description`, `allowed_pattern` of a setting | In place, a new version |
+| `value` to `values`, or back | The apply fails, because AWS cannot change the type. Remove the entry, apply, and add it again |
 | `tier` of a setting from Advanced to Standard | Deleted and made again. With `policies` or a new data type the apply fails: remove the entry, apply, add it again |
 | `tier` of a secret | Nothing, see [above](#is-the-value-really-not-in-the-state) |
 | `data_type` to or from `aws:ec2:image` | Deleted and made again |
@@ -361,6 +362,7 @@ After the apply, [store the three secrets and the one of batch](#store-a-secret)
 | You see | Cause | Do |
 | --- | --- | --- |
 | `ParameterAlreadyExists` | Somebody made this name by hand, or it moved between the two resource types | Delete it, wait 30 seconds, apply again |
+| `HierarchyTypeMismatchException` | A setting changed from `value` to `values`, or back | Remove the entry, apply, and add it again |
 | `ValidationException` about the value of a secret | You changed `description` or the key in the code only | [By hand first](#is-the-value-really-not-in-the-state) |
 | `ParameterPatternMismatchException`, or a wrong data type | The value does not fit `allowed_pattern` or `data_type` | Fix the value |
 | An app reads `placeholder: store ...` | Nobody stored the value yet | [Store a secret](#store-a-secret) |

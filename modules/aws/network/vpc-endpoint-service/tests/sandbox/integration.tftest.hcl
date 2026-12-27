@@ -1,3 +1,11 @@
+variable "sandbox_zone" {
+  type = string
+}
+
+variable "sandbox_other_region" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -25,35 +33,17 @@ run "setup_nlb" {
   state_key = "nlb"
 
   module {
-    source = "../nlb"
+    source = "../load-balancer"
   }
 
   variables {
-    name = "api"
-
-    network = {
-      vpc_id     = run.setup_vpc.id
-      subnet_ids = run.setup_vpc.subnet_ids["private"]
-    }
-
-    ha = { multi_az = false }
-
-    security_group = {
-      enforce_inbound_rules_on_private_link_traffic = false
-      egress = {
-        targets = { ip_protocol = "tcp", from_port = 8443, to_port = 8443, cidr_ipv4 = "10.93.0.0/16" }
-      }
-    }
-
-    target_groups = {
-      app = { protocol = "TCP", port = 8443, target_type = "ip" }
-    }
-
-    listeners = {
-      api = { port = 443, protocol = "TCP", default_action = { target_groups = { app = {} } } }
-    }
-
-    access_logs = { enabled = false }
+    name                = "api"
+    type                = "network"
+    vpc_id              = run.setup_vpc.id
+    subnet_ids          = run.setup_vpc.subnet_ids["private"]
+    deletion_protection = false
+    target_groups       = { app = { port = 8443 } }
+    listeners           = { api = { port = 443, forward_to = "app" } }
   }
 }
 

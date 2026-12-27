@@ -124,7 +124,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | `secrets` | None | Variable to the ARN of a Secrets Manager secret or SSM parameter. `:<json key>::` at the end of a secret takes one field |
 | `secrets_kms_key_arns` | None | Keys of these secrets, when they are not `kms_key_arn` |
 | `read_only` | `true` | The container cannot change its own disk. Mount a volume where it writes, such as `/tmp` |
-| `volumes`, `mounts` | None | `volumes = { tmp = {} }` and `mounts = { tmp = { path = "/tmp" } }` for a folder that the app may write. See [Volumes](#volumes) |
+| `volumes`, `mounts` | None | `volumes = { tmp = {} }` and `mounts = { tmp = { path = "/tmp" } }` for a folder that the app may write. **It belongs to root**, see [Volumes](#volumes) |
 | `health_check` | None | `command`, `interval_seconds = 30`, `timeout_seconds = 5`, `retries = 3`, `start_period_seconds = 30` |
 | `stop_timeout_seconds` | 30, from AWS | Time to finish work after the stop signal, at most 120 on Fargate. **Take 120 on Spot** |
 | `limits`, `gpus` | None | Such as `nofile = { soft, hard }`. GPUs only on servers |
@@ -184,7 +184,8 @@ Each service stands alone: adding, changing or removing one does not touch the o
 - `expression` has [six fields](https://docs.aws.amazon.com/autoscaling/application/userguide/scheduled-scaling-using-cron-expressions.html), such as `cron(0 7 ? * MON-FRI *)`.
 - `queue` needs `cluster.container_insights = "basic"` or `"enhanced"`, which is paid: AWS counts the running copies only there. With `existing_cluster` the module cannot check it.
 - **`min = 0` stops the app** until messages arrive or a schedule starts it. It needs `queue` or `schedules`, because a stopped app has no CPU number. Use only `queue` then: `cpu` could keep one copy running. That AWS starts the first copy from the queue is tested in the sandbox test, not confirmed yet.
-- **AWS does not look what a copy is doing when it removes one.** The copy gets the stop signal, and is killed after `stop_timeout_seconds`, at most 120. A job that takes longer starts again from the beginning. Let the app [protect itself](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html) while it works, or use `compute/batch`: without `spot` it lets every job end.
+- After six quiet hours the first copy can start up to 15 minutes late, because [SQS sends its numbers late then](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/monitoring-using-cloudwatch.html). Take `min = 1` when this is too long.
+- **AWS does not look what a copy is doing when it removes one.** The copy gets the stop signal, and is killed after `stop_timeout_seconds`: at most 120 on Fargate, up to 86400 (24 hours) on managed servers. A job that takes longer starts again from the beginning. Let the app [protect itself](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-scale-in-protection.html) while it works, or use `compute/batch`: without `spot` it lets every job end.
 - During a release AWS adds copies, but removes none.
 - AWS makes its own CloudWatch alarms for these rules. Do not change them.
 
@@ -241,7 +242,7 @@ aws ecs update-service --cluster shop-prod-main --service shop-prod-main-web --t
 - **From `rolling` to another type:** first add `release` in `load_balancers` and apply, then change `type`. Leave `release` in `load_balancers` when you go back to `rolling`: users may be on the other target group.
 - `min_healthy` (100) and `max_healthy` (200) are only for `rolling`. On own servers without room for more copies, take `min_healthy = 50, max_healthy = 100`.
 - **A release fails** when copies do not start or get healthy, or when an alarm in `alarm_names` fires. With `auto_rollback` (on) AWS goes back. Terraform does not see it unless `wait_until_done = true`: the apply then waits and fails too. The next plan shows the new version again.
-- An alarm that fires already when the release starts is ignored for this release.
+- **When one of the alarms fires already at the start of a release, AWS watches none of them during this release.**
 - The first version has nothing to go back to: AWS stops trying, and the service stays without copies.
 - Every change of the service itself, also a small one such as `health_check_grace_seconds`, starts new copies of the same version. Only `copies`, `scaling` and `tags` do not.
 
@@ -265,6 +266,9 @@ aws ecs update-service --cluster shop-prod-main --service shop-prod-main-web --t
 | `{ files = { efs = { file_system_arn, access_point_arn } } }` | **Yes** | By all copies | Uploads. From [`storage/efs`](../../storage/efs/README.md) |
 | `{ docs = { s3_files = { file_system_arn, access_point_arn } } }` | **Yes, in your bucket** | By all copies, and by everything that uses the bucket | Files that other systems bring or read through S3. From [`storage/s3/files`](../../storage/s3/files/README.md) |
 | `{ index = { ebs = { size_gib } } }` | **No: AWS deletes it with the copy** | No | Much or fast space for one copy. Also `snapshot_id`, `type = "gp3"`, `iops`, `throughput`, `file_system = "xfs"` |
+
+**A folder without EFS or S3 belongs to root.** When your image runs as another user, [prepare the folder in the Dockerfile](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/bind-mounts.html), and mount this path:
+`RUN mkdir -p /app/tmp && chown node /app/tmp`, then `VOLUME ["/app/tmp"]`.
 
 A mount with `read_only = true` also takes the right to write away. The security group of EFS or S3 Files must allow port 2049 from the app.
 For fast reads of big files directly from the bucket, add `reader_policy_json` of `storage/s3/files` to `inline_policies`.
@@ -312,6 +316,7 @@ Only containers with `read_only = false` can be opened, because AWS writes files
 
 ### Managed servers
 
+- **AWS takes [a fee for each server](https://aws.amazon.com/ecs/managed-instances/pricing/)** on top of the EC2 price. It does not get smaller with Spot or a Savings Plan.
 - **Say nothing, and AWS picks** the cheapest type that fits the CPU, memory and architecture of each app. Limit it only when you must.
 - With `vcpus`, `memory_gib` or `gpus`, only current types are used. With `instance_types`, exactly these, also small ones such as `t4g`.
 - Changed limits, disk, subnets and security groups count for new servers. For a larger change add a new label, move the services, then remove the old one.
@@ -481,7 +486,7 @@ service_principals = {
 | Public access | None. `network.public_ip = true` of a service gives its copies a public address. |
 | High availability | Two copies in two zones, and AWS keeps them balanced. `one_zone = true` allows one zone. |
 | Secrets | Only ARNs, and none is created. A copy gets the value when it starts: **after a change of the secret start a new release.** |
-| Cost | The cluster is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while copies run, twice as much during a release. Container Insights and alarms cost extra. |
+| Cost | The cluster is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while copies run, twice as much during a release. Managed servers cost [a fee of AWS](https://aws.amazon.com/ecs/managed-instances/pricing/) on top. Container Insights and alarms cost extra. |
 
 ### Alarms
 
@@ -546,6 +551,7 @@ The topic must allow `events.amazonaws.com`. With `services` an alert has only e
 | `exec format error` | Image and `architecture` do not match | Build the image for `arm64`, or set `x86_64` |
 | The plan names the zone `use1-az3` and stops, or copies with an EBS volume do not start there | [Fargate has no ARM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html) and no EBS volumes there. Its letter, such as `us-east-1c`, differs in every account | Subnets in other zones of `us-east-1`, or `x86_64` |
 | `Read-only file system` | The app writes outside its volumes | A volume and a mount for this folder |
+| `Permission denied` in a mounted folder | The folder belongs to root, and the image runs as another user | Prepare the folder in the image, see [Volumes](#volumes) |
 | Copies stop shortly after the start | The health check of the load balancer fails | Raise `health_check_grace_seconds`; look at path and security group |
 | `You've reached the limit on the number of vCPUs` | New accounts have only 6 vCPUs on Fargate | Raise the quota |
 | `is not associated with either productionListenerRule or testListenerRule` | The rule does not forward to both target groups | `forward_weights` with both, and `ecs_release = true` |

@@ -12,6 +12,21 @@ module "operator_role" {
   managed_policy_arns      = ["${local.aws_policy}/AWSLambdaManagedEC2ResourceOperator"]
 }
 
+module "capacity_log_group" {
+  source = "../../observability/cloudwatch/log-group"
+  count  = var.capacity_provider == null ? 0 : var.capacity_provider.create == null ? 0 : 1
+
+  application       = var.application
+  environment       = var.environment
+  name              = "${var.name}-lambda-servers"
+  tags              = var.tags
+  log_group_name    = "/aws/lambda/capacity-provider/${local.name}"
+  encryption        = var.encryption
+  kms_key_arn       = local.kms_key_arn
+  retention_in_days = var.logs.retention_in_days
+  log_group_class   = var.logs.infrequent ? "INFREQUENT_ACCESS" : "STANDARD"
+}
+
 resource "aws_lambda_capacity_provider" "this" {
   count = var.capacity_provider == null ? 0 : var.capacity_provider.create == null ? 0 : 1
 
@@ -43,7 +58,7 @@ resource "aws_lambda_capacity_provider" "this" {
     security_group_ids = var.capacity_provider.create.security_group_ids
   }
 
-  depends_on = [module.operator_role]
+  depends_on = [module.operator_role, module.capacity_log_group]
 }
 
 resource "aws_lambda_function_scaling_config" "this" {

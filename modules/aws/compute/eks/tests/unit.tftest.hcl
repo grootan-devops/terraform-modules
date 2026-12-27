@@ -359,8 +359,13 @@ run "defaults" {
   }
 
   assert {
-    condition     = jsondecode(local.addon_policy_documents.ebs).Statement[0].Resource[0] == var.kms_key_arn
-    error_message = "The disk driver must use the key."
+    condition     = jsondecode(local.addon_policy_documents.ebs).Statement == [{ Sid = "UseDiskKeys", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"], Resource = [var.kms_key_arn] }, { Sid = "LetDisksUseKeys", Effect = "Allow", Action = ["kms:CreateGrant"], Resource = [var.kms_key_arn], Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } } }]
+    error_message = "The disk driver must use the key, and may make grants only for AWS services."
+  }
+
+  assert {
+    condition     = jsonencode(local.cluster_policies) == jsonencode(["arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"])
+    error_message = "Without Windows the cluster role needs one policy."
   }
 
   assert {
@@ -479,7 +484,7 @@ run "everything" {
     zonal_shift              = true
     session_manager          = false
     deletion_protection      = false
-    control_plane            = { tier = "tier-xl", event_ttl = "30m", node_ports = { from = 30000, to = 31000 }, finished_pods = 500, pack_nodes = true }
+    control_plane            = { tier = "tier-xl", event_ttl = "30m", node_ports = { from = 30000, to = 31000 }, finished_pods = 10000, pack_nodes = true }
     api                      = { from_cidrs = { vpn = "10.200.0.0/16" }, from_security_groups = { pipeline = "sg-0a1b2c3d4e5f60002" }, public = true, public_cidrs = ["203.0.113.0/24"] }
     logs                     = { create = true, types = ["audit"], retention_in_days = 30 }
     node_role                = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"] }
@@ -550,7 +555,7 @@ run "everything" {
   }
 
   assert {
-    condition     = aws_eks_cluster.this.kube_api_server_config[0].event_ttl == "30m" && aws_eks_cluster.this.kube_api_server_config[0].service_node_port_range[0].max_port == 31000 && aws_eks_cluster.this.kube_controller_manager_config[0].pod_gc_controller_config[0].terminated_pod_gc_threshold == 500 && aws_eks_cluster.this.kube_scheduler_config[0].node_resources_fit[0].scoring_strategy[0].type == "MostAllocated"
+    condition     = aws_eks_cluster.this.kube_api_server_config[0].event_ttl == "30m" && aws_eks_cluster.this.kube_api_server_config[0].service_node_port_range[0].max_port == 31000 && aws_eks_cluster.this.kube_controller_manager_config[0].pod_gc_controller_config[0].terminated_pod_gc_threshold == 10000 && aws_eks_cluster.this.kube_scheduler_config[0].node_resources_fit[0].scoring_strategy[0].type == "MostAllocated"
     error_message = "The control plane settings must reach the cluster."
   }
 
@@ -592,6 +597,11 @@ run "everything" {
   assert {
     condition     = aws_launch_template.node["own"].image_id == "ami-0aaaaaaaaaaaaaaa1" && aws_launch_template.node["own"].block_device_mappings[0].device_name == "/dev/sda1" && aws_launch_template.node["own"].block_device_mappings[0].ebs[0].encrypted == "true" && aws_launch_template.node["windows"].block_device_mappings[0].device_name == "/dev/sda1" && aws_eks_node_group.this["windows"].release_version == "1.36-2026.12.01"
     error_message = "Own images and Windows must work."
+  }
+
+  assert {
+    condition     = jsonencode(local.cluster_policies) == jsonencode(["arn:aws:iam::aws:policy/AmazonEKSClusterPolicy", "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"])
+    error_message = "With Windows the cluster role must give addresses to the pods."
   }
 
   assert {
@@ -684,6 +694,105 @@ run "aws_key_and_ipv6" {
   assert {
     condition     = length(module.node_role) == 0 && aws_eks_node_group.this["main"].node_role_arn == "arn:aws:iam::111122223333:role/nodes"
     error_message = "The own role of the nodes must be used."
+  }
+}
+
+run "large_tier_has_a_larger_database" {
+  state_key = "limits"
+  command   = plan
+
+  variables {
+    control_plane = { tier = "tier-4xl" }
+    alarms        = { create = true }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = local.alarms["database_size"].threshold == 18000000000
+    error_message = "From 1.34 on the database of this tier holds 24 GB."
+  }
+}
+
+run "large_tier_of_an_older_version" {
+  state_key = "limits"
+  command   = plan
+
+  variables {
+    kubernetes_version = "1.33"
+    control_plane      = { tier = "tier-8xl" }
+    alarms             = { create = true }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = local.alarms["database_size"].threshold == 12000000000
+    error_message = "Before 1.34 the database of every tier holds 16 GB."
+  }
+}
+
+run "default_of_finished_pods" {
+  state_key = "limits"
+  command   = plan
+
+  variables {
+    control_plane = { finished_pods = 12500 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = aws_eks_cluster.this.kube_controller_manager_config[0].pod_gc_controller_config[0].terminated_pod_gc_threshold == 12500
+    error_message = "The default must be possible with every tier, to go back to standard."
+  }
+}
+
+run "fast_disk" {
+  state_key = "limits"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], disk = { size = 20, iops = 8000, throughput = 2000 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = aws_launch_template.node["main"].block_device_mappings[0].ebs[0].throughput == 2000
+    error_message = "The fastest disk of AWS must be possible."
   }
 }
 
@@ -1200,6 +1309,48 @@ run "refuses_bad_finished_pods" {
   expect_failures = [var.control_plane]
 }
 
+run "refuses_too_few_finished_pods" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    control_plane = { tier = "tier-xl", finished_pods = 1000 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.control_plane]
+}
+
+run "refuses_finished_pods_with_the_standard_tier" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    control_plane = { finished_pods = 11000 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.control_plane]
+}
+
 run "refuses_bad_log_type" {
   state_key = "refuse"
   command   = plan
@@ -1515,6 +1666,48 @@ run "refuses_old_disk" {
   expect_failures = [var.node_groups]
 }
 
+run "refuses_throughput_above_a_quarter_of_iops" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], disk = { throughput = 1000 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_too_many_iops_for_the_size" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], disk = { size = 20, iops = 12000 } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
 run "refuses_disk_key_without_customer_key" {
   state_key = "refuse"
   command   = plan
@@ -1584,6 +1777,69 @@ run "refuses_warm_pool_with_spot" {
 
   variables {
     node_groups = { main = { instance_types = ["m7g.large"], spot = true, warm_pool = {} } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_warm_pool_with_own_image" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], image_id = "ami-0aaaaaaaaaaaaaaa1", user_data = "join", warm_pool = {} } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_hibernated_bottlerocket" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], ami_type = "BOTTLEROCKET_ARM_64", warm_pool = { state = "HIBERNATED" } } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [var.node_groups]
+}
+
+run "refuses_reused_bottlerocket" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], ami_type = "BOTTLEROCKET_ARM_64", warm_pool = { reuse = true } } }
   }
 
   override_data {

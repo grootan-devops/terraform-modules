@@ -118,7 +118,7 @@ Secrets Manager uses the key with the rights of the caller, so the key needs no 
 | --- | --- |
 | A reader | `kms:Decrypt` |
 | Who stores a value, and the role of the rotation function | `kms:GenerateDataKey`, `kms:Decrypt` |
-| The role that runs Terraform | `kms:DescribeKey`. With `replicas` or a new key also `kms:Decrypt`, `kms:Encrypt` and `kms:GenerateDataKey` |
+| The role that runs Terraform | `kms:DescribeKey`, `kms:Decrypt` and `kms:GenerateDataKey`. With `replicas` also `kms:Encrypt` |
 
 The condition `kms:EncryptionContext:SecretARN` limits a right to one secret, as both policy outputs do. In a key policy use the
 name with `*` at the end, as in the [complete example](examples/main.tf): the real ARN would be a circle.
@@ -131,7 +131,7 @@ The Lambda function is yours: it makes a new value and changes it in the databas
 | --- | --- |
 | `lambda_arn` | Function in the same account and Region, with or without an alias |
 | `every_days` or `schedule` | 1 to 1000 days, or `rate(...)` or `cron(...)` in UTC. AWS allows a rotation every 4 hours at most |
-| `window_hours` | AWS starts somewhere in this time after the start of the schedule |
+| `window_hours` | AWS starts somewhere in this time after the start of the schedule. It must end before midnight UTC |
 | `rotate_immediately` | `false`: AWS only tests the function at apply. `true`: the value also changes at apply |
 
 - **Store a value first.** Most functions read the current value and fail on an empty secret.

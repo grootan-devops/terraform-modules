@@ -238,7 +238,10 @@ table buckets of the account and Region, also old ones, then appear in Athena, R
 - **The trust policy** also has `sts:SetSourceIdentity` and `sts:SetContext`, as AWS lists them, so users of IAM Identity Center work too.
 - A key policy that does not leave access to IAM must name `lake_formation_role_arn`.
 - **The catalog exists already** if somebody enabled the integration in the S3 console. Import it, or the apply fails:
-  `terraform import 'module.s3_account_settings.aws_glue_catalog.s3_tables[0]' s3tablescatalog`.
+  `terraform import 'module.s3_account_settings.aws_glue_catalog.s3_tables[0]' s3tablescatalog`. First set
+  `external_engine_access` (the steps of AWS turn it on) and `lake_formation.create` as the catalog has them. Otherwise
+  the next apply replaces it: queries stop for a moment, and Lake Formation grants on it are lost. Its description stays
+  as it is (`ignore_changes`).
 - The Terraform role also needs `glue:CreateCatalog` and `glue:PassConnection`.
 
 ### S3 Access Grants
@@ -388,7 +391,7 @@ The module has several main resources and some calls create none of them, so the
 | --- | --- | --- |
 | Access denied on the public access block | An `S3_POLICY` of the organization forces it | Set `null` and `terraform state rm` |
 | A bucket policy is refused, or a website returns access denied | The block | See [Block Public Access](#block-public-access) |
-| The catalog already exists | The console integration | Import it |
+| The catalog already exists | The console integration | Import it, see [S3 Tables catalog](#s3-tables-catalog) |
 | The block changes back and forth | Two calls manage it | Set `null` in all but one |
 | No export file | Missing bucket or key statement, or the first 48 hours | See [Export bucket and key](#export-bucket-and-key) |
 | Lake Formation refuses the role on the first apply | IAM was not ready yet | Apply again |

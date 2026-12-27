@@ -633,7 +633,7 @@ run "tags_bad_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]

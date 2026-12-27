@@ -29,7 +29,10 @@ run "setup_kms" {
       s3vectors-indexing = {
         principals = { Service = ["indexing.s3vectors.amazonaws.com"] }
         actions    = ["kms:Decrypt"]
-        conditions = [{ test = "ForAnyValue:StringEquals", variable = "kms:EncryptionContextKeys", values = ["aws:s3vectors:arn", "aws:s3vectors:resource-id"] }]
+        conditions = [
+          { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:s3vectors:eu-central-1:*:bucket/knowledge-sbx-*"] },
+          { test = "ForAnyValue:StringEquals", variable = "kms:EncryptionContextKeys", values = ["aws:s3vectors:arn", "aws:s3vectors:resource-id"] },
+        ]
       }
     }
   }

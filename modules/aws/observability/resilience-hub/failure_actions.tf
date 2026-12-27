@@ -27,6 +27,15 @@ locals {
       permissions = ["PauseTables", "InjectTableErrors"]
     }
 
+    "aws:dsql:cluster-connection-failure" = {
+      target      = "Clusters"
+      type        = "aws:dsql:cluster"
+      choose_by   = "any"
+      required    = ["duration", "percentage"]
+      optional    = []
+      permissions = ["InjectDsqlErrors", "DescribeDsqlClusters"]
+    }
+
     "aws:ebs:pause-volume-io" = {
       target      = "Volumes"
       type        = "aws:ec2:ebs-volume"
@@ -420,7 +429,7 @@ locals {
       choose_by   = "any"
       required    = ["documentArn", "duration"]
       optional    = ["documentVersion", "documentParameters"]
-      permissions = ["SendCommands", "ControlCommands"]
+      permissions = ["SendCommands", "ControlCommands", "DescribeInstances", "DescribeSubnets"]
     }
 
     "aws:ssm:start-automation-execution" = {

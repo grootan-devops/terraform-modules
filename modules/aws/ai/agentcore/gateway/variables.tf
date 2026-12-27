@@ -505,7 +505,7 @@ variable "policies" {
 
   validation {
     condition     = alltrue([for label in keys(var.policies) : can(regex("^[A-Za-z][A-Za-z0-9_]{0,47}$", label))])
-    error_message = "policies labels are the names in AWS: a letter first, then letters, digits and _, at most 48. Invalid: ${join(", ", [for label in keys(var.policies) : label if !can(regex("^[A-Za-z][A-Za-z0-9_]{0,47}$", label))])}."
+    error_message = "policies labels are part of the names in AWS: a letter first, then letters, digits and _, at most 48. Invalid: ${join(", ", [for label in keys(var.policies) : label if !can(regex("^[A-Za-z][A-Za-z0-9_]{0,47}$", label))])}."
   }
 
   validation {

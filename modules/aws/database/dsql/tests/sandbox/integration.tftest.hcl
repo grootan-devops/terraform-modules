@@ -83,7 +83,7 @@ run "no_change" {
 
   assert {
     condition     = output.arn == run.customer_key.arn && output.private_endpoint == run.customer_key.private_endpoint
-    error_message = "A second plan must not change the cluster."
+    error_message = "A second plan must keep the cluster."
   }
 }
 
@@ -154,7 +154,7 @@ run "two_regions_no_change" {
 
   assert {
     condition     = output.arns == run.two_regions.arns
-    error_message = "A second plan must not change the clusters."
+    error_message = "A second plan must keep both clusters."
   }
 }
 

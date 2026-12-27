@@ -23,9 +23,9 @@ output "endpoint" {
 }
 
 output "dashboard_url" {
-  description = "Address of the dashboards. In a VPC it opens only from networks that the security groups let in."
+  description = "Address of the dashboards. In a VPC it opens only from networks that the security groups let in. With saml it is never the dualstack address, because SAML does not work there."
   type        = string
-  value       = "https://${var.custom_domain != null ? "${var.custom_domain.name}/_dashboards" : var.ip_type == "dualstack" ? aws_opensearch_domain.this.dashboard_endpoint_v2 : aws_opensearch_domain.this.dashboard_endpoint}"
+  value       = "https://${var.custom_domain != null ? "${var.custom_domain.name}/_dashboards" : var.ip_type == "dualstack" && var.saml == null ? aws_opensearch_domain.this.dashboard_endpoint_v2 : aws_opensearch_domain.this.dashboard_endpoint}"
 }
 
 output "reader_policy_json" {

@@ -241,7 +241,7 @@ variable "functions" {
 }
 
 variable "skills" {
-  description = "Skills of a harness: folders with a SKILL.md. aws: patterns of skills of AWS. s3: a bucket and a prefix that ends with /. git: an https repository, with a token from api_keys if it is private. paths: folders in your own image."
+  description = "Skills of a harness: folders with a SKILL.md. aws: patterns of skills of AWS. s3: a bucket and a prefix that ends with /. git: an https repository, with a token from api_keys if it is private. paths: folders in your image, or made with InvokeAgentRuntimeCommand before the first call of a session."
   type = object({
     aws   = optional(set(string), [])
     s3    = optional(map(object({ bucket = string, prefix = string, kms_key_arn = optional(string) })), {})
@@ -266,8 +266,8 @@ variable "skills" {
   }
 
   validation {
-    condition     = var.skills == null ? true : alltrue([for path in var.skills.aws : can(regex("^[^/]", path)) && !strcontains(path, "..")]) && (length(var.skills.paths) == 0 || var.container != null)
-    error_message = "skills.aws takes patterns such as core-skills/*, without a leading / and without \"..\". skills.paths needs container, because the folders are in your image."
+    condition     = var.skills == null ? true : alltrue([for path in var.skills.aws : can(regex("^[^/]", path)) && !strcontains(path, "..")])
+    error_message = "skills.aws takes patterns such as core-skills/*, without a leading / and without \"..\"."
   }
 }
 
@@ -279,8 +279,8 @@ variable "container" {
   default = null
 
   validation {
-    condition     = var.container == null ? true : can(regex("^([0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?|public\\.ecr\\.aws)/[a-z0-9][a-z0-9._/-]*(:[^:@]{1,300}|@sha256:[0-9a-f]{64})$", var.container.image_uri))
-    error_message = "container.image_uri must be an image in ECR or public.ecr.aws, with a tag or digest. Got \"${try(var.container.image_uri, "")}\"."
+    condition     = var.container == null ? true : can(regex("^([0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?|public\\.ecr\\.aws)/[a-z0-9][a-z0-9._/-]*(:[^:@]{1,300}(@sha256:[0-9a-f]{64})?|@sha256:[0-9a-f]{64})$", var.container.image_uri))
+    error_message = "container.image_uri must be an image in ECR or public.ecr.aws, with a tag, a digest or both. Got \"${try(var.container.image_uri, "")}\"."
   }
 }
 
@@ -300,8 +300,8 @@ variable "runtime" {
   }
 
   validation {
-    condition     = try(var.runtime.image_uri, null) == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?/[a-z0-9][a-z0-9._/-]*(:[^:@]{1,300}|@sha256:[0-9a-f]{64})$", var.runtime.image_uri))
-    error_message = "runtime.image_uri must be an image in a private ECR repository, with a tag or digest. Got \"${try(coalesce(var.runtime.image_uri), "")}\"."
+    condition     = try(var.runtime.image_uri, null) == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?/[a-z0-9][a-z0-9._/-]*(:[^:@]{1,300}(@sha256:[0-9a-f]{64})?|@sha256:[0-9a-f]{64})$", var.runtime.image_uri))
+    error_message = "runtime.image_uri must be an image in a private ECR repository, with a tag, a digest or both. Got \"${try(coalesce(var.runtime.image_uri), "")}\"."
   }
 
   validation {
@@ -318,21 +318,21 @@ variable "runtime" {
     condition = var.runtime == null ? true : length(var.runtime.request_headers) <= 20 && alltrue([
       for header in var.runtime.request_headers : can(regex("^[a-zA-Z0-9_-]{1,256}$", header)) && !startswith(lower(header), "x-amz-")
       && (!startswith(lower(header), "x-amzn-") || startswith(lower(header), "x-amzn-bedrock-agentcore-runtime-custom-"))
-      && (lower(header) != "authorization" || var.jwt != null)
+      && (lower(header) != "authorization" || var.jwt != null) && !contains(local.restricted_headers, lower(header))
     ])
-    error_message = "runtime.request_headers takes at most 20 names with letters, digits, _ and -. Names with x-amz- and x-amzn- belong to AWS, except X-Amzn-Bedrock-AgentCore-Runtime-Custom-, and Authorization needs jwt. Got ${jsonencode(try(var.runtime.request_headers, []))}."
+    error_message = "runtime.request_headers takes at most 20 names with letters, digits, _ and -. Names with x-amz- and x-amzn- belong to AWS, except X-Amzn-Bedrock-AgentCore-Runtime-Custom-. Authorization needs jwt. AWS keeps standard headers such as User-Agent, Cookie, Origin and X-Forwarded-For to itself. Got ${jsonencode(try(var.runtime.request_headers, []))}."
   }
 }
 
 variable "environment_variables" {
-  description = "Settings for your image or code. They are in the Terraform state: no secrets, use api_keys. Names that start with AGENT_ belong to this module."
+  description = "Settings for your image or code. They are in the Terraform state: no secrets, use api_keys. Names that start with AGENT_ belong to this module. AWS takes 4 KB for all together, with those of the module."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(var.environment_variables) <= 30 && alltrue([for name, value in var.environment_variables : try(can(regex("^[a-zA-Z_][a-zA-Z0-9_]{0,99}$", name)) && !startswith(name, "AGENT_") && length(value) <= 5000, false)])
-    error_message = "environment_variables takes at most 30 names with letters, digits and _, not starting with AGENT_, and values of at most 5000 characters. Got ${join(", ", keys(var.environment_variables))}."
+    condition     = length(var.environment_variables) <= 30 && alltrue([for name, value in var.environment_variables : try(can(regex("^[a-zA-Z_][a-zA-Z0-9_]{0,99}$", name)) && !startswith(name, "AGENT_"), false)]) && try(sum([for name, value in merge(var.environment_variables, { AGENT_NAME = local.agent_name }) : length(name) + length(value)]) <= 4096, false)
+    error_message = "environment_variables takes at most 30 names with letters, digits and _, not starting with AGENT_, and no null. All names and values together, with AGENT_NAME, have at most 4096 characters. Got ${join(", ", keys(var.environment_variables))}."
   }
 }
 
@@ -379,7 +379,7 @@ variable "network" {
 }
 
 variable "jwt" {
-  description = "Callers show a token of your login service in place of IAM. Give at least one of audiences, clients, scopes and claims: the name of a claim with value for an exact match, or any_of for a claim that is a list. Turning it on or off makes a new agent."
+  description = "Callers show a token of your login service in place of IAM. Give at least one of audiences, clients, scopes and claims: the name of a claim with value for an exact match, or any_of for a claim that is a list. In this module turning it on or off makes a new agent."
   type = object({
     discovery_url = string
     audiences     = optional(set(string), [])
@@ -393,8 +393,8 @@ variable "jwt" {
   default = null
 
   validation {
-    condition     = var.jwt == null ? true : can(regex("^https://[^@\\s]+/\\.well-known/openid-configuration$", var.jwt.discovery_url))
-    error_message = "jwt.discovery_url must be https and end with /.well-known/openid-configuration. Got \"${try(var.jwt.discovery_url, "")}\"."
+    condition     = var.jwt == null ? true : can(regex("^https://[^\\s?#]+/\\.well-known/(openid-configuration|oauth-authorization-server)(/[^\\s?#]+)?$", var.jwt.discovery_url))
+    error_message = "jwt.discovery_url must start with https:// and contain /.well-known/openid-configuration or /.well-known/oauth-authorization-server. Got \"${try(var.jwt.discovery_url, "")}\"."
   }
 
   validation {
@@ -826,6 +826,11 @@ variable "evaluation" {
       && (var.evaluation.online.log_group_names == null ? true : length(var.evaluation.online.log_group_names) >= 1 && length(var.evaluation.online.log_group_names) <= 10)
     )
     error_message = "evaluation.online needs 1 to 10 evaluators, builtin such as Builtin.Helpfulness and your own together, sampling_percent 0.01 to 100, session_timeout_minutes 1 to 60 and at most 10 log_group_names. Got ${jsonencode(try(var.evaluation.online, null))}."
+  }
+
+  validation {
+    condition     = try(var.evaluation.online, null) == null ? true : !anytrue([for evaluator in values(var.evaluation.evaluators) : can(regex("\\{(assertions|expected_response|expected_tool_trajectory)\\}", evaluator.instructions))])
+    error_message = "evaluation.online cannot use evaluators with {assertions}, {expected_response} or {expected_tool_trajectory}: a real conversation has no right answer to compare with. Take online away, or change ${join(", ", [for label, evaluator in try(var.evaluation.evaluators, {}) : label if can(regex("\\{(assertions|expected_response|expected_tool_trajectory)\\}", evaluator.instructions))])}."
   }
 
   validation {

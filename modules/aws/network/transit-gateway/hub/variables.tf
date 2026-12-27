@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -110,7 +110,7 @@ variable "security_group_referencing" {
 }
 
 variable "encryption_support" {
-  description = "Guarantee encryption between VPCs that run VPC Encryption Control in enforce mode. Turning it on can take up to 14 days. Not together with security_group_referencing, peerings, or attachments of the types peering, client-vpn, vpn-concentrator and network-function."
+  description = "Guarantee encryption between VPCs that run VPC Encryption Control in enforce mode. PAID by the hour for each attached VPC. Turning it on can take up to 14 days. Not together with security_group_referencing, peerings, or attachments of the types peering, client-vpn, vpn-concentrator and network-function."
   type        = bool
   default     = false
   nullable    = false

@@ -171,6 +171,14 @@ locals {
       suffixes   = [""]
     }
 
+    DescribeDsqlClusters = {
+      actions    = ["dsql:GetCluster"]
+      resources  = ["arn:${local.partition}:dsql:${local.region}:ACCOUNT:cluster/*"]
+      conditions = []
+      limit      = "none"
+      suffixes   = [""]
+    }
+
     DescribeEksClusters = {
       actions    = ["eks:DescribeCluster"]
       resources  = ["arn:${local.partition}:eks:${local.region}:ACCOUNT:cluster/*"]
@@ -356,6 +364,16 @@ locals {
         { test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] },
       ]
       limit    = "none"
+      suffixes = [""]
+    }
+
+    InjectDsqlErrors = {
+      actions   = ["dsql:InjectError"]
+      resources = ["*"]
+      conditions = [
+        { test = "ForAnyValue:StringEquals", variable = "dsql:FisActionId", values = ["aws:dsql:cluster-connection-failure"] },
+      ]
+      limit    = "dsql"
       suffixes = [""]
     }
 

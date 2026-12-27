@@ -208,7 +208,7 @@ variable "managed_policy_arns" {
 }
 
 variable "login_profile" {
-  description = "Console password. Null creates none. The provider generates the password and encrypts it with pgp_key, which is keybase:<username> or a base64 public key, so it is never readable in the state. Changing any field creates a new password."
+  description = "Console password. Null creates none. The provider generates the password and encrypts it with pgp_key, which is keybase:<username> or a base64 public key, so it is never readable in the state. With password_reset_required the user must be allowed to change the own password: by users_can_change of account-settings/iam, or with the AWS policy IAMUserChangePassword. Changing any field creates a new password."
   type = object({
     pgp_key                 = string
     password_length         = optional(number, 20)

@@ -124,7 +124,7 @@ resource "aws_lambda_function_event_invoke_config" "this" {
   maximum_retry_attempts       = var.async.retries
 
   dynamic "destination_config" {
-    for_each = var.async.on_failure == null && var.async.on_success == null ? [] : [var.async]
+    for_each = var.durable != null || (var.async.on_failure == null && var.async.on_success == null) ? [] : [var.async]
 
     content {
       dynamic "on_failure" {

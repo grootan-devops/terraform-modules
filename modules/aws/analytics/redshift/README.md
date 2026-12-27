@@ -10,7 +10,7 @@ With only the required inputs you get an encrypted, private serverless warehouse
 | --- | --- |
 | Layer | `data` |
 | Create it | One for the reports of an environment. A second one only when teams must not slow each other down |
-| Price while idle | `serverless`: storage only. `cluster`: each node by the hour |
+| Price while idle | `serverless`: storage only, and zero-ETL each time it loads changes. `cluster`: each node by the hour |
 
 ## Connects to
 
@@ -128,6 +128,7 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 
 - **`serverless.max_capacity` is your brake**: AWS never uses more units at the same time. It does not limit the hours.
 - **`usage_limits` limits the hours.** `{ type = "compute", amount = 40, period = "daily", action = "stop" }` refuses queries after 40 RPU-hours until the next day.
+- **Zero-ETL uses compute each time it loads changes**, at least 60 seconds: from RDS and Aurora one load after the other, from DynamoDB every 15 minutes. A longer time in seconds costs less: `ALTER DATABASE orders INTEGRATION SET REFRESH_INTERVAL 3600;`.
 - `base_capacity = 4` is the smallest size. It exists only in [some Regions](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-capacity.html), for up to 32 TB and about 100 columns in a table.
 - `price_performance` lets AWS choose the size. The console turns it on for new workgroups; the module keeps it off until you set it.
 
@@ -139,11 +140,11 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 | `rg.xlarge` | 2 to 32, at most 16 for a new cluster | 32 TB |
 | `rg.4xlarge` | 2 to 64, at most 32 for a new cluster | 128 TB |
 | `rg.12xlarge` | 2 to 128 | 128 TB |
-| `ra3.large`, `ra3.xlplus`, `ra3.4xlarge`, `ra3.16xlarge` | 1 to 16, 1 to 32, 2 to 64, 2 to 128 | 1 to 128 TB |
+| `ra3.large`, `ra3.xlplus`, `ra3.4xlarge`, `ra3.16xlarge` | 1 to 16, 1 to 32, 2 to 64, 2 to 128. A new cluster: at most 16 `ra3.xlplus` or 32 `ra3.4xlarge` | 1 to 128 TB |
 
 `rg` is the newer family. Take `ra3` only in [Regions without rg](https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-considerations.html#rg-regions), such as China. The older `dc2` and `ds2` are not accepted.
 
-`cluster.schedules` pauses and resumes the cluster by the clock. A paused cluster costs only its storage. Nobody can use it, alarms get no data, and **an apply that changes the cluster fails until it runs again**.
+`cluster.schedules` pauses and resumes the cluster by the clock, but not with `multi_az`. A paused cluster costs only its storage. Nobody can use it, alarms get no data, and **an apply that changes the cluster fails until it runs again**.
 
 ### One for many, or one each?
 
@@ -176,7 +177,7 @@ To give data to another warehouse without a copy, use a datashare (`shares`).
 2. **RDS, Aurora:** put `namespace_arn` into `integrations[*].target_arn` of the database. It waits for the policy. Into `allowed_sources.arns` **write the ARN of the database by its name**:
    `"arn:aws:rds:<region>:<account>:cluster:shop-prod-orders"` for Aurora, `:db:shop-prod-orders` for an instance. The output `arn` of the database ends in `Error: Cycle`, because both sides would wait for each other.
 3. **DynamoDB:** turn on point-in-time recovery, and allow `redshift.amazonaws.com` with `policy_statements` of `database/dynamodb`: `dynamodb:DescribeTable` and `dynamodb:ExportTableToPointInTime` on the table, `dynamodb:DescribeExport` on `<table>/export/*`, with `aws:SourceAccount` and `aws:SourceArn` `arn:aws:redshift:*:<account>:integration:*`.
-4. In SQL: `CREATE DATABASE orders FROM INTEGRATION '<integration ID>'`.
+4. In SQL: `CREATE DATABASE orders FROM INTEGRATION '<integration ID>'`. For PostgreSQL and Oracle also name the database there: `... DATABASE "<database>"`.
 
 **New files of a bucket** (`source_arn` of `storage/s3/standard`) also need a policy, or the apply fails. Give the bucket:
 
@@ -296,13 +297,13 @@ A key of `security/kms` needs nothing more for the warehouse itself: AWS makes a
 | --- | --- | --- | --- |
 | `connections` | Both | 1600 of 2000 | Close connections, or use the Data API |
 | `usage_<label>` | Both | 80 percent of `usage_limits.<label>` | Look at what runs |
-| `capacity` | `serverless` | `max_capacity` in use for 15 minutes | Look for heavy queries, or raise it |
+| `capacity` | `serverless` | `max_capacity` in use, on average of 30 minutes | Look for heavy queries, or raise it |
 | `compute_seconds`, `queries_failed`, `queries_queued`, `stored_megabytes` | `serverless` | Only with a number in `thresholds` | Only you know what is normal |
 | `unhealthy` | `cluster` | No answer for 15 minutes | Look at its events, restart it |
 | `cpu`, `disk` | `cluster` | 80 percent | Look for heavy queries, delete data, or take more nodes |
 | `commit_queue` | `cluster` | Only with a number in `thresholds` | Load data in fewer, bigger steps |
 
-`alerts` sends events of a cluster, by default only errors, such as a failed resize. **The AWS docs do not name the principal that sends them.** Allow `redshift.amazonaws.com` in the topic policy and its key, and test it. AWS has no such messages for serverless.
+`alerts` sends events of a cluster, by default only errors, such as a failed resize. Allow [`redshift.amazonaws.com`](https://docs.aws.amazon.com/sns/latest/dg/sns-key-management.html) in the topic policy and its key, as in the complete example, and test it. For serverless AWS sends [events](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-event-notifications-eventbridge.html) to EventBridge: make a rule with `integration/eventbridge/rules`.
 
 ## Requirements & Providers
 
@@ -319,7 +320,7 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 A serverless warehouse with every shared input, and a cluster that is paused at night, with their network, key and files.
 
-These cannot be combined: `serverless` with type `cluster`, and `cluster` or `alerts` with type `serverless`; `integrations` with DynamoDB or `allowed_sources` without `case_sensitive`; `price_performance` and `base_capacity`, which then does not count; `master_user` and `cluster.restore`; `multi_az` with one node, and then `change_zone` does not count; the usage limit `spectrum` with `rg` nodes; `backup_copy.kms_key_arn` with `aws_key`.
+These cannot be combined: `serverless` with type `cluster`, and `cluster` or `alerts` with type `serverless`; `integrations` with DynamoDB or `allowed_sources` without `case_sensitive`; `price_performance` and `base_capacity`, which then does not count; `master_user` and `cluster.restore`; `multi_az` with one node or with `schedules`, and then `change_zone` does not count; the usage limit `spectrum` with `rg` nodes; `backup_copy.kms_key_arn` with `aws_key`.
 
 ## Inputs Specification
 
@@ -332,7 +333,7 @@ These cannot be combined: `serverless` with type `cluster`, and `cluster` or `al
 | `warehouse_name` | Own name of the warehouse, for when `<application>-<environment>-<name>` is longer than 63 characters. Cannot change for a running warehouse. | `string` | `null` | No |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `serverless` | Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts, 4 (few Regions, small data), 8 (default) to 512 in steps of 8, or to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint. | `object({...})` | `null` | No |
-| `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC: action, schedule such as cron(0 20 ? *MON-FRI*), enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes `<warehouse>-final` on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
+| `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as `cron(0 20 ? * MON-FRI *)`, enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes `<warehouse>-final` on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
 | `database_name` | Name of the first database: lowercase letters, digits and _, at most 64. Make more databases with SQL. Cannot change for a running warehouse. | `string` | `"analytics"` | No |
 | `master_user` | Main user: name (cannot change later), secret_arn (your secret in Secrets Manager, as JSON with the key password, or only the password), secret_version_id (default: the newest) and password_version (raise it to send a new password). The password needs 8 to 64 characters with an uppercase letter, a lowercase letter and a digit, and is never in the state. Required, except with cluster.restore. | `object({...})` | `null` | Without `cluster.restore` |
 | `subnet_ids` | Private subnets of one VPC in at least three zones. Two zones are enough for serverless with vpc_routing = false, and for a cluster without multi_az. Serverless with vpc_routing needs free addresses in each: 9 for up to 8 units, 37 for 128. Subnets of another VPC need a new cluster. | `list(string)` | `**Required**` | Yes |
@@ -346,7 +347,7 @@ These cannot be combined: `serverless` with type `cluster`, and `cluster` or `al
 | `case_sensitive` | Names of databases, tables and columns keep capital letters. false (default) makes all lowercase. Zero-ETL from databases and DynamoDB needs true. A change counts in a cluster after a restart. | `bool` | `false` | No |
 | `fips` | Allow only TLS with the rules of the US government (FIPS). TLS itself is always required. A change counts in a cluster after a restart. | `bool` | `false` | No |
 | `max_query_seconds` | AWS stops a query after this time: 1 to 86399 seconds, 4 hours by default. In a cluster the time in the queue counts too. | `number` | `14400` | No |
-| `parameters` | More settings by name. Both types: auto_mv, datestyle, query_group and search_path. serverless: enable_large_strings_opt_in, and limits of a query that start with max_, such as max_scan_row_count; do not take a key out again, set it back to its default. cluster: auto_analyze, extra_float_digits, max_concurrency_scaling_clusters, max_cursor_result_set_size and wlm_json_configuration; some count after a restart. TLS, logs, the time of a query and capital letters have their own inputs. | `map(string)` | `{}` | No |
+| `parameters` | More settings by name. Both types: auto_mv, datestyle, query_group and search_path. serverless: enable_large_strings_opt_in, and limits of a query that start with max_, such as max_scan_row_count; do not take a key out again, set it back to its default. cluster: auto_analyze, enable_large_strings_opt_in, extra_float_digits, max_concurrency_scaling_clusters, max_cursor_result_set_size and wlm_json_configuration; some count after a restart. TLS, logs, the time of a query and capital letters have their own inputs. | `map(string)` | `{}` | No |
 | `track` | Version of Redshift: current (default) is the newest, trailing the one before, tested for some weeks. AWS updates serverless when nothing runs, and a cluster in its maintenance_window. | `string` | `"current"` | No |
 | `usage_limits` | Limits of what you pay for, by your own label: type is compute (RPU-hours, only serverless), concurrency_scaling (minutes, only cluster), spectrum (TB, only cluster with ra3 nodes) or cross_region_sharing (TB); amount; period is daily, weekly or monthly (default); action is log (default), metric, or stop, which refuses more queries of this type until the period ends. | `map(object({...}))` | `{}` | No |
 | `data_access` | What SQL such as COPY, UNLOAD and CREATE EXTERNAL SCHEMA may use. With it the module makes a role and sets it as the default role. buckets by label: arn, prefix (all files) and write (false). read_databases and write_databases: Glue databases. table_buckets by label: arn and read, a list of namespaces of S3 Tables. stream_arns (Kinesis), function_arns (Lambda), secret_arns (other databases), model_arns (Bedrock), kms_key_arns of all of these, lake_formation = true for tables that Lake Formation guards, and statements for the rest. Null (default) makes no role. | `object({...})` | `null` | No |
@@ -358,8 +359,8 @@ These cannot be combined: `serverless` with type `cluster`, and `cluster` or `al
 | `snapshots` | Snapshots by hand, by your own label, such as before-upgrade, to the days to keep it: 1 to 3653, or -1 for ever. The module makes `<warehouse>-<label>` once, and deletes it when you take the label out. They cost money. | `map(number)` | `{}` | No |
 | `backup` | Adds the warehouse to an existing AWS Backup plan: plan_id, and role_arn of a role that may back up Redshift. Null (default) adds nothing. Create the plan with storage/backup. Use it with serverless: its recovery points last only 24 hours, and are gone with the warehouse. | `object({...})` | `null` | No |
 | `logs` | Audit logs in CloudWatch, off by default and paid by size. types: connectionlog (logins), userlog (changes of users) and useractivitylog (each query, with its text), all three by default. retention_days: 3 by default, 0 never ends. | `object({...})` | `{}` | No |
-| `alarms` | CloudWatch alarms, off by default: set create = true. Keys of both: connections (1600) and `usage_<label>` for each entry of usage_limits (80 percent of its amount). serverless: capacity (at serverless.max_capacity for 15 minutes), and only with a number in thresholds compute_seconds, queries_failed, queries_queued and stored_megabytes. cluster: unhealthy, cpu (80 percent), disk (80 percent), and only with a number commit_queue. | `object({...})` | `{}` | No |
-| `alerts` | Messages about a cluster to an SNS topic, by your own label, off by default. Only for type cluster: AWS sends none for serverless. events: configuration, management, monitoring, pending and security, all by default. severity: ERROR (default) or INFO, which sends every event. enabled = false pauses it. The topic and its key must allow Redshift to send, see the README. | `map(object({...}))` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default: set create = true. Keys of both: connections (1600) and `usage_<label>` for each entry of usage_limits (80 percent of its amount). serverless: capacity (the average of 30 minutes is at serverless.max_capacity), and only with a number in thresholds compute_seconds, queries_failed, queries_queued and stored_megabytes. cluster: unhealthy, cpu (80 percent), disk (80 percent), and only with a number commit_queue. | `object({...})` | `{}` | No |
+| `alerts` | Messages about a cluster to an SNS topic, by your own label, off by default. Only for type cluster: AWS sends those of serverless to EventBridge. events: configuration, management, monitoring, pending and security, all by default. severity: ERROR (default) or INFO, which sends every event. enabled = false pauses it. The topic and its key must allow Redshift to send, see the README. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
 

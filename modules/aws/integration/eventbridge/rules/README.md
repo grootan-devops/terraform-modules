@@ -11,7 +11,7 @@ With only the required inputs nothing is created. A rule with a function, queue 
 | --- | --- |
 | Layer | `app` |
 | Create it | One for the rules of an app |
-| Price while idle | None. Events of AWS services are free |
+| Price while idle | None. Events of AWS services are free in the same account |
 
 ## Connects to
 
@@ -312,7 +312,7 @@ To let another account send to the `default` bus, use the AWS CLI once:
 | Public access | Never. ECS tasks get no public address by default (`assign_public_ip`) |
 | High availability | More than one zone, managed by AWS. A second Region with `global_endpoint`, off by default |
 | Secrets | Only the ARN of a connection or of a secret for Redshift |
-| Cost | Events that AWS services send by default are free. You pay for your own events, archives, replays, replication, logs and calls of API destinations. See [prices](https://aws.amazon.com/eventbridge/pricing/). `archives` end after 7 days by default |
+| Cost | Events that AWS services send by default are free. You pay for your own events, archives, replays, replication, logs and calls of API destinations, and for events for another account, also those of AWS. See [prices](https://aws.amazon.com/eventbridge/pricing/). `archives` end after 7 days by default |
 
 ### Alarms
 

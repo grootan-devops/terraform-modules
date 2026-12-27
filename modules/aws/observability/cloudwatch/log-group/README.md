@@ -78,6 +78,7 @@ flowchart LR
 | `aws_cloudwatch_log_data_protection_policy.this[0]` | When asked | `data_protection` |
 | `aws_cloudwatch_log_index_policy.this[0]` | When asked | `index_policy` |
 | `aws_cloudwatch_log_anomaly_detector.this[0]` | When asked | `anomaly_detector` |
+| `terraform_data.detector_name[0]` | With the detector. A new name makes a new detector, because AWS cannot rename one. Nothing in AWS | `anomaly_detector` |
 | `aws_cloudwatch_query_definition.this["<name>"]` | One per entry | `saved_queries` |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | One per alarm | `alarms` |
 
@@ -93,14 +94,14 @@ flowchart LR
 | Text logs as JSON, or fields renamed | `transformer` |
 | Faster and cheaper searches | `index_policy` |
 | To hear about unusual log lines | `anomaly_detector` |
-| Cheaper storage for logs that you rarely read | `log_group_class = "INFREQUENT_ACCESS"` |
+| Logs that you rarely read, for less money when they arrive. Storage and searches cost the same, and only Logs Insights can read them | `log_group_class = "INFREQUENT_ACCESS"` |
 
 Only the class `STANDARD` supports `metric_filters`, `subscription_filters`, `transformer`, `index_policy` and
 `anomaly_detector`. With another class they fail at plan.
 
 ### Transformer steps
 
-`transformer` is a list. Each step has one action, and the first is a parser.
+`transformer` is a list. Each step has one action, and the first is a parser. `parse_aws` and `parse_ocsf` work only as the first step.
 
 | Action | Value |
 | --- | --- |
@@ -207,6 +208,9 @@ sunset or shutdown lists.
 AWS charges for each GB that arrives, is stored and is searched. `anomaly_detector` is free, `data_protection`
 is free for the Standard class and costs extra for each GB of Infrequent Access.
 
+**Each metric filter is a custom metric with a [price for each month](https://aws.amazon.com/cloudwatch/pricing/), and each different value of a dimension is one more.** Never use a request ID, a
+user or an address as a dimension: AWS may also switch off a filter that makes 1,000 values in an hour.
+
 ## Usage Example
 
 The code: [`examples/main.tf`](examples/main.tf).
@@ -236,7 +240,7 @@ The logs of an API from start to end, with everything around them. All names and
 | `log_group_class` | `STANDARD`, `INFREQUENT_ACCESS` or `DELIVERY`. | `string` | `"STANDARD"` | No |
 | `protection` | `{ deletion_protection_enabled = false, skip_destroy = false }`. | `object({...})` | `{}` | No |
 | `producers` | Label to `{ service, source_accounts = [], source_arns = [] }`. | `map(object({...}))` | `{}` | No |
-| `log_streams` | Names of streams to create in advance. | `set(string)` | `[]` | No |
+| `log_streams` | Names of streams to create in advance. Not with `protection.skip_destroy`. | `set(string)` | `[]` | No |
 | `metric_filters` | Label to `{ pattern, metric_name, metric_value, metric_namespace = "<application>-<environment>-<name>", default_value = null, dimensions = {}, unit = "None", apply_on_transformed_logs = false }`. | `map(object({...}))` | `{}` | No |
 | `subscription_filters` | Label to `{ destination_arn, filter_pattern = "", role_arn = null, distribution = null, emit_system_fields = null, apply_on_transformed_logs = false, function = null }`. `function = true` for a Lambda function. At most 5. | `map(object({...}))` | `{}` | No |
 | `data_protection` | `{ create = false, description, data_identifiers = [], audit_destinations = {}, custom_data_identifiers = {} }`. | `object({...})` | `{}` | No |
@@ -266,6 +270,8 @@ The logs of an API from start to end, with everything around them. All names and
 | --- | --- |
 | `log_group_name` | **Replaces the log group and deletes its logs** |
 | `log_group_class` | No effect on an existing log group, because AWS may show another name for the class than the one you gave. Use `terraform apply -replace`, which deletes the logs |
+| `application`, `environment`, `name` | Replaces the metric and subscription filters and the anomaly detector, which learns again. The log group stays |
+| Taking a name out of `log_streams` | **Deletes the stream and its logs** |
 | `kms_key_arn`, `encryption` | In place for the log group: old logs keep the old key, so do not delete it. Replaces the anomaly detector |
 | `retention_in_days` to fewer days | AWS deletes the older logs |
 | Destroying the module | Deletes the logs, unless `protection` says otherwise |
@@ -294,6 +300,8 @@ The logs of an API from start to end, with everything around them. All names and
 | `incoming_events` | **Fewer** lines than this arrive in one hour. Finds an app that stopped | None: only with a threshold |
 
 - A log group with only the required inputs has no alarm until you give a threshold.
+- **AWS allows 200 alarms with a Metrics Insights query in a Region**, for all modules together. The three `<subscription>_...` alarms and
+  `transformation_errors` are such alarms: turn off what you do not need with `disabled`.
 - `<metric filter>_count` works for filters without `dimensions`. It reads the metric by its name. Leave `metric_namespace` out and each log
   group has its own metric; two log groups with the same namespace and `metric_name` are counted together. For an average or p99 use `observability/cloudwatch/alarm`.
 

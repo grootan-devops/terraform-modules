@@ -10,7 +10,7 @@ You only need `domain_name` and `zone_id`. The certificate is free.
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each load balancer, website or API. In `us-east-1` for CloudFront |
-| Price while idle | None. A certificate with `exportable` has a price |
+| Price while idle | None |
 
 ## Connects to
 
@@ -62,7 +62,7 @@ flowchart LR
 | All names one level below | `other_names = ["*.example.com"]`. It does not cover `example.com` itself |
 | A domain at another DNS service | `validation = "dns_elsewhere"`, see below |
 | **CloudFront** | A second call with a provider in **us-east-1** |
-| A server outside AWS | `exportable = true`, **paid** |
+| A server outside AWS | `exportable = true` |
 | Names that exist only inside your networks | `private_ca`. The authority itself has a high fixed price |
 
 ### A domain at another DNS service
@@ -110,7 +110,7 @@ Not covered: your own imported certificate, because its private key would have t
 | Public access | The names are in a public list, unless `transparency_log = false`. |
 | High availability | Regional, run by AWS. |
 | Secrets | None in the state. |
-| Cost | Free. `exportable` and `private_ca` are paid: [prices](https://aws.amazon.com/certificate-manager/pricing/). |
+| Cost | Free, also with `exportable`. The authority of `private_ca` is paid: [prices](https://aws.amazon.com/certificate-manager/pricing/). |
 
 ### Alarms and alerts
 
@@ -154,7 +154,7 @@ These cannot be combined: `zone_id` with `dns_elsewhere`, `email` or `private_ca
 | `email_domain` | Domain that gets the mail. | `string` | `null` | No |
 | `wait_minutes` | How long an apply waits. 0: not at all. | `number` | `75` | No |
 | `key_algorithm` | `RSA_2048`, `EC_prime256v1` or `EC_secp384r1`. | `string` | `"RSA_2048"` | No |
-| `exportable` | Allow the download with the private key. Paid. | `bool` | `false` | No |
+| `exportable` | Allow the download with the private key. Free. | `bool` | `false` | No |
 | `transparency_log` | Write it into the public list. | `bool` | `true` | No |
 | `private_ca` | `{ arn, renew_days_before }` of your own authority. | `object({...})` | `null` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |

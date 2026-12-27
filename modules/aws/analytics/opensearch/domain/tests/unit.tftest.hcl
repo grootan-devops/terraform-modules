@@ -102,7 +102,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = jsonencode(jsondecode(local.access_policy).Statement) == jsonencode([{ Action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Admin" }])
+    condition     = jsonencode(jsondecode(local.access_policy).Statement) == jsonencode([{ Action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Admin" }, { Action = ["es:ESCrossClusterGet"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main"], Sid = "AdminOtherDomains" }])
     error_message = "Only the admin role gets in."
   }
 
@@ -183,8 +183,13 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode([for statement in jsondecode(local.access_policy).Statement : statement.Sid]) == jsonencode(["Admin", "WriteApp", "ReadPartnerJob", "SearchPartnerJob", "LoginInsideOpenSearch"]) && jsonencode(jsondecode(local.access_policy).Statement[2].Action) == jsonencode(["es:ESHttpGet", "es:ESHttpHead"]) && jsonencode(jsondecode(local.access_policy).Statement[2].Principal.AWS) == jsonencode(["arn:aws:iam::444455556666:role/job"]) && jsondecode(local.access_policy).Statement[3].Action[0] == "es:ESHttpPost" && contains(jsondecode(local.access_policy).Statement[3].Resource, "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*/_search") && !contains(jsondecode(local.access_policy).Statement[3].Resource, "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*") && jsonencode(jsondecode(local.access_policy).Statement[4].Principal.AWS) == jsonencode(["*"])
+    condition     = jsonencode([for statement in jsondecode(local.access_policy).Statement : statement.Sid]) == jsonencode(["Admin", "AdminOtherDomains", "WriteApp", "OtherDomainsApp", "ReadPartnerJob", "SearchPartnerJob", "OtherDomainsPartnerJob", "LoginInsideOpenSearch", "LoginInsideOpenSearchOtherDomains"]) && jsonencode(jsondecode(local.access_policy).Statement[4].Action) == jsonencode(["es:ESHttpGet", "es:ESHttpHead"]) && jsonencode(jsondecode(local.access_policy).Statement[4].Principal.AWS) == jsonencode(["arn:aws:iam::444455556666:role/job"]) && jsondecode(local.access_policy).Statement[5].Action[0] == "es:ESHttpPost" && contains(jsondecode(local.access_policy).Statement[5].Resource, "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*/_search") && !contains(jsondecode(local.access_policy).Statement[5].Resource, "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*") && jsonencode(jsondecode(local.access_policy).Statement[7].Principal.AWS) == jsonencode(["*"])
     error_message = "Each client has its rights, and SAML and JWT reach the login."
+  }
+
+  assert {
+    condition     = jsonencode([for statement in jsondecode(local.access_policy).Statement : [statement.Principal.AWS[0], statement.Resource] if contains(statement.Action, "es:ESCrossClusterGet")]) == jsonencode([for principal in ["arn:aws:iam::111122223333:role/admin", "arn:aws:iam::111122223333:role/app", "arn:aws:iam::444455556666:role/job", "*"] : [principal, ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main"]]])
+    error_message = "Everybody who gets in may also ask through another domain. AWS wants this right on the domain itself, without /*."
   }
 
   assert {
@@ -278,7 +283,7 @@ run "back_to_defaults" {
   }
 
   assert {
-    condition     = jsonencode(jsondecode(local.access_policy).Statement) == jsonencode([{ Action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Admin" }])
+    condition     = jsonencode(jsondecode(local.access_policy).Statement) == jsonencode([{ Action = ["es:ESHttpDelete", "es:ESHttpGet", "es:ESHttpHead", "es:ESHttpPatch", "es:ESHttpPost", "es:ESHttpPut"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Admin" }, { Action = ["es:ESCrossClusterGet"], Effect = "Allow", Principal = { AWS = ["arn:aws:iam::111122223333:role/admin"] }, Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main"], Sid = "AdminOtherDomains" }])
     error_message = "Only the admin role gets in."
   }
 
@@ -308,7 +313,7 @@ run "policies_for_roles" {
   state_key = "all"
 
   assert {
-    condition     = jsonencode(jsondecode(output.reader_policy_json).Statement[0]) == jsonencode({ Action = ["es:ESHttpGet", "es:ESHttpHead"], Effect = "Allow", Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Read" }) && jsondecode(output.reader_policy_json).Statement[1].Resource[0] == "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/_search" && length(jsondecode(output.reader_policy_json).Statement) == 2 && length(jsondecode(output.writer_policy_json).Statement[0].Action) == 6
+    condition     = jsonencode(jsondecode(output.reader_policy_json).Statement[0]) == jsonencode({ Action = ["es:ESHttpGet", "es:ESHttpHead"], Effect = "Allow", Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/*"], Sid = "Read" }) && jsondecode(output.reader_policy_json).Statement[1].Resource[0] == "arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main/_search" && length(jsondecode(output.reader_policy_json).Statement) == 3 && length(jsondecode(output.writer_policy_json).Statement[0].Action) == 6 && jsonencode(jsondecode(output.reader_policy_json).Statement[2]) == jsonencode({ Action = ["es:ESCrossClusterGet"], Effect = "Allow", Resource = ["arn:aws:es:eu-west-1:111122223333:domain/shop-dev-main"], Sid = "OtherDomains" }) && jsonencode(jsondecode(output.writer_policy_json).Statement[1]) == jsonencode(jsondecode(output.reader_policy_json).Statement[2])
     error_message = "A reader only reads and searches."
   }
 }
@@ -389,7 +394,7 @@ run "nulls_are_defaults" {
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && jsondecode(local.access_policy).Statement[1].Sid == "ReadApp" && length(output.alarm_arns) + length(output.log_group_arns) == 0
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && jsondecode(local.access_policy).Statement[2].Sid == "ReadApp" && length(output.alarm_arns) + length(output.log_group_arns) == 0
     error_message = "Null must be the same as not set."
   }
 }
@@ -614,6 +619,51 @@ run "engine_zero_fails" {
   expect_failures = [var.engine_version]
 }
 
+run "engine_gap_fails" {
+  command = plan
+
+  variables {
+    engine_version = "3.8"
+  }
+
+  expect_failures = [var.engine_version]
+}
+
+run "data_type_size_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { type = "m7i.medium.search" }
+  }
+
+  expect_failures = [var.data_nodes]
+}
+
+run "data_many_alone_fails" {
+  command = plan
+
+  variables {
+    data_nodes = { count = 11 }
+  }
+
+  expect_failures = [var.master_nodes]
+}
+
+run "data_many_medium" {
+  command = plan
+
+  variables {
+    engine_version = "3.3"
+    data_nodes     = { type = "r8gd.medium.search", count = 11 }
+    master_nodes   = {}
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "r8gd.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 11 && aws_opensearch_domain.this.engine_version == "OpenSearch_3.3"
+    error_message = "With master nodes there can be more than ten data nodes."
+  }
+}
+
 run "data_type_old_fails" {
   command = plan
 
@@ -638,7 +688,8 @@ run "data_t3_count_fails" {
   command = plan
 
   variables {
-    data_nodes = { type = "t3.small.search", count = 11 }
+    data_nodes   = { type = "t3.small.search", count = 11 }
+    master_nodes = {}
   }
 
   expect_failures = [var.data_nodes]
@@ -763,6 +814,17 @@ run "warm_one_fails" {
   variables {
     master_nodes = {}
     warm_nodes   = { count = 1 }
+  }
+
+  expect_failures = [var.warm_nodes]
+}
+
+run "warm_many_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    warm_nodes   = { count = 151 }
   }
 
   expect_failures = [var.warm_nodes]
@@ -988,6 +1050,45 @@ run "saml_xml_fails" {
   expect_failures = [var.saml]
 }
 
+run "saml_entity_id_fails" {
+  command = plan
+
+  variables {
+    saml = { entity_id = "JumpCloud", metadata_xml = "EntityDescriptor" }
+  }
+
+  expect_failures = [var.saml]
+}
+
+run "saml_with_dualstack" {
+  command   = apply
+  state_key = "saml"
+
+  variables {
+    ip_type = "dualstack"
+    saml    = { entity_id = "urn:example:login", metadata_xml = "EntityDescriptor" }
+  }
+
+  assert {
+    condition     = output.dashboard_url == "https://vpc-main.eu-west-1.es.amazonaws.com/_dashboards" && output.endpoint == "vpc-main.aos.eu-west-1.on.aws"
+    error_message = "People with SAML cannot log in at the dualstack address."
+  }
+}
+
+run "dashboard_with_dualstack" {
+  command   = apply
+  state_key = "dualstack"
+
+  variables {
+    ip_type = "dualstack"
+  }
+
+  assert {
+    condition     = output.dashboard_url == "https://vpc-main.aos.eu-west-1.on.aws/_dashboards"
+    error_message = "Without SAML the dualstack address is right."
+  }
+}
+
 run "saml_and_cognito_fails" {
   command = plan
 
@@ -1058,6 +1159,16 @@ run "identity_center_fails" {
   }
 
   expect_failures = [var.identity_center]
+}
+
+run "ai_vectors_type_fails" {
+  command = plan
+
+  variables {
+    ai = { s3_vectors = true }
+  }
+
+  expect_failures = [var.ai]
 }
 
 run "maintenance_hour_fails" {
@@ -1165,6 +1276,17 @@ run "connections_fails" {
   expect_failures = [var.connections]
 }
 
+run "connections_t3_fails" {
+  command = plan
+
+  variables {
+    data_nodes  = { type = "t3.medium.search" }
+    connections = { near = { domain_arn = "arn:aws:es:eu-west-1:111122223333:domain/near" } }
+  }
+
+  expect_failures = [var.connections]
+}
+
 run "accept_connections_fails" {
   command = plan
 
@@ -1261,10 +1383,16 @@ run "coordinator_nodes_off_again" {
   variables {
     master_nodes      = {}
     coordinator_nodes = { enabled = false }
+    alarms            = { create = true }
   }
 
   assert {
     condition     = !aws_opensearch_domain.this.cluster_config[0].node_options[0].node_config[0].enabled
     error_message = "AWS takes these servers away only when it is told so."
+  }
+
+  assert {
+    condition     = local.alarms["node_missing"].threshold == 5 && !contains(keys(local.alarms), "coordinator_cpu")
+    error_message = "Servers that are switched off must not count, or the alarm rings for ever."
   }
 }

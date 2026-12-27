@@ -587,3 +587,23 @@ run "negative_threshold" {
 
   expect_failures = [var.alarms]
 }
+
+run "name_too_long_fails" {
+  command = plan
+
+  variables {
+    name = join("", [for index in range(200) : "a"])
+  }
+
+  expect_failures = [var.name]
+}
+
+run "tags_too_many_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(47) : "team-${index}" => "x" }
+  }
+
+  expect_failures = [var.tags]
+}

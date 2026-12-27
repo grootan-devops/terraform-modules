@@ -59,6 +59,21 @@ run "setup_kms_replica" {
   }
 }
 
+run "own_key" {
+  variables {
+    kms_key_arn    = run.setup_kms.arn
+    global_indexes = { by-state = { partition_keys = [{ name = "state" }, { name = "country" }], sort_keys = [{ name = "at", type = "N" }] } }
+    ttl            = { attribute_name = "ends_at" }
+    stream         = { view_type = "KEYS_ONLY" }
+    capacity       = { max_read_units = 10, max_write_units = 10 }
+  }
+
+  assert {
+    condition     = output.arn == run.aws_key.arn && aws_dynamodb_table.this.server_side_encryption[0].kms_key_arn == run.setup_kms.arn
+    error_message = "AWS must change the key of the same table, before the first copy comes."
+  }
+}
+
 run "everything" {
   variables {
     kms_key_arn          = run.setup_kms.arn
@@ -74,7 +89,7 @@ run "everything" {
 
   assert {
     condition     = output.arn == run.aws_key.arn && length(output.replica_stream_arns) == 1 && length(output.alarm_arns) == 6
-    error_message = "AWS must change the same table, take the key, the policy and the copy."
+    error_message = "AWS must change the same table, and take the policy and the copy with its own key."
   }
 }
 

@@ -33,6 +33,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:mocked" }
   }
 
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-source:mocked" }
+  }
+
   mock_resource "aws_cloudwatch_log_delivery_destination" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-destination:mocked" }
   }

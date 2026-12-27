@@ -269,6 +269,50 @@ run "long_name" {
   }
 }
 
+run "tags_of_a_backup" {
+  command = plan
+
+  variables {
+    tags  = { for index in range(40) : "k${index}" => "v" }
+    plans = { x = { schedules = { d = { tags = { for index in range(6) : "own${index}" => "v" } } }, resources = { tags = { a = "b" } } } }
+  }
+
+  assert {
+    condition     = length(one(aws_backup_plan.this["x"].rule).recovery_point_tags) == 10 && one(aws_backup_plan.this["x"].rule).recovery_point_tags["Application"] == "shop" && one(aws_backup_plan.this["x"].rule).recovery_point_tags["own5"] == "v"
+    error_message = "AWS takes 10 tags for a backup, so tags of the module must not be on it."
+  }
+}
+
+run "bucket_with_the_right" {
+  command = plan
+
+  variables {
+    include_s3    = true
+    plans         = { x = { resources = { arns = ["arn:aws:s3:::shop-dev-uploads"] } } }
+    restore_tests = { files = { resource_type = "S3" } }
+  }
+
+  assert {
+    condition     = contains(local.role_policies, "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Backup") && contains(local.role_policies, "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Restore")
+    error_message = "The role needs the rights on buckets."
+  }
+}
+
+run "bucket_with_own_policy" {
+  command = plan
+
+  variables {
+    managed_policy_arns = ["arn:aws:iam::111122223333:policy/one-bucket"]
+    plans               = { x = { resources = { arns = ["arn:aws:s3:::shop-dev-uploads"] } } }
+    restore_tests       = { files = { resource_type = "S3" } }
+  }
+
+  assert {
+    condition     = contains(local.role_policies, "arn:aws:iam::111122223333:policy/one-bucket") && length(aws_backup_selection.this) == 1
+    error_message = "Your own policy may give the rights on buckets."
+  }
+}
+
 run "disabled_key_fails" {
   command = plan
 
@@ -441,6 +485,36 @@ run "schedule_cron_fails" {
   expect_failures = [var.plans]
 }
 
+run "schedule_rate_fails" {
+  command = plan
+
+  variables {
+    plans = { x = { schedules = { d = { cron = "rate(1 day)" } }, resources = { tags = { a = "b" } } } }
+  }
+
+  expect_failures = [var.plans]
+}
+
+run "schedule_tags_fails" {
+  command = plan
+
+  variables {
+    plans = { x = { schedules = { d = { tags = { for index in range(7) : "own${index}" => "v" } } }, resources = { tags = { a = "b" } } } }
+  }
+
+  expect_failures = [var.plans]
+}
+
+run "bucket_without_the_right_fails" {
+  command = plan
+
+  variables {
+    plans = { x = { resources = { arns = ["arn:aws:s3:::shop-dev-uploads"] } } }
+  }
+
+  expect_failures = [var.plans]
+}
+
 run "schedule_keep_fails" {
   command = plan
 
@@ -577,6 +651,16 @@ run "restore_type_fails" {
 
   variables {
     restore_tests = { a = { resource_type = "Lambda" } }
+  }
+
+  expect_failures = [var.restore_tests]
+}
+
+run "restore_bucket_without_the_right_fails" {
+  command = plan
+
+  variables {
+    restore_tests = { a = { resource_type = "S3" } }
   }
 
   expect_failures = [var.restore_tests]

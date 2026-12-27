@@ -76,7 +76,7 @@ module "runner" {
   kms_key_arn = module.kms.arn
 
   code                  = { bucket = module.releases.ready.name, key = "runner/1.0.0.zip", kms_key_arn = module.kms.arn }
-  base_image            = { name = "al2023-1", version = "3" }
+  base_image            = { name = "al2023-1" }
   environment_variables = { LOG_LEVEL = "info" }
   all_os_capabilities   = true
   ecr_repository_arns   = ["arn:aws:ecr:eu-west-1:111122223333:repository/shop/runner-base"]

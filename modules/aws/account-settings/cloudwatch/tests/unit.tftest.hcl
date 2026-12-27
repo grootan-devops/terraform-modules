@@ -1171,11 +1171,24 @@ run "rejects_pipeline_steps" {
   expect_failures = [var.pipelines]
 }
 
+run "pipeline_with_100_steps" {
+  command = plan
+
+  variables {
+    pipelines = { "abc" = { data_source = { name = "amazon_vpc", type = "flow" }, role = { arn = "arn:aws:iam::111122223333:role/pipeline" }, processors = jsonencode([for i in range(100) : { a = {} }]) } }
+  }
+
+  assert {
+    condition     = length(yamldecode(local.pipeline_bodies["abc"]).pipeline.processor) == 100
+    error_message = "AWS allows 100 steps in a pipeline for logs."
+  }
+}
+
 run "rejects_pipeline_many_steps" {
   command = plan
 
   variables {
-    pipelines = { "abc" = { data_source = { name = "amazon_vpc", type = "flow" }, processors = jsonencode([for i in range(21) : { a = {} }]) } }
+    pipelines = { "abc" = { data_source = { name = "amazon_vpc", type = "flow" }, processors = jsonencode([for i in range(101) : { a = {} }]) } }
   }
 
   expect_failures = [var.pipelines]

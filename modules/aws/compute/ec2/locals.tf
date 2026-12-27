@@ -30,10 +30,10 @@ locals {
   image_owners    = concat(["self", "amazon", "aws-marketplace"], var.image.owner_id[*])
 
   disk_limits = {
-    gp3 = { min_size = 1, max_size = 65536, min_iops = 3000, max_iops = 80000 }
-    io2 = { min_size = 4, max_size = 65536, min_iops = 100, max_iops = 256000 }
-    st1 = { min_size = 125, max_size = 16384, min_iops = 0, max_iops = 0 }
-    sc1 = { min_size = 125, max_size = 16384, min_iops = 0, max_iops = 0 }
+    gp3 = { min_size = 1, max_size = 65536, min_iops = 3000, max_iops = 80000, iops_per_gib = 500 }
+    io2 = { min_size = 4, max_size = 65536, min_iops = 100, max_iops = 256000, iops_per_gib = 1000 }
+    st1 = { min_size = 125, max_size = 16384, min_iops = 0, max_iops = 0, iops_per_gib = 0 }
+    sc1 = { min_size = 125, max_size = 16384, min_iops = 0, max_iops = 0, iops_per_gib = 0 }
   }
 
   single_disks    = var.single == null ? {} : var.data_disks

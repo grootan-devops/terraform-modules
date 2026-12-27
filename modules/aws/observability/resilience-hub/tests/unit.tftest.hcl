@@ -484,7 +484,7 @@ run "rejects_tag_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]
@@ -949,6 +949,20 @@ run "rejects_service_journey" {
   expect_failures = [var.services]
 }
 
+run "service_many_sources" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-86ef-1234567890ab"
+    services    = { api = { regions = ["eu-west-1"], sources = { for number in range(21) : "s${number}" => { tags = { App = ["app-${number}"] } } } } }
+  }
+
+  assert {
+    condition     = length(aws_resiliencehubv2_input_source.this) == 21
+    error_message = "AWS can raise the quota of 20 sources."
+  }
+}
+
 run "rejects_service_empty_source" {
   command = plan
 
@@ -1261,6 +1275,7 @@ run "tests_every_action" {
           a30 = { id = "aws:fis:inject-api-throttle-error", resource_arns = ["arn:aws:iam::111122223333:role/app"], parameters = { duration = "PT10M", service = "ec2", percentage = "10", operations = "10" } }
           a36 = { id = "aws:lambda:invocation-error", tags = { App = "shop" }, parameters = { duration = "PT10M", preventExecution = "true" } }
           a42 = { id = "aws:network:transit-gateway-disrupt-cross-region-connectivity", tags = { App = "shop" }, parameters = { duration = "PT10M", region = "eu-central-1" } }
+          a48 = { id = "aws:dsql:cluster-connection-failure", tags = { App = "shop" }, parameters = { duration = "PT10M", percentage = "10" } }
         }
       }
       group1 = {
@@ -1339,7 +1354,7 @@ run "tests_every_action" {
   }
 
   assert {
-    condition     = sum([for test in aws_fis_experiment_template.this : length(test.action)]) == 48 && sum([for test in aws_fis_experiment_template.this : length(test.target)]) == 45
+    condition     = sum([for test in aws_fis_experiment_template.this : length(test.action)]) == length(local.failure_actions) && length(local.failure_actions) == 49 && sum([for test in aws_fis_experiment_template.this : length(test.target)]) == 46
     error_message = "Every action must be accepted, each with its own target."
   }
 
@@ -1484,6 +1499,11 @@ run "test_region_disconnect" {
     }) && aws_fis_experiment_template.this["region"].experiment_options[0].empty_target_resolution_mode == "fail"
     error_message = "The other Region must be cut off, and skip_missing_targets must win."
   }
+
+  assert {
+    condition     = { for target in aws_fis_experiment_template.this["region"].target : target.name => { for filter in target.filter : filter.path => join(",", filter.values) } if length(target.filter) > 0 } == { cut-endpoints = { ServiceRegion = "eu-central-1" } }
+    error_message = "Only endpoints to a service in the other Region may be cut."
+  }
 }
 
 run "test_dependency_outage" {
@@ -1571,6 +1591,54 @@ run "test_arns" {
   assert {
     condition     = one([for target in aws_fis_experiment_template.this["own"].target : target if target.name == "database"]).resource_arns == toset(["arn:aws:rds:eu-west-1:111122223333:cluster:shop"])
     error_message = "Only this database may be hit."
+  }
+}
+
+run "test_own_command" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    failure_tests = {
+      slow = {
+        description     = "x"
+        stop_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"]
+        actions         = { slow = { id = "aws:ssm:send-command", tags = { App = "shop" }, parameters = { documentArn = "arn:aws:ssm:eu-west-1::document/AWSFIS-Run-Network-Latency-Sources", duration = "PT10M" } } }
+      }
+    }
+  }
+
+  assert {
+    condition     = join(",", keys(local.failure_test_statements["slow"])) == "ControlCommands,DescribeInstances,DescribeSubnets,FindByTags,RunDocument0,SendCommands0"
+    error_message = "The role must also read servers and subnets, which the network documents of AWS need."
+  }
+}
+
+run "test_dsql" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    failure_tests = {
+      database = {
+        description     = "x"
+        stop_alarm_arns = ["arn:aws:cloudwatch:eu-west-1:111122223333:alarm:errors"]
+        actions         = { refuse = { id = "aws:dsql:cluster-connection-failure", resource_arns = ["arn:aws:dsql:eu-west-1:111122223333:cluster/abcdefghijklmnopqrstuvwxyz"], parameters = { duration = "PT5M", percentage = "50" } } }
+      }
+    }
+  }
+
+  assert {
+    condition     = one(aws_fis_experiment_template.this["database"].target).resource_type == "aws:dsql:cluster" && one(one(aws_fis_experiment_template.this["database"].action).target).key == "Clusters"
+    error_message = "The cluster must be the target."
+  }
+
+  assert {
+    condition = jsonencode(local.failure_test_statements["database"]) == jsonencode({
+      DescribeDsqlClusters = { actions = ["dsql:GetCluster"], conditions = [], resources = ["arn:aws:dsql:eu-west-1:111122223333:cluster/*"] }
+      InjectDsqlErrors0    = { actions = ["dsql:InjectError"], conditions = [{ test = "ForAnyValue:StringEquals", values = ["aws:dsql:cluster-connection-failure"], variable = "dsql:FisActionId" }, { test = "ForAnyValue:StringEquals", values = ["arn:aws:dsql:eu-west-1:111122223333:cluster/abcdefghijklmnopqrstuvwxyz"], variable = "dsql:FisTargetArns" }], resources = ["*"] }
+    })
+    error_message = "The role may refuse connections only for this cluster."
   }
 }
 

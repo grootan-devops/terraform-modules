@@ -97,13 +97,15 @@ run "setup_kms" {
   variables {
     deletion_window_in_days = 7
 
-    service_principals = {
+    key_policy_statements = {
       logs = {
-        service         = "logs.us-east-1.amazonaws.com"
-        actions         = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-        source_accounts = [split(":", run.setup_vpc.arn)[4]]
+        principals = { Service = ["logs.us-east-1.amazonaws.com"] }
+        actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:*:log-group:/aws/neptune/neptune-sbx-*"] }]
       }
+    }
 
+    service_principals = {
       rds_events = {
         service            = "events.rds.amazonaws.com"
         actions            = ["kms:Decrypt", "kms:GenerateDataKey"]
@@ -137,7 +139,11 @@ run "setup_topic" {
 
   variables {
     kms_key_arn = run.setup_kms.arn
-    publishers  = { neptune = "arn:aws:rds:us-east-1:${split(":", run.setup_vpc.arn)[4]}:*:neptune-sbx-*" }
+
+    publishers = {
+      clusters  = "arn:aws:rds:us-east-1:${split(":", run.setup_vpc.arn)[4]}:cluster:neptune-sbx-*"
+      instances = "arn:aws:rds:us-east-1:${split(":", run.setup_vpc.arn)[4]}:db:neptune-sbx-*"
+    }
   }
 }
 
@@ -184,7 +190,7 @@ run "no_change" {
 
   assert {
     condition     = aws_neptune_cluster.this.engine_version == "1.4.8.1" && output.endpoint == run.defaults.endpoint && aws_neptune_cluster.this.network_type == "IPV4"
-    error_message = "A second plan must not change the cluster."
+    error_message = "A second plan must keep the cluster."
   }
 }
 

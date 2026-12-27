@@ -102,7 +102,7 @@ data lake, and a reader without its source.
 | `S3_DATA` | Reads and writes of files in S3 | **Many logs, high cost.** Limit `accounts` |
 | `SH_FINDINGS` | Findings of Security Hub CSPM | |
 | `VPC_FLOW` | Network connections | Can be many |
-| `WAF` | Web requests that WAF checked | **Many logs, high cost.** Limit `accounts` |
+| `WAF` | Web requests that WAF checked | **Many logs, high cost.** Limit `accounts`. **Web ACLs on CloudFront write only in `us-east-1`:** it must be a Region of the data lake and of this source. The plan warns when it is not |
 
 - You do not have to turn on these logs in the services, only the trail. Your own logging there does not change.
 - **Without `accounts`, a source collects from every account of the organization.**
@@ -158,9 +158,10 @@ Each Region needs a key of its own there. AWS takes no multi-Region key (`mrk-`)
 | The role that runs Terraform | `kms:CreateGrant`, `kms:DescribeKey`, `kms:GenerateDataKey` |
 | `role/AmazonSecurityLake*` and `role/service-role/AmazonSecurityLake*` | `kms:Decrypt`, `kms:GenerateDataKey` |
 | `AWSServiceRoleForLakeFormationDataAccess` | `kms:Decrypt`, for `query` |
+| `s3.amazonaws.com` | `kms:Decrypt`, `kms:GenerateDataKey`, only if you [encrypt the queues](#what-this-module-cannot-set) with this key |
 
-The [complete example](examples/main.tf) allows the last two rows with one statement, by the name of the role, because these
-roles do not exist yet when you create the key.
+The [complete example](examples/main.tf) allows the last three rows. It names the roles by a pattern, because they do not exist yet when
+you create the key.
 
 ### Role names
 
@@ -214,7 +215,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | The administrator account | `aws securitylake register-data-lake-delegated-administrator` in the management account | Needed once. **Removing it deletes the data lake** |
 | Collect from accounts that join later | `aws securitylake create-data-lake-organization-configuration --auto-enable-new-account '[{"region":"us-east-1","sources":[{"sourceName":"VPC_FLOW"}]}]'` | Do it for each Region and source, or new accounts are missing |
 | A message when something fails | `aws securitylake create-data-lake-exception-subscription`, for example by email | Turn it on: AWS sends no event that a module could use |
-| Encryption of the SQS queues with your key | Console or AWS CLI, on the queues `AmazonSecurityLake*` | AWS recommends it. The queues hold only the names of files |
+| Encryption of the two SQS queues `AmazonSecurityLakeManager-*` in each Region with your key | `aws sqs set-queue-attributes --queue-url <url> --attributes KmsMasterKeyId=<key>` | AWS recommends it. The queues hold only the names of files. **Take the key of the data lake in that Region, and first allow `s3.amazonaws.com` in its [policy](#key-policy).** Another key also needs `kms:Decrypt` for the metastore role, with `roles.metastore.managed_policy_arns`. Without these rights new files do not get into the tables |
 
 ### What Terraform does not show
 
@@ -286,7 +287,7 @@ more policies.
 | `kms_key_arn` | ARN of your key in the main Region, not a multi-Region key. Needed with `customer_key`, not allowed with `aws_key` | `string` | `null` | No |
 | `retention` | `{ delete_after_days = 365, move_after_days = {} }`. `0` keeps logs forever. `move_after_days` is storage class to days | `object({...})` | `{}` | No |
 | `other_regions` | Region to `{ kms_key_arn, copy_to_main_region = false, retention = null }` | `map(object({...}))` | `{}` | No |
-| `sources` | Source to `{ accounts = null, regions = null, version = "2.0" }`. `null` means all, see [Sources](#sources) | `map(object({...}))` | `{}` | No |
+| `sources` | Source to `{ accounts = null, regions = null, version = "2.0" }`. `null` means all, see [Sources](#sources). `EKS_AUDIT` and `WAF` have no version 1 | `map(object({...}))` | `{}` | No |
 | `custom_sources` | Name to `{ principal, external_id, event_classes = null, regions = null, version = "1.0" }`, see [Custom sources](#custom-sources) | `map(object({...}))` | `{}` | No |
 | `subscribers` | Label to `{ principal, external_id, access = "data", sources, custom_sources, region = null, description, notification = { https = { endpoint, method = "POST" } } }`, see [Subscribers](#subscribers) | `map(object({...}))` | `{}` | No |
 | `roles` | `metastore`, `replication`, `crawler` and `notification`, each `{ role = { arn }, managed_policy_arns = [], permissions_boundary_arn = null }` | `object({...})` | `{}` | No |
@@ -310,9 +311,10 @@ AWS has no ID for a data lake besides its ARN, so there is no `id`.
 | Change | Effect |
 | --- | --- |
 | `terraform destroy`, or a Region removed from `other_regions` | Collecting stops. **The bucket and its logs stay, and you keep paying for them** |
-| Create it again after a destroy | AWS makes a **new, empty bucket**. First delete the old Glue database `amazon_security_lake_glue_db_<region>`, or queries fail |
+| Create it again after a destroy | AWS makes a **new, empty bucket**. First delete by hand, in each Region, what AWS made and a destroy leaves: the Glue database `amazon_security_lake_glue_db_<region>`, the queues `AmazonSecurityLakeManager-*`, and the Lambda function `AmazonSecurityLake*` with its event source mappings. Otherwise queries fail, and AWS warns of trouble when only a part is gone, such as the roles |
 | Another Region in the provider | The main data lake is made again there |
 | `retention`, `kms_key_arn`, `copy_to_main_region` | In place |
+| `retention.delete_after_days` to `0`, or `copy_to_main_region` back to `false` | **Not confirmed that AWS ends the old rule.** Plan again after the apply. If the change is still there, logs are still deleted or copied: change it in the console, under Regions or Rollup Regions |
 | Any field of `sources` or `custom_sources` | The source is made again. Files stay, with a short gap |
 | `access` of a subscriber | The subscriber is made again, with a new role or share |
 | Other fields of a subscriber | In place. For `query`, AWS can make a new share that the subscriber must accept again |
@@ -341,8 +343,9 @@ AWS has no ID for a data lake besides its ARN, so there is no `id`.
 
 - It uses `us-east-1` and `us-west-2`, and can take two hours.
 - **Only in an account that has no Security Lake and is no member of an organization with one.** The test would change it.
-- **It leaves things behind:** the buckets `aws-security-data-lake-*`, the Glue databases `amazon_security_lake_glue_db*`, and the
-  administrators in Lake Formation. Delete them by hand. The KMS keys are deleted after 7 days, and the logs then cannot be read any more.
+- **It leaves things behind:** the buckets `aws-security-data-lake-*`, the Glue databases `amazon_security_lake_glue_db*`, the queues
+  `AmazonSecurityLakeManager-*`, the Lambda functions `AmazonSecurityLake*` with their event source mappings, and the administrators in
+  Lake Formation. Delete them by hand in both Regions. The KMS keys are deleted after 7 days, and the logs then cannot be read any more.
 - It does not test other accounts, `query`, or if logs arrive.
 
 ## AWS References

@@ -249,6 +249,11 @@ variable "tables" {
   }
 
   validation {
+    condition     = alltrue([for table in values(var.tables) : table == null || try(!table.compaction.enabled || !contains(["brotli", "lz4"], lower(lookup(table.properties, "write.parquet.compression-codec", "zstd"))), false)])
+    error_message = "tables[*].properties: AWS cannot compact files with the write.parquet.compression-codec lz4 or brotli. Take zstd, snappy or gzip, or set compaction = { enabled = false }. Invalid keys: ${join(", ", [for key, table in var.tables : key if !(table == null || try(!table.compaction.enabled || !contains(["brotli", "lz4"], lower(lookup(table.properties, "write.parquet.compression-codec", "zstd"))), false))])}."
+  }
+
+  validation {
     condition     = alltrue([for table in values(var.tables) : table == null || try(table.encryption == null || contains(["customer_key", "aws_key"], table.encryption), false)])
     error_message = "tables[*].encryption must be customer_key, aws_key or left out, which uses the encryption of the bucket. Invalid keys: ${join(", ", [for key, table in var.tables : key if !(table == null || try(table.encryption == null || contains(["customer_key", "aws_key"], table.encryption), false))])}."
   }

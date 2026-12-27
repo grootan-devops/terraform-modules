@@ -359,7 +359,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["capacity", "compute_seconds", "queries_failed", "usage_day", "usage_month", "usage_share"]) && local.alarms["capacity"].threshold == 128 && local.alarms["usage_day"].threshold == 3 && local.alarms["usage_month"].threshold == 80 && local.alarms["usage_month"].dimensions["UsageType"] == "SERVERLESS_COMPUTE" && local.alarms["usage_month"].dimensions["UsageLimitId"] == "limit-1" && strcontains(local.alarms["queries_failed"].metric_queries["query"].expression, "SUM(QueriesFailed)") && local.alarms["capacity"].namespace == "AWS/Redshift-Serverless" && length(local.alarms["capacity"].metric_queries) == 0
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["capacity", "compute_seconds", "queries_failed", "usage_day", "usage_month", "usage_share"]) && local.alarms["capacity"].threshold == 128 && local.alarms["capacity"].evaluation_periods == 1 && local.alarms["usage_day"].threshold == 3 && local.alarms["usage_month"].threshold == 80 && local.alarms["usage_month"].dimensions["UsageType"] == "SERVERLESS_COMPUTE" && local.alarms["usage_month"].dimensions["UsageLimitId"] == "limit-1" && strcontains(local.alarms["queries_failed"].metric_queries["query"].expression, "SUM(QueriesFailed)") && local.alarms["capacity"].namespace == "AWS/Redshift-Serverless" && length(local.alarms["capacity"].metric_queries) == 0
     error_message = "The alarms must fit the limits."
   }
 
@@ -1270,7 +1270,7 @@ run "cluster_every_feature" {
       lake_formation  = true
       statements      = { More = { actions = ["sqs:GetQueueUrl"], resources = ["arn:aws:sqs:us-east-1:111122223333:x"] } }
     }
-    parameters   = { auto_mv = "false" }
+    parameters   = { auto_mv = "false", enable_large_strings_opt_in = "Yes" }
     usage_limits = { month = { type = "concurrency_scaling", amount = 100 }, day = { type = "spectrum", amount = 10, period = "daily", action = "stop" }, share = { type = "cross_region_sharing", amount = 1, period = "weekly", action = "metric" } }
     alarms       = { create = true, disabled = ["connections"], thresholds = { commit_queue = 5, usage_day = 3 } }
     alerts       = { team = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:team", events = ["monitoring"], severity = "INFO", enabled = false } }
@@ -1284,7 +1284,6 @@ run "cluster_every_feature" {
       backup_schedule       = ["rate(12 hours)"]
       backup_copy           = { region = "eu-central-1", kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111" }
       final_snapshot        = false
-      schedules             = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)" }, morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)", enabled = false } }
     }
   }
 
@@ -1294,7 +1293,7 @@ run "cluster_every_feature" {
   }
 
   assert {
-    condition     = jsonencode({ for parameter in aws_redshift_parameter_group.this[0].parameter : parameter.name => parameter.value }) == jsonencode({ auto_mv = "false", enable_case_sensitive_identifier = "true", enable_user_activity_logging = "true", require_ssl = "true", statement_timeout = "60000", use_fips_ssl = "true" })
+    condition     = jsonencode({ for parameter in aws_redshift_parameter_group.this[0].parameter : parameter.name => parameter.value }) == jsonencode({ auto_mv = "false", enable_case_sensitive_identifier = "true", enable_large_strings_opt_in = "Yes", enable_user_activity_logging = "true", require_ssl = "true", statement_timeout = "60000", use_fips_ssl = "true" })
     error_message = "The parameters must reach the cluster."
   }
 
@@ -1316,11 +1315,6 @@ run "cluster_every_feature" {
   assert {
     condition     = aws_redshift_snapshot_schedule_association.this[0].schedule_identifier == "shop-prod-reports" && jsonencode(aws_redshift_snapshot_schedule.this[0].definitions) == jsonencode(["rate(12 hours)"]) && aws_redshift_snapshot_copy.this[0].destination_region == "eu-central-1" && aws_redshift_snapshot_copy.this[0].retention_period == 7 && aws_redshift_snapshot_copy_grant.this[0].region == "eu-central-1" && aws_redshift_snapshot_copy_grant.this[0].kms_key_id == var.cluster.backup_copy.kms_key_arn && aws_redshift_snapshot_copy.this[0].snapshot_copy_grant_name == "shop-prod-reports"
     error_message = "Snapshots must follow the schedule and go to the other Region with its key."
-  }
-
-  assert {
-    condition     = aws_redshift_scheduled_action.this["evening"].target_action[0].pause_cluster[0].cluster_identifier == "shop-prod-reports" && length(aws_redshift_scheduled_action.this["evening"].target_action[0].resume_cluster) == 0 && aws_redshift_scheduled_action.this["evening"].enable && aws_redshift_scheduled_action.this["morning"].target_action[0].resume_cluster[0].cluster_identifier == "shop-prod-reports" && !aws_redshift_scheduled_action.this["morning"].enable && aws_redshift_scheduled_action.this["morning"].name == "shop-prod-reports-redshift-morning"
-    error_message = "The cluster must pause and resume."
   }
 
   assert {
@@ -1371,6 +1365,23 @@ run "cluster_every_feature" {
   assert {
     condition     = aws_redshift_endpoint_access.this["offices"].endpoint_name == "shop-prod-reports-offices" && length(aws_redshift_endpoint_access.this["a-very-long-label-of-an-entrance"].endpoint_name) <= 30 && output.endpoint_addresses["offices"] == "offices.example"
     error_message = "Names of entrances have at most 30 characters."
+  }
+}
+
+run "cluster_schedules" {
+  command   = apply
+  state_key = "cluster_schedules"
+
+  variables {
+    type = "cluster"
+    cluster = {
+      schedules = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)" }, morning = { action = "resume", schedule = "cron(0 5 ? * MON-FRI *)", enabled = false } }
+    }
+  }
+
+  assert {
+    condition     = aws_redshift_scheduled_action.this["evening"].target_action[0].pause_cluster[0].cluster_identifier == "shop-prod-reports" && length(aws_redshift_scheduled_action.this["evening"].target_action[0].resume_cluster) == 0 && aws_redshift_scheduled_action.this["evening"].enable && aws_redshift_scheduled_action.this["morning"].target_action[0].resume_cluster[0].cluster_identifier == "shop-prod-reports" && !aws_redshift_scheduled_action.this["morning"].enable && aws_redshift_scheduled_action.this["morning"].name == "shop-prod-reports-redshift-morning"
+    error_message = "The cluster must pause and resume."
   }
 }
 
@@ -1802,6 +1813,21 @@ run "cluster_window_fails" {
     type = "cluster"
     cluster = {
       maintenance_window = "sunday"
+    }
+  }
+
+  expect_failures = [var.cluster]
+}
+
+run "cluster_schedules_multi_az_fails" {
+  command = plan
+
+  variables {
+    type = "cluster"
+    cluster = {
+      nodes     = 2
+      multi_az  = true
+      schedules = { evening = { action = "pause", schedule = "cron(0 20 ? * MON-FRI *)" } }
     }
   }
 

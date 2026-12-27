@@ -3,7 +3,7 @@ provider "aws" {
 }
 
 variables {
-  application = "ecs-sbx"
+  application = "sbx-ecs"
   environment = "dev"
   name        = "it"
 }
@@ -32,7 +32,7 @@ run "setup_security_group" {
   variables {
     description = "ECS sandbox test"
     vpc_id      = run.setup_vpc.id
-    egress      = { all = { cidr_ipv4 = "0.0.0.0/0", ip_protocol = "-1", description = "Images and AWS APIs" } }
+    egress      = { all = { cidr_ipv4 = "0.0.0.0/0", protocol = "-1", description = "Images and AWS APIs" } }
   }
 }
 
@@ -50,7 +50,7 @@ run "setup_key" {
       fargate = {
         service            = "fargate.amazonaws.com"
         actions            = ["kms:GenerateDataKeyWithoutPlaintext", "kms:CreateGrant"]
-        encryption_context = { "aws:ecs:clusterAccount" = split(":", run.setup_security_group.arn)[4], "aws:ecs:clusterName" = "ecs-sbx-dev-it" }
+        encryption_context = { "aws:ecs:clusterAccount" = split(":", run.setup_security_group.arn)[4], "aws:ecs:clusterName" = "sbx-ecs-dev-it" }
         grant_operations   = ["Decrypt"]
       }
     }
@@ -59,7 +59,7 @@ run "setup_key" {
       logs = {
         principals = { Service = ["logs.us-east-1.amazonaws.com"] }
         actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:*:log-group:/aws/ecs/*ecs-sbx-dev-it/*"] }]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:us-east-1:*:log-group:/aws/ecs/*sbx-ecs-dev-it/*"] }]
       }
     }
   }
@@ -93,7 +93,7 @@ run "services" {
         command = ["sleep", "3600"]
         network = { public_ip = true }
         copies  = { min = 0, max = 1 }
-        scaling = { queue = { name = "ecs-sbx-none", messages_per_copy = 1 } }
+        scaling = { queue = { name = "sbx-ecs-none", messages_per_copy = 1 } }
       }
     }
 
@@ -121,20 +121,23 @@ run "new_release_and_schedules" {
 
     services = {
       web = {
-        image   = "public.ecr.aws/docker/library/busybox:stable"
-        port    = 8080
-        command = ["httpd", "-f", "-p", "8080", "-h", "/tmp"]
-        network = { public_ip = true }
-        copies  = { min = 1, max = 2 }
-        scaling = { schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", min = 1, max = 1 } } }
-        release = { wait_until_done = true }
+        image     = "public.ecr.aws/docker/library/busybox:stable"
+        port      = 8080
+        command   = ["httpd", "-f", "-p", "8080", "-h", "/tmp"]
+        read_only = false
+        network   = { public_ip = true }
+        volumes   = { data = { ebs = { size_gib = 1 } } }
+        mounts    = { data = { path = "/data" } }
+        copies    = { min = 1, max = 2 }
+        scaling   = { schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", min = 1, max = 1 } } }
+        release   = { wait_until_done = true }
       }
     }
   }
 
   assert {
-    condition     = output.service_arns["web"] == run.services.service_arns["web"] && length(aws_ecs_service.terraform["web"].volume_configuration) == 0
-    error_message = "The service must stay the same without the volume, the hook and blue/green."
+    condition     = output.service_arns["web"] == run.services.service_arns["web"]
+    error_message = "The service must stay the same without the hook and blue/green."
   }
 
   assert {

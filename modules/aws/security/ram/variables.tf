@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -156,7 +156,7 @@ variable "shares" {
 }
 
 variable "permissions" {
-  description = "Your own permissions, for less access than the AWS ones give. Per label: resource_type, as RAM spells it, such as ec2:IpamPool; actions; conditions. Use the label in shares[*].permissions."
+  description = "Your own permissions, for less access than the AWS ones give. AWS takes them only for some types, see the README. Per label: resource_type, as RAM spells it, such as ec2:IpamPool; actions; conditions. Use the label in shares[*].permissions."
   type = map(object({
     resource_type = string
     actions       = set(string)

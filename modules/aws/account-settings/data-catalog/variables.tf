@@ -32,7 +32,7 @@ variable "name" {
 }
 
 variable "tags" {
-  description = "Additional tags for the dashboards, the Glue catalog, the Lake Formation role and the alerts. The public access block takes no tags. The tags Application, Environment, Name and ManagedBy always win."
+  description = "Additional tags for the encryption role and the alerts: the settings themselves take none. The tags Application, Environment, Name and ManagedBy always win."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -115,7 +115,7 @@ variable "password_key" {
 }
 
 variable "lake_formation" {
-  description = "Settings of Lake Formation for this account and Region. Null (default) leaves them alone. **They overwrite what is there, also the list of admins.** admins may grant everything: add the role that runs Terraform. default_access decides who guards new databases and tables: iam (default) or lake_formation. cross_account_version is 3, 4 (default) or 5, and 5 cannot go back. full_table_access_engines lets other query engines read whole tables. data_filtering = { account_ids, session_tag_values } lets EMR and other engines filter rows and columns themselves. log_query_roles writes the role of a query into the CloudTrail log of S3. trusted_account_ids may see the ARNs of your users in their logs."
+  description = "Settings of Lake Formation for this account and Region. Null (default) leaves them alone. **They overwrite what is there, also the list of admins.** admins may grant everything: add the role that runs Terraform. default_access decides who guards new databases and tables: iam (default) or lake_formation. cross_account_version is 3, 4 (default) or 5, and 5 cannot go back. full_table_access_engines lets jobs of analytics/glue with access.lake_formation, and other query engines, use whole tables. data_filtering = { account_ids, session_tag_values } lets EMR and other engines filter rows and columns themselves. log_query_roles writes the role of a query into the CloudTrail log of S3. trusted_account_ids may see the ARNs of your users in their logs."
   type = object({
     admins                    = set(string)
     read_only_admins          = optional(set(string), [])

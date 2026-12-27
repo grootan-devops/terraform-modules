@@ -134,7 +134,7 @@ run "no_change" {
 
   assert {
     condition     = aws_db_instance.this.resource_id == run.defaults.resource_id && aws_db_instance.this.max_allocated_storage == 40
-    error_message = "A second plan must not change the database."
+    error_message = "A second plan must keep the database."
   }
 }
 

@@ -264,7 +264,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Public access | Not possible for table buckets: no input. |
 | High availability | Regional, managed by AWS. A copy in another Region is `replication`, off by default. |
 | Secrets | None. |
-| Cost | Storage, requests and compaction. Snapshot and file removal keep storage small. Replication and alarms add cost. |
+| Cost | Storage, requests, a monthly fee for each file, compaction, and each GB that PutRows takes in. Snapshot and file removal keep storage small. Replication and alarms add cost. |
 
 ### Key policy
 
@@ -396,6 +396,7 @@ To destroy a target bucket, set `force_destroy = true` and apply first: its repl
 | --- | --- | --- |
 | Creating a table fails with a KMS error | The key does not allow `maintenance.s3tables.amazonaws.com` | See [Key policy](#key-policy) |
 | A table does not show up in Athena | No `s3tablescatalog`, or a name with capital letters | See [Query the tables](#query-the-tables) |
+| A table is not compacted | It has columns of the type `fixed(n)`, or files with the compression `lz4` or `brotli` | Take `binary`, and `zstd`, `snappy` or `gzip` |
 | Old snapshots stay | The table has Iceberg tags, branches or `history.expire` properties | Remove them with your engine |
 | Replication status `FAILED` | A permission or key statement is missing, or the target is gone | Read `failureMessage`, fix it, AWS tries again |
 | A namespace cannot be deleted | It has tables that an engine made | Drop them first |

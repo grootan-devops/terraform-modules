@@ -1,3 +1,11 @@
+variable "sandbox_second_region" {
+  type = string
+}
+
+variable "sandbox_principal_arn" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

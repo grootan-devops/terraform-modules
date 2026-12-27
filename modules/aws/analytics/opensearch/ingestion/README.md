@@ -98,7 +98,7 @@ flowchart LR
 | `http` | `path` (`/ingest`) | Apps send a JSON list with `POST`, signed with the service name `osis` |
 | `otel` | `signal` (`logs`, `metrics`, `traces`), `path` (`/v1/<signal>`) | One kind for each pipeline |
 | `s3` | `queue` (`arn`, `url`), `bucket_arns`, `format` (`json`, `lines`, `csv`), `compression` (`automatic`), `kms_key_arns` of bucket and queue | The bucket tells the queue about new files: `notifications` of `storage/s3/standard` and `producers` of `integration/sqs` |
-| `kinesis` | `stream_arn`, `format` (`json`, `lines`), `from_start` (`false`), `fan_out` (`false`), `kms_key_arn` | `fan_out = true` makes an own consumer, which costs more and is faster |
+| `kinesis` | `stream_arn`, `format` (`json`, `lines`), `from_start` (`false`), `fan_out` (`false`), `kms_key_arn` | `fan_out = true` makes an own consumer, which costs more and is faster. It does not work with a stream of another account |
 | `dynamodb` | `table_arn`, `kms_key_arn`, `export_bucket` (`arn`, `path`, `kms_key_arn`) | The table needs a stream with new and old images, and point-in-time recovery for the export. Without `export_bucket` only new changes come |
 | `msk` | `cluster_arn`, `topic`, `group`, `format` (`json`, `plaintext`) | The cluster needs login with IAM, several-VPC access, and [a policy](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/configure-client-msk.html) for `osis.amazonaws.com` and `osis-pipelines.amazonaws.com` |
 
@@ -132,6 +132,7 @@ A stopped pipeline costs no compute units. **After a start, `s3`, `dynamodb` and
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
 | Use it from another account | `allowed_account_ids`. The other account calls `network/vpc-endpoint` with `opensearch_endpoints` and this `arn`, and gives its roles `producer_policy_json`. A pipeline with `network.public` needs a role of this account that they assume |
+| Read a Kinesis stream of another account | `source_data.kinesis.stream_arn`. The policy of the stream, and of its key, must allow `role_arn`. With `fan_out` AWS also needs a `consumer_arn`: write a `definition` for it |
 | Create it in another Region | `providers = { aws = aws.<alias> }`. With a VPC the sink must be in the same Region |
 | Copy it to other Regions | Not supported by AWS. Make one call for each Region |
 

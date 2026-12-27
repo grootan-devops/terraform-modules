@@ -142,6 +142,13 @@ locals {
       resources = distinct(flatten([for model in local.models : model.invoke_arns == null ? [model.model_arn] : model.invoke_arns]))
       condition = null
     }
+    CallModelsLater = {
+      actions = ["bedrock:GetAsyncInvoke", "bedrock:InvokeModel"]
+      resources = length([for model in local.models : true if strcontains(model.model_arn, "multimodal-embeddings")]) > 0 ? [
+        "arn:${local.partition}:bedrock:${local.region}::async-invoke/*", "arn:${local.partition}:bedrock:${local.region}:${local.account_id}:async-invoke/*",
+      ] : []
+      condition = null
+    }
     LookUpInferenceProfiles = {
       actions   = ["bedrock:GetInferenceProfile"]
       resources = length([for model in local.models : true if model.invoke_arns != null]) > 0 ? ["*"] : []
@@ -164,6 +171,11 @@ locals {
         [for file in local.certificates : file.kms_key_arn if file.kms_key_arn != null],
       ))
       condition = { StringEquals = { "kms:ViaService" = "s3.${local.region}.${local.dns_suffix}" } }
+    }
+    LookUpKeys = {
+      actions   = ["kms:DescribeKey"]
+      resources = local.managed ? distinct([for bucket in values(local.buckets) : bucket.kms_key_arn if bucket.kms_key_arn != null && coalesce(bucket.account_id, local.account_id) != local.account_id]) : []
+      condition = null
     }
     ListWorkBuckets = {
       actions   = ["s3:ListBucket"]

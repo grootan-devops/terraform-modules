@@ -67,7 +67,7 @@ flowchart LR
 | --- | --- | --- |
 | `aws_cloudfront_distribution.this` | On | `type = "standard"` |
 | `aws_cloudfront_multitenant_distribution.this` | Off | `type = "multi_tenant"` |
-| `aws_cloudfront_distribution_tenant.this["<label>"]`, `aws_cloudfront_connection_group.this["<label>"]` | One per entry | `tenants`, `connection_groups` |
+| `aws_cloudfront_distribution_tenant.this["<label>"]`, `aws_cloudfront_connection_group.this["<label>"]` | One per entry. **More than 10 tenants are paid** | `tenants`, `connection_groups` |
 | `aws_cloudfront_origin_access_control.this["s3"]`, `["lambda"]` | With such an origin | `origins` |
 | `aws_cloudfront_vpc_origin.this["<label>"]` | One per private origin with `arn` | `origins` |
 | `aws_lambda_permission.url`, `aws_lambda_permission.invoke` | With `function_arn` | `origins` |
@@ -76,7 +76,7 @@ flowchart LR
 | `aws_cloudfront_public_key.this`, `aws_cloudfront_key_group.this` | One per entry | `public_keys`, `key_groups` |
 | `aws_cloudfront_field_level_encryption_profile.this`, `aws_cloudfront_field_level_encryption_config.this` | One per entry | `field_encryption` |
 | `aws_cloudfront_trust_store.this`, `aws_cloudfront_connection_function.this` | Off | `client_certificates`, `connection_function` |
-| `aws_cloudfront_anycast_ip_list.this` | Off. **Very expensive** | `static_ips` |
+| `aws_cloudfront_anycast_ip_list.this` | Off. **Paid** | `static_ips` |
 | `aws_cloudfront_continuous_deployment_policy.this` | Off | `rollout` |
 | `aws_cloudfront_monitoring_subscription.this` | Off. **Paid** | `extra_metrics` |
 | `module.logs`, `aws_cloudwatch_log_delivery_source.this`, `aws_cloudwatch_log_delivery_destination.this`, `aws_cloudwatch_log_delivery.this` | Off | `logs` |
@@ -93,6 +93,8 @@ flowchart LR
 | `web` | Any public HTTPS address, such as an API or another provider | **Everybody who knows the address** |
 
 **For a load balancer `domain_name` is a name in its certificate**, such as `api.example.com`. With `web` this name also needs a DNS record to the load balancer. The name that AWS gives it, `dns_name`, answers every visitor with 502, because it is not in the certificate.
+
+`read_seconds` above 120 works only after a higher quota for the account.
 
 A bucket with your own KMS key also needs `kms:Decrypt` for `cloudfront.amazonaws.com` in the key policy, limited to the ARN of the site.
 
@@ -115,7 +117,7 @@ Each of the first three also takes a label of your own policies. **`cache` with 
 2. Apply. Then set `rollout = { staging_domain_name = module.staging.domain_name, percent = 5 }` in the first call. **AWS refuses `rollout` in the apply that makes the site.**
 3. When it works, change the first call too, and remove `rollout`.
 
-It does not work together with HTTP/3: set `http_version = "http2"` in both.
+It does not work together with HTTP/3: set `http_version = "http2"` in both. The first call must also have no `complete_seconds`.
 
 ### Many customers
 
@@ -141,6 +143,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | --- | --- | --- |
 | Remove copies after a release | `aws cloudfront create-invalidation --distribution-id <id> --paths "/*"` in your pipeline | New file names are better |
 | Fixed monthly plans of CloudFront | Console | |
+| Approval for `static_ips` | Ask in the console, **Static IPs**. AWS needs up to two days | Before the first apply. Not confirmed: if AWS refuses the list for a site with IPv6, set `ipv6 = false` |
 
 Left out because AWS calls it old: origin access identities (`aws_cloudfront_origin_access_identity`), `forwarded_values`, signers by account, logs to a bucket with ACL, and TLS below 1.2.
 
@@ -177,6 +180,13 @@ Left out because AWS calls it old: origin access identities (`aws_cloudfront_ori
 | `function_errors_<label>` | 1 | Test the function with a real request |
 | `slow_origin`, with `extra_metrics` | 3 seconds | Look at the load of the origin, or keep more copies |
 
+### Sandbox test
+
+`tests/sandbox` makes a real site in front of `example.com`, with a cache policy, headers, a function, logs and alarms. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- AWS needs some minutes to make the site, and again to delete it.
+- It sends no request, and does not test other origins, an own domain, `tenants` and `rollout`.
+
 ## Requirements & Providers
 
 | Name | Version |
@@ -192,7 +202,7 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 An app in a bucket, a private API, a function, a web ACL, own headers, redirects from a table, logs, alarms and DNS.
 
-These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and `except` in `countries`; `staging` and `domain_names` or `rollout`; `multi_tenant` and the inputs that say "only for type standard".
+These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and `except` in `countries`; `staging` and `domain_names` or `rollout`; HTTP/3 (the default of `http_version`) and `client_certificates`, `rollout` or `staging`; `client_certificates` and `http = "allow"`; `rollout` and `complete_seconds`; `functions` and the viewer events of `lambda_functions` in the same rule; `multi_tenant` and the inputs that say "only for type standard".
 
 ## Inputs Specification
 
@@ -228,15 +238,15 @@ These cannot be combined: `single_page_app` and pages for 403 or 404; `only` and
 | `error_pages` | Status to `{ page, status, cache_seconds = 10 }`. | `map(object({...}))` | `{}` | No |
 | `countries` | `{ only }` or `{ except }`. | `object({...})` | `{}` | No |
 | `web_acl_arn` | Web ACL with scope `cloudfront`. | `string` | `null` | No |
-| `client_certificates` | `{ bucket, key, region = "us-east-1", version, trust_store = { id }, mode = "required", show_ca_names = false, allow_expired = false }`. | `object({...})` | `null` | No |
+| `client_certificates` | `{ bucket, key, region = "us-east-1", version, trust_store = { id }, mode = "required", show_ca_names = false, allow_expired = false }`. Needs `http_version = "http2"`. | `object({...})` | `null` | No |
 | `connection_function` | `{ code, comment, key_value_store }`. | `object({...})` | `null` | No |
 | `cache_tag_header` | Header with tags for copies. | `string` | `null` | No |
-| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Very expensive.** | `object({...})` | `null` | No |
-| `staging` | This is the test copy of another site. | `bool` | `false` | No |
-| `rollout` | `{ staging_domain_name, percent = 5, header, value, sticky_seconds, enabled = true }`. | `object({...})` | `null` | No |
+| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Paid by the hour for each address.** | `object({...})` | `null` | No |
+| `staging` | This is the test copy of another site. Needs `http_version = "http2"`. | `bool` | `false` | No |
+| `rollout` | `{ staging_domain_name, percent = 5, header, value, sticky_seconds, enabled = true }`. Needs `http_version = "http2"`. | `object({...})` | `null` | No |
 | `tenant_parameters` | Name to `{ required = true, default, description }`. | `map(object({...}))` | `{}` | No |
 | `connection_groups` | Label to `{ ipv6 = true, static_ips_id, enabled = true }`. | `map(object({...}))` | `{}` | No |
-| `tenants` | Label to `{ domains, certificate_arn, managed_certificate = false, parameters, connection_group, web_acl_arn, without_waf = false, only_countries, enabled = true }`. | `map(object({...}))` | `{}` | No |
+| `tenants` | Label to `{ domains, certificate_arn, managed_certificate = false, parameters, connection_group, web_acl_arn, without_waf = false, only_countries, enabled = true }`. **Paid by the month above 10.** | `map(object({...}))` | `{}` | No |
 | `logs` | `{ create = false, bucket = { arn, prefix }, format = "json", retention_in_days = 3 }`. | `object({...})` | `{}` | No |
 | `encryption` | Of the logs in CloudWatch: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key in us-east-1 for these logs. | `string` | `null` | With such `logs` |

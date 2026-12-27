@@ -60,7 +60,7 @@ variable "sns_topic_arn" {
 }
 
 variable "alarms" {
-  description = "CloudWatch metric alarms keyed by stable alarm key. Each entry has exactly one mode: namespace and metric_name (simple), metric_queries (metric math, Metrics Insights or anomaly detection) or promql_query. Only description is required. See the README for every field, its default and its checks."
+  description = "CloudWatch metric alarms keyed by stable alarm key. Each entry has exactly one mode: namespace and metric_name (simple), metric_queries (metric math, Metrics Insights or anomaly detection) or promql_query. Only description is always required. See the README for every field and its default."
   type = map(object({
     description                                             = string
     comparison_operator                                     = optional(string)
@@ -360,8 +360,17 @@ variable "alarms" {
   }
 
   validation {
-    condition     = alltrue([for alarm in values(var.alarms) : length(alarm.metric_queries) <= 20])
-    error_message = "Too many metric_queries: ${join(", ", [for key, alarm in var.alarms : "${key} (${length(alarm.metric_queries)})" if length(alarm.metric_queries) > 20])}. Allowed: at most 20 per alarm."
+    condition = alltrue(flatten([
+      for alarm in values(var.alarms) : [
+        for queries in [values(alarm.metric_queries)] : length([for query in queries : query if query.metric_name != null]) <= 10 && length([for query in queries : query if query.expression != null]) <= 10
+      ]
+    ]))
+    error_message = "Too many metric_queries: ${join(", ", flatten([
+      for key, alarm in var.alarms : [
+        for queries in [values(alarm.metric_queries)] : "${key} (${length([for query in queries : query if query.metric_name != null])} with metric_name, ${length([for query in queries : query if query.expression != null])} with expression)"
+        if length([for query in queries : query if query.metric_name != null]) > 10 || length([for query in queries : query if query.expression != null]) > 10
+      ]
+    ]))}. Allowed per alarm: at most 10 with metric_name and at most 10 with expression. For more metrics use one expression with SELECT."
   }
 
   validation {
@@ -422,8 +431,17 @@ variable "alarms" {
   }
 
   validation {
-    condition     = alltrue([for alarm in values(var.alarms) : length(alarm.metric_queries) == 0 ? true : anytrue([for query in values(alarm.metric_queries) : query.return_data])])
-    error_message = "Alarms with metric_queries but no query with return_data = true: ${join(", ", [for key, alarm in var.alarms : key if length(alarm.metric_queries) == 0 ? false : !anytrue([for query in values(alarm.metric_queries) : query.return_data])])}. Allowed: at least one query with return_data = true."
+    condition = alltrue(flatten([
+      for alarm in values(var.alarms) : [
+        for results in [length([for query in values(alarm.metric_queries) : query if query.return_data])] : length(alarm.metric_queries) == 0 ? true : alarm.threshold_metric_id == null ? results == 1 : results >= 1
+      ]
+    ]))
+    error_message = "Wrong number of metric_queries with return_data = true: ${join(", ", flatten([
+      for key, alarm in var.alarms : [
+        for results in [length([for query in values(alarm.metric_queries) : query if query.return_data])] : "${key} (${results})"
+        if length(alarm.metric_queries) == 0 ? false : alarm.threshold_metric_id == null ? results != 1 : results < 1
+      ]
+    ]))}. Allowed: exactly one, the result that the alarm watches. With threshold_metric_id the metric and its band both have it."
   }
 
   validation {
@@ -722,8 +740,8 @@ variable "mute_rules" {
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.mute_rules) : can(regex("^[a-z][a-z0-9_]{0,63}$", key))])
-    error_message = "mute_rules keys ${jsonencode([for key in keys(var.mute_rules) : key if !can(regex("^[a-z][a-z0-9_]{0,63}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_]{0,63}$."
+    condition     = alltrue([for key in keys(var.mute_rules) : can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])
+    error_message = "mute_rules keys ${jsonencode([for key in keys(var.mute_rules) : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])} are invalid. Allowed: ^[a-z][a-z0-9_-]{0,63}$."
   }
 
   validation {

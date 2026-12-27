@@ -68,7 +68,7 @@ resource "aws_appconfig_configuration_profile" "this" {
 resource "aws_lambda_permission" "validator" {
   for_each = local.validator_functions
 
-  statement_id   = "${local.rendered_name}-${replace(each.key, ".", "-")}"
+  statement_id   = local.validator_statement_ids[each.key]
   action         = "lambda:InvokeFunction"
   function_name  = join(":", slice(split(":", each.value), 0, 7))
   qualifier      = try(split(":", each.value)[7], null)

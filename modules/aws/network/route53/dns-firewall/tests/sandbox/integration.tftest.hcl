@@ -1,3 +1,11 @@
+variable "sandbox_zone" {
+  type = string
+}
+
+variable "sandbox_managed_domain_list_id" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

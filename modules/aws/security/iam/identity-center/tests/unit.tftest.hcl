@@ -33,6 +33,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:mocked" }
   }
 
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-source:mocked" }
+  }
+
   mock_resource "aws_cloudwatch_log_delivery_destination" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-destination:mocked" }
   }
@@ -252,7 +256,33 @@ run "users_too_long" {
   command = plan
 
   variables {
-    users = { (replace(format("%101s", ""), " ", "u")) = { given_name = "A", family_name = "B", email = "x@example.com" } }
+    users = { (replace(format("%129s", ""), " ", "u")) = { given_name = "A", family_name = "B", email = "x@example.com" } }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "users_accents_and_length" {
+  command = plan
+
+  variables {
+    users = {
+      "müller@example.com"                     = { given_name = "A", family_name = "Müller" }
+      (replace(format("%128s", ""), " ", "u")) = { given_name = "A", family_name = "B", email = "x@example.com" }
+    }
+  }
+
+  assert {
+    condition     = length(aws_identitystore_user.this) == 2 && aws_identitystore_user.this["müller@example.com"].user_name == "müller@example.com"
+    error_message = "AWS allows accents and 128 characters in a user name."
+  }
+}
+
+run "users_slash" {
+  command = plan
+
+  variables {
+    users = { "a/b" = { given_name = "A", family_name = "B", email = "x@example.com" } }
   }
 
   expect_failures = [var.users]
@@ -982,6 +1012,16 @@ run "accounts_not_an_id" {
   expect_failures = [var.accounts]
 }
 
+run "accounts_same_id_twice" {
+  command = plan
+
+  variables {
+    accounts = { dev = "111122223333", development = "111122223333" }
+  }
+
+  expect_failures = [var.accounts]
+}
+
 run "applications" {
   state_key = "apps"
   command   = apply
@@ -1260,6 +1300,19 @@ run "access_control_attributes" {
   }
 }
 
+run "access_control_attributes_brackets" {
+  command = plan
+
+  variables {
+    access_control_attributes = { Email = "emails[primary eq true].value", Street = "addresses[type eq \"work\"].streetAddress" }
+  }
+
+  assert {
+    condition     = toset(flatten([for attribute in aws_ssoadmin_instance_access_control_attributes.this[0].attribute : [for value in attribute.value : tolist(value.source)]])) == toset(["$${path:emails[primary eq true].value}", "$${path:addresses[type eq \"work\"].streetAddress}"])
+    error_message = "The paths of AWS for email and address must be taken."
+  }
+}
+
 run "access_control_attributes_expression" {
   command = plan
 
@@ -1333,14 +1386,17 @@ run "additional_regions_null_name" {
   expect_failures = [var.additional_regions]
 }
 
-run "additional_regions_too_many" {
+run "additional_regions_raised_quota" {
   command = plan
 
   variables {
     additional_regions = ["us-east-1", "us-east-2", "us-west-1", "us-west-2", "eu-west-1", "eu-west-2"]
   }
 
-  expect_failures = [var.additional_regions]
+  assert {
+    condition     = length(aws_ssoadmin_region.this) == 6
+    error_message = "AWS can raise the quota, so the number must not be fixed."
+  }
 }
 
 run "all_on" {

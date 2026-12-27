@@ -590,7 +590,7 @@ variable "parameters" {
 }
 
 variable "durability" {
-  description = "Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README."
+  description = "Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower and each node costs more. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README."
   type        = string
   default     = null
 

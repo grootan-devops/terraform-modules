@@ -360,7 +360,7 @@ own certificate authority, imported into ACM by hand. It is also used as the cer
 ```bash
 export TF_VAR_server_certificate_arn=<ARN of the imported certificate>
 terraform init -test-directory=tests/sandbox
-terraform test -test-directory=tests/sandbox
+terraform test -verbose -test-directory=tests/sandbox
 ```
 
 It uses the zones `a` and `b` of the Region of the certificate. It does not cover SAML, Active Directory, the portal,

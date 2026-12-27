@@ -102,9 +102,9 @@ What you can put in `share`, on both sides:
 | `metrics` | CloudWatch metrics |
 | `logs` | Log groups |
 | `traces` | X-Ray traces |
-| `application_signals` | Services and service level objectives |
-| `application_insights` | Applications of Application Insights |
-| `internet_monitors` | Internet monitors of `network-monitoring` |
+| `application_signals` | Services and service level objectives. Share `metrics`, `logs` and `traces` too, or a part stays empty |
+| `application_insights` | Applications of Application Insights. Share `metrics`, `logs` and `traces` too |
+| `internet_monitors` | Internet monitors of `network-monitoring`. Share `metrics` and `logs` too |
 
 - **The sink must allow everything that a link shares**, or AWS refuses the whole link. Add it to the sink first.
 - A filter takes `=`, `!=`, `IN`, `NOT IN`, `LIKE` and `NOT LIKE`, joined by at most five `AND` or `OR`. `LIKE` finds
@@ -124,7 +124,7 @@ What you can put in `share`, on both sides:
 
 **Receive logs.** Give the output `log_receiver_arns` to the other accounts. They set it as `destination_arn` in `subscription_filters` of
 [`log-group`](../log-group/README.md). An account that is allowed only through `organization_ids` also needs `role_arn` there: a role of its
-own that may use `logs:PutLogEvents` on this ARN.
+own that `logs.amazonaws.com` may assume, and that may use `logs:PutLogEvents` on the ARN of **its own log group** with `:*` at the end.
 
 **Copy all logs.** Call it in the management account, or in the account that is the delegated administrator for CloudWatch. Turn on trusted
 access for CloudWatch once in the console: then AWS also makes the role it needs. Only new log lines are copied, not old ones.
@@ -132,6 +132,17 @@ access for CloudWatch once in the console: then AWS also makes the role it needs
 - The key must be in the account and Region that get the copy, let `logs.<region>.amazonaws.com` use it, and have the tag `LogsManaged = true`.
 - `log_group_name` can use `${source.accountId}`, `${source.region}`, `${source.logGroup}` and `${source.org.id}`. In Terraform write them with
   two dollar signs. Without it, groups with the same name in two accounts become one.
+- **Masked data arrives unmasked.** AWS copies the original line, also when `data_protection` hides a part of it at the source, and provider
+  6.75.0 cannot change this. Leave such log groups out, with `log_groups = "LogGroupName NOT LIKE '/orders/%'"`. A `DATA_PROTECTION_POLICY` of
+  `account-settings/cloudwatch` in the account that gets the copies may mask them again, but AWS does not confirm it.
+- **Set an end date for the copies yourself.** AWS makes their log groups, this module cannot set one, and by default a log group keeps logs for ever.
+  Run this in the account that gets the copies, once for each Region, with at least 30 days:
+
+```bash
+aws logs put-account-policy --policy-name central --policy-type RETENTION_POLICY \
+  --policy-document '{"retentionInDays": 90, "enforcementMode": "RETROACTIVE"}' \
+  --selection-criteria 'LogGroupNamePrefix="/central/"'
+```
 
 ### Accounts and Regions
 
@@ -177,7 +188,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 - **Both sides limit what is shared.** `share` on the sink is the most, `share` on the link is what the account gives. The
   default on both is only metrics and logs.
 - **Logs can hold personal data.** Everybody who may read logs in the monitoring account then reads them. Use
-  `log_group_filter`, and `data_protection` of `log-group`.
+  `log_group_filter`, and `data_protection` of `log-group`, which does not mask the copies of `central_logs`.
 - The monitoring account can only read. It cannot change anything in the other accounts.
 - `Resource = "*"` in the policy means the sink that the policy is on. AWS writes it this way.
 
@@ -195,7 +206,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | IAM | The policies of the sink and of the receivers name who may connect. The role of the receivers may only write into their streams. |
 | Public access | Only the accounts or organization that you name. |
 | Secrets | None. |
-| Cost | Looking is free for metrics and logs, and the first copy of traces is free. `log_receivers` costs what the stream costs. `central_logs`: the first copy is free, you pay for storage, and for `backup` as a second copy. |
+| Cost | Looking is free for metrics and logs, and the first copy of traces is free. `log_receivers` costs what the stream costs. `central_logs`: the first copy is free, you pay for storage, which grows until you set an end date, and for `backup` as a second copy. |
 
 ## Requirements & Providers
 
@@ -261,6 +272,7 @@ Four accounts in one Region. All IDs are placeholders.
 | `application`, `environment`, `name` in the monitoring account | **Replaces the sink.** AWS refuses it while a link exists |
 | `sink.allowed_sources` | In place, for new links and changes. Remove the link too, to stop an account that is already linked |
 | `sink_arn`, `account_label` or a label of `links` | Replaces the link. The data is missing for a moment |
+| Taking `log_group_filter` or `metric_filter` away | Set it to `"*"` and apply, then remove the line. Removing it at once may leave the filter in AWS |
 | Everything else | In place |
 
 To remove everything, delete the links first, then the sink.

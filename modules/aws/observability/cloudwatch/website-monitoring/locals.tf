@@ -110,6 +110,8 @@ locals {
       comparison_operator = "LessThanThreshold"
       threshold           = lookup(var.alarms.thresholds, "${key}_failing", 90)
       treat_missing_data  = local.seconds_between_runs[key] > 0 && canary.duration_in_seconds == 0 ? "breaching" : "notBreaching"
+
+      warm_up_period_duration_in_minutes = local.seconds_between_runs[key] > 0 && canary.duration_in_seconds == 0 ? 15 : null
     } if var.alarms.create && canary.enabled && !contains(var.alarms.disabled, "${key}_failing")
   }
 

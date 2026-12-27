@@ -69,6 +69,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:mocked" }
   }
 
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-source:mocked" }
+  }
+
   mock_resource "aws_cloudwatch_log_delivery_destination" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-destination:mocked" }
   }
@@ -95,6 +99,26 @@ mock_provider "aws" {
 
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws-cn:iam::111122223333:role/mocked" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "europe"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "eu-central-1" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
   }
 }
 
@@ -634,8 +658,50 @@ run "login_with_jwt" {
   }
 
   assert {
+    condition     = !contains([for statement in local.role_statements : statement.Sid], "GetSignedToken")
+    error_message = "Without a signed token as actor_token the role may not ask for one."
+  }
+
+  assert {
     condition     = jsondecode(aws_cloudcontrolapi_resource.rate_limit["per-user"].desired_state).DimensionKeys == ["$.context.jwt.sub", "$.context.jwt.team"] && output.invoke_policy_json == null
     error_message = "With tokens a caller is the claim sub, and there is no policy for AWS roles."
+  }
+}
+
+run "token_exchange_with_a_signed_token" {
+  command = plan
+
+  variables {
+    authorizer = "jwt"
+    jwt        = { discovery_url = "https://login.example.com/.well-known/openid-configuration", audiences = ["gateway"] }
+
+    oauth_clients = {
+      signed = { client_id = "gateway", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/idp-AbCdEf", endpoints = { issuer = "https://login.example.com", authorization = "https://login.example.com/authorize", token = "https://login.example.com/token" }, token_exchange = { actor_token = "AWS_IAM_ID_TOKEN_JWT" } }
+      unused = { client_id = "gateway", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/idp-AbCdEf", discovery_url = "https://login.example.com/.well-known/openid-configuration", token_exchange = { actor_token = "AWS_IAM_ID_TOKEN_JWT" } }
+    }
+
+    targets = { crm = { mcp_server = { url = "https://crm.example.com/mcp" }, login = { type = "oauth", label = "signed", grant = "token_exchange" } } }
+  }
+
+  assert {
+    condition     = jsonencode([for statement in local.role_statements : statement if statement.Sid == "GetSignedToken"]) == jsonencode([{ Sid = "GetSignedToken", Effect = "Allow", Action = ["sts:GetWebIdentityToken"], Resource = ["*"], Condition = { "ForAllValues:StringEquals" = { "sts:IdentityTokenAudience" = ["https://login.example.com/token"] }, Null = { "sts:IdentityTokenAudience" = "false" } } }])
+    error_message = "The role may ask for a signed token, but only for the identity provider that a target uses."
+  }
+}
+
+run "token_exchange_with_an_unknown_token_address" {
+  command = plan
+
+  variables {
+    authorizer    = "jwt"
+    jwt           = { discovery_url = "https://login.example.com/.well-known/openid-configuration", audiences = ["gateway"] }
+    oauth_clients = { signed = { client_id = "gateway", secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop/idp-AbCdEf", discovery_url = "https://login.example.com/.well-known/openid-configuration", token_exchange = { actor_token = "AWS_IAM_ID_TOKEN_JWT" } } }
+    targets       = { crm = { mcp_server = { url = "https://crm.example.com/mcp" }, login = { type = "oauth", label = "signed", grant = "token_exchange" } } }
+  }
+
+  assert {
+    condition     = jsonencode([for statement in local.role_statements : statement if statement.Sid == "GetSignedToken"]) == jsonencode([{ Sid = "GetSignedToken", Effect = "Allow", Action = ["sts:GetWebIdentityToken"], Resource = ["*"] }])
+    error_message = "With discovery_url the token address is not known, so the right has no limit."
   }
 }
 
@@ -664,6 +730,11 @@ run "policies_log_only" {
   assert {
     condition     = keys(aws_bedrockagentcore_policy.permit) == ["read_orders"] && keys(aws_bedrockagentcore_policy.forbid) == ["no_deletes"] && strcontains(aws_bedrockagentcore_policy.permit["read_orders"].definition[0].cedar[0].statement, "Gateway::\"arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-tools-a1b2c3d4e5\"") && endswith(aws_bedrockagentcore_policy.permit["read_orders"].definition[0].cedar[0].statement, ");") && strcontains(aws_bedrockagentcore_policy.forbid["no_deletes"].definition[0].cedar[0].statement, "gateway/shop-prod-tools-a1b2c3d4e5") && aws_bedrockagentcore_policy.permit["read_orders"].validation_mode == "IGNORE_ALL_FINDINGS" && aws_bedrockagentcore_policy.permit["read_orders"].policy_engine_id == "shop_prod_tools_mocked-a1b2c3d4e5"
     error_message = "Each text must become one policy with the ARN of the gateway in it."
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_policy.permit["read_orders"].name == "shop_prod_tools_read_orders" && aws_bedrockagentcore_policy.forbid["no_deletes"].name == "shop_prod_tools_no_deletes"
+    error_message = "The name of a policy must be unique in the account, so it has the name of the gateway in it."
   }
 }
 
@@ -700,12 +771,17 @@ run "long_policy_engine_name" {
     gateway_name = "a-gateway-with-a-name-of-forty-eight-characters1"
     encryption   = "aws_key"
     kms_key_arn  = null
-    policies     = { all = "permit(principal, action, resource is AgentCore::Gateway);" }
+    policies     = { all = "permit(principal, action, resource is AgentCore::Gateway);", a_label_with_a_name_of_forty_eight_characters_x = "permit(principal, action, resource is AgentCore::Gateway);" }
   }
 
   assert {
     condition     = can(regex("^a_gateway_with_a_name_of_forty_eight_ch_[0-9a-f]{8}$", aws_bedrockagentcore_policy_engine.this["this"].name)) && length(aws_bedrockagentcore_policy_engine.this["this"].name) == 48 && aws_bedrockagentcore_policy_engine.this["this"].encryption_key_arn == null
     error_message = "The name of the engine is shortened with a hash to at most 48 characters."
+  }
+
+  assert {
+    condition     = can(regex("^all_[0-9a-f]{8}$", aws_bedrockagentcore_policy.permit["all"].name)) && can(regex("^a_label_with_a_name_of_forty_eight_char_[0-9a-f]{8}$", aws_bedrockagentcore_policy.permit["a_label_with_a_name_of_forty_eight_characters_x"].name)) && length(aws_bedrockagentcore_policy.permit["a_label_with_a_name_of_forty_eight_characters_x"].name) == 48
+    error_message = "The name of a policy with a long gateway name is the label with a hash, at most 48 characters."
   }
 }
 
@@ -894,7 +970,7 @@ run "gateway_before_a_change" {
   state_key = "replace"
 
   providers = {
-    aws = aws.china
+    aws = aws.europe
   }
 
   variables {
@@ -913,7 +989,7 @@ run "small_change_keeps_the_gateway" {
   state_key = "replace"
 
   providers = {
-    aws = aws.china
+    aws = aws.europe
   }
 
   variables {
@@ -935,7 +1011,7 @@ run "tool_search_makes_a_new_gateway" {
   state_key = "replace"
 
   providers = {
-    aws = aws.china
+    aws = aws.europe
   }
 
   variables {
@@ -955,7 +1031,7 @@ run "protocol_makes_a_new_gateway" {
   state_key = "replace"
 
   providers = {
-    aws = aws.china
+    aws = aws.europe
   }
 
   variables {
@@ -2099,6 +2175,22 @@ run "rejects_foreign_key" {
   }
 
   expect_failures = [data.aws_kms_key.this]
+}
+
+run "rejects_tool_search_in_other_region" {
+  command = plan
+
+  providers = {
+    aws = aws.china
+  }
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    mcp         = { tool_search = true }
+  }
+
+  expect_failures = [aws_bedrockagentcore_gateway.this]
 }
 
 run "rejects_web_search_in_other_region" {

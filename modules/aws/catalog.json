@@ -104,7 +104,7 @@
   "account-settings/bedrock": {
    "title": "AWS Bedrock Account Settings Module",
    "service": "Bedrock, AgentCore",
-   "summary": "Amazon Bedrock settings that exist once for an account, or once for each Region of it: the form and the terms of models, logs of all model calls, a guardrail that nobody can skip, and the key of the AgentCore token vault.",
+   "summary": "Amazon Bedrock settings that exist once for an account, or once for each Region of it: the form and the terms of models, logs of all model calls, a guardrail for every call through the `bedrock-runtime` endpoint, and the key of the AgentCore token vault.",
    "layer": "account",
    "create": "Once for each account and Region with AI models",
    "price_while_idle": "None. Logs cost by size",
@@ -159,7 +159,7 @@
      "from": [
       "ai/bedrock.arn"
      ],
-     "for": "A guardrail that no app can leave out"
+     "for": "A guardrail that no app can leave out on the `bedrock-runtime` endpoint"
     },
     {
      "input": "enforced_guardrail.version",
@@ -821,7 +821,7 @@
     "role_arn": "ARN of the role of the agent. For the policy of a gateway, memory, key or bucket that the agent uses.",
     "invoke_policy_json": "Policy for the role of a caller: it may call this agent. For inline_policies of security/iam/role. Null with jwt.",
     "caller_role_arn": "Role that the roles in shared_with assume to call a harness. Null without shared_with and for a runtime, which they call directly.",
-    "endpoint_arns": "Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them.",
+    "endpoint_arns": "Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them, together with the output arn: AWS checks both.",
     "memory_id": "ID of the memory that the module made. Null without it. For apps that read the memory.",
     "memory_arn": "ARN of the memory that the agent uses. Null without memory. For memory.existing of another agent.",
     "gateway_arn": "ARN of the own gateway. Null without it. For gateways of another agent.",
@@ -992,7 +992,7 @@
    "summary": "Creates one gateway for AI agents: a single address behind which your agents find all their tools. A tool can be a Lambda function, an API, an MCP server, a knowledge base, the web search of AWS, or another agent. The module also makes the role of the gateway, the saved logins for the systems behind it, and the policies that say who may call which tool.",
    "layer": "app",
    "create": "One for the tools that several agents of an environment share",
-   "price_while_idle": "None. You pay for each call",
+   "price_while_idle": "None. You pay for each call. Only `resource_configuration_arn` and the tool index of `mcp.tool_search` cost money all the time",
    "required": [
     "application",
     "environment",
@@ -1256,7 +1256,7 @@
    "summary": "Creates one Amazon Bedrock knowledge base and its data sources. It reads your documents, and an app or AI agent finds the passages that answer a question.",
    "layer": "data",
    "create": "One for the documents of an app, or of a group of people with the same rights",
-   "price_while_idle": "None for `managed` and S3 Vectors. A store of your own may have a price by the hour",
+   "price_while_idle": "`managed`: none while it is empty, then each GB of documents costs money every month, also without a search. S3 Vectors: storage only. A store of your own may have a price by the hour",
    "required": [
     "application",
     "environment",
@@ -2212,7 +2212,7 @@
     "arn": "ARN of the domain, for destination.opensearch.domain_arn of analytics/firehose, store.opensearch of ai/knowledge-base, data_sources of integration/appsync and connections of another domain.",
     "name": "Name of the domain.",
     "endpoint": "Host name of the domain without https://, for the settings of apps, store.opensearch.endpoint of ai/knowledge-base, and the CNAME record of custom_domain.",
-    "dashboard_url": "Address of the dashboards. In a VPC it opens only from networks that the security groups let in.",
+    "dashboard_url": "Address of the dashboards. In a VPC it opens only from networks that the security groups let in. With saml it is never the dualstack address, because SAML does not work there.",
     "reader_policy_json": "IAM policy for a role of this account that reads and searches. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch.",
     "writer_policy_json": "IAM policy for a role of this account that reads and writes. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch.",
     "vpc_endpoint_addresses": "Label of each entry of vpc_endpoints to its host name, for the apps in that VPC.",
@@ -2940,7 +2940,7 @@
    "summary": "A data warehouse for SQL on much data. `type` chooses how it runs: `serverless`, which you pay only while queries run, or `cluster`, with nodes that you choose.",
    "layer": "data",
    "create": "One for the reports of an environment. A second one only when teams must not slow each other down",
-   "price_while_idle": "`serverless`: storage only. `cluster`: each node by the hour",
+   "price_while_idle": "`serverless`: storage only, and zero-ETL each time it loads changes. `cluster`: each node by the hour",
    "required": [
     "application",
     "environment",
@@ -3630,7 +3630,7 @@
      "from": [
       "security/secrets-manager.arn"
      ],
-     "for": "Login to another registry, such as Docker Hub. Set `secret_name = \"ecr-pullthroughcache/...\"` there: AWS wants this start"
+     "for": "Login to another registry, such as Docker Hub. Set `secret_name = \"ecr-pullthroughcache/...\"` and `encryption = \"aws_key\"` there: ECR takes no other name, and cannot read a secret with your own key"
     },
     {
      "input": "kms_key_arn",
@@ -4125,7 +4125,7 @@
      "from": [
       "integration/sns.arn"
      ],
-     "for": "Who hears of a problem with nodes or versions"
+     "for": "Who hears of a failed update of the cluster"
     }
    ],
    "used_by": {
@@ -6793,7 +6793,7 @@
    "summary": "Makes a web API that calls your Lambda functions, HTTP backends, private load balancers or AWS services such as SQS. You write the routes in a simple list, or bring your own OpenAPI document. One call makes one API with one stage, its permissions, and if you want its domain, limits, logs and alarms.",
    "layer": "app",
    "create": "One for each API that must be private or needs WAF, API keys, a cache or checks of requests",
-   "price_while_idle": "None. `cache` by the hour",
+   "price_while_idle": "None. `cache` by the hour, and a private API needs an interface endpoint, by the hour",
    "required": [
     "application",
     "endpoint",
@@ -7663,7 +7663,7 @@
    "summary": "Creates EventBridge rules: when an event happens, such as a new image in ECR, a rule sends it to up to 5 targets, such as a Lambda function, a queue or a workflow. The rules are on the `default` bus, where AWS services send their events, or on a classic bus of your own.",
    "layer": "app",
    "create": "One for the rules of an app",
-   "price_while_idle": "None. Events of AWS services are free",
+   "price_while_idle": "None. Events of AWS services are free in the same account",
    "required": [
     "application",
     "environment",
@@ -8044,7 +8044,7 @@
    "summary": "Lets a domain or an email address send mail with Amazon SES: the identity with DKIM, one configuration set with safe settings, the list of DNS records that you must create, and the rights for your app.",
    "layer": "data",
    "create": "One for each domain that sends mail. Two environments in one account need two domains, such as `dev.example.com` and `qa.example.com`",
-   "price_while_idle": "None of the module itself. The plan of the account may have a monthly price, see [Plans](#plans). `dedicated_ips`, `deliverability_manager` and `global_endpoint` have one too",
+   "price_while_idle": "None of the module itself. The plan of the account may have a monthly price, see [Plans](#plans). Only `dedicated_ips` has one too. `deliverability_manager` and `global_endpoint` cost for each mail",
    "required": [
     "application",
     "environment",
@@ -10724,7 +10724,7 @@
    "summary": "Creates one network (VPC) with subnets, route tables, internet access, network ACLs and flow logs. All other network modules build on it.",
    "layer": "network",
    "create": "Once for each environment. Lower environments may share one, and preprod and prod may share another. Never lower with higher",
-   "price_while_idle": "`nat`, for each zone and address. All else is free",
+   "price_while_idle": "`nat`, for each zone and address, and `encryption_control`. All else is free",
    "required": [
     "application",
     "cidr_block",
@@ -11156,7 +11156,7 @@
      "from": [
       "network/load-balancer.arn"
      ],
-     "for": "Your service, behind a load balancer of the type `network`"
+     "for": "Your service, behind a load balancer of the type `network`. It can belong to only one endpoint service"
     },
     {
      "input": "gateway_load_balancer_arns[*]",
@@ -11620,7 +11620,7 @@
    "summary": "A web ACL that stops bad requests before they reach your app. It protects load balancers, API Gateway, AppSync, Cognito, Amplify and CloudFront.",
    "layer": "app",
    "create": "One for all load balancers and APIs of an environment that take the same rules",
-   "price_while_idle": "Each web ACL and each rule by the month",
+   "price_while_idle": "Until 2027-01-31 each web ACL and each rule by the month, then each protected resource by the hour",
    "required": [
     "application",
     "environment",
@@ -11739,7 +11739,7 @@
    "summary": "Creates CloudWatch alarms and sends their messages to an SNS topic: metric alarms, composite alarms that combine others, and mute rules for planned work. Every service module of this repository uses it for its own alarms.",
    "layer": "any",
    "create": "Only for alarms that no module has. Every service module makes its own with `alarms`",
-   "price_while_idle": "Each alarm by the month",
+   "price_while_idle": "Each metric of an alarm by the month",
    "required": [
     "application",
     "environment",
@@ -11891,7 +11891,7 @@
    "summary": "Creates CloudWatch dashboards, and Contributor Insights rules to show on them.",
    "layer": "app",
    "create": "One for each app and environment",
-   "price_while_idle": "Each dashboard by the month, after some free ones",
+   "price_while_idle": "Each dashboard and each enabled rule by the month, after some free ones. Managed rules are never free",
    "required": [
     "application",
     "environment",
@@ -12369,7 +12369,7 @@
    "summary": "Checks whether your app survives a failure. You say what you expect, such as \"back after 5 minutes when a data center fails\", and where the resources of the app are. Resilience Hub reads them, and an AI assessment tells you what would go wrong and how to fix it.",
    "layer": "app",
    "create": "One for each app that must survive a failure",
-   "price_while_idle": "None. Each assessment and each minute of a failure test has a price",
+   "price_while_idle": "Each entry of `services` by the month, and more with `dependency_discovery`. The rest is free until a failure test runs",
    "required": [
     "application",
     "environment",
@@ -12527,7 +12527,7 @@
    "summary": "One TLS certificate for one or more domains. The module proves in Route 53 that the domains are yours, and waits until AWS has issued the certificate. AWS renews it by itself.",
    "layer": "app",
    "create": "One for each load balancer, website or API. In `us-east-1` for CloudFront",
-   "price_while_idle": "None. A certificate with `exportable` has a price",
+   "price_while_idle": "None",
    "required": [
     "application",
     "domain_name",
@@ -12889,7 +12889,7 @@
    "summary": "Records the settings of your resources, and checks them with rules. You name a service, and **all** rules of AWS for it are on. You can leave single ones out.",
    "layer": "account",
    "create": "Once for each account and Region. Rules for all accounts once, in the account that manages them",
-   "price_while_idle": "None. You pay for each change it records and each check",
+   "price_while_idle": "None without `resources`. With them many rules check every day, also without a change",
    "required": [
     "application",
     "environment",
@@ -13772,7 +13772,7 @@
    "summary": "Finds personal data in S3, such as names, card numbers and passwords, and warns when a bucket becomes public.",
    "layer": "account",
    "create": "Once for each account and Region, best for the whole organization from one account",
-   "price_while_idle": "Each bucket by the month. Jobs cost by the size of what they read",
+   "price_while_idle": "Each bucket by the month, and automated discovery until you turn it off. Jobs cost by the size of what they read",
    "required": [
     "application",
     "environment",
@@ -14038,7 +14038,7 @@
    "summary": "Turns on AWS Security Hub, which shows the findings of GuardDuty, Inspector and Macie in one place and can change them as they arrive. With only the required inputs it turns Security Hub on in this account and Region, on the free plan.",
    "layer": "account",
    "create": "Once for each account and Region, with `aggregation` in one Region",
-   "price_while_idle": "None on the plan `free`. `essentials` is paid for each server, image and function",
+   "price_while_idle": "None on the plan `free`. `essentials` is paid for each server, image, function, and IAM user and role",
    "required": [
     "application",
     "environment",
@@ -14618,7 +14618,7 @@
    "summary": "A shared file system for servers, containers and functions. Many can read and write the same files at the same time, over several zones.",
    "layer": "data",
    "create": "One for the files that several servers, containers or functions of an app share. For one user of the files take a bucket",
-   "price_while_idle": "Storage only",
+   "price_while_idle": "Storage, and the daily backup",
    "required": [
     "application",
     "environment",
@@ -15219,7 +15219,7 @@
      "from": [
       "storage/backup.role_arn"
      ],
-     "for": "The role for these backups"
+     "for": "The role for these backups. `storage/backup` needs `include_s3 = true`"
     },
     {
      "input": "alarms.sns_topic_arn",

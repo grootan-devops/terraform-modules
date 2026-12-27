@@ -763,6 +763,29 @@ run "several_accounts" {
   }
 }
 
+run "flow_scope_at_limit" {
+  command = plan
+
+  variables {
+    flow_scope = { targets = [for i in range(1000) : { account_id = format("%012d", i % 100), region = "us-north-${floor(i / 100)}" }] }
+  }
+
+  assert {
+    condition     = length(aws_networkflowmonitor_scope.this[0].target) == 1000
+    error_message = "AWS allows 1,000 pairs of 100 accounts and their Regions."
+  }
+}
+
+run "flow_scope_too_many_pairs" {
+  command = plan
+
+  variables {
+    flow_scope = { targets = [for i in range(1001) : { account_id = format("%012d", i % 100), region = "${i < 1000 ? "us" : "eu"}-north-${floor(i / 100) % 10}" }] }
+  }
+
+  expect_failures = [var.flow_scope]
+}
+
 run "null_targets" {
   command = plan
 
@@ -904,7 +927,7 @@ run "tags_bad_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]

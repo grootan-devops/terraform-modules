@@ -195,10 +195,7 @@ run "every_feature" {
         database       = "raw"
         schedule       = "cron(15 2 * * ? *)"
         table_prefix   = "c_"
-        s3             = [{ path = "s3://shop-landing/orders/", exclude = ["**.tmp"], sample_size = 5, queue = { arn = "arn:aws:sqs:eu-west-1:111122223333:files" }, connection = "vpc" }]
-        iceberg        = ["s3://shop-ice/a"]
-        hudi           = ["s3://shop-hudi"]
-        delta          = ["s3://shop-delta/t/"]
+        s3             = [{ path = "s3://shop-landing/orders/", exclude = ["**.tmp"], queue = { arn = "arn:aws:sqs:eu-west-1:111122223333:files" }, connection = "vpc" }]
         kms_key_arns   = ["arn:aws:kms:eu-west-1:111122223333:key/1e5c4d8f-9a2b-4c3d-8e4f-6a7b8c9d0e1f"]
         lake_formation = true
         configuration  = "{\"Version\":1.0}"
@@ -209,10 +206,17 @@ run "every_feature" {
         jdbc             = [{ connection = "shop", path = "shop/public/%", exclude = ["tmp*"] }]
         mongodb          = [{ connection = "mongo", path = "shop/orders" }]
         dynamodb         = [{ table = "orders" }, { table = "arn:aws:dynamodb:eu-west-1:444455556666:table/x", scan_all = true }]
-        catalog          = [{ database = "events", tables = ["web_clicks"] }]
         new_folders_only = true
         role             = { arn = "arn:aws:iam::111122223333:role/own" }
       }
+      formats = {
+        database = "raw"
+        s3       = [{ path = "s3://shop-landing/clicks/", sample_size = 5 }]
+        iceberg  = ["s3://shop-ice/a"]
+        hudi     = ["s3://shop-hudi"]
+        delta    = ["s3://shop-delta/t/"]
+      }
+      known = { database = "events", catalog = [{ database = "events", tables = ["web_clicks"] }] }
     }
 
     quality_rules = { orders = { rules = "Rules = [ IsComplete \"id\" ]", table = { database = "raw", name = "orders" } }, plain = { rules = "Rules = [ RowCount > 0 ]" } }
@@ -222,7 +226,8 @@ run "every_feature" {
       start  = { workflow = "nightly", schedule = "cron(0 2 * * ? *)", crawlers = ["files"] }
       then   = { workflow = "nightly", after = { crawlers = ["files"], jobs = ["scala"], any = true }, jobs = ["silver"], arguments = { "--full" = "yes" } }
       event  = { workflow = "nightly", event = { batch_size = 5 }, jobs = ["silver"] }
-      manual = { jobs = ["scala"], enabled = false }
+      manual = { jobs = ["scala"] }
+      paused = { jobs = ["scala"], schedule = "cron(0 3 * * ? *)", enabled = false }
     }
 
     schemas               = { order = { definition = "{}", format = "JSON", compatibility = "FULL" } }
@@ -338,17 +343,22 @@ run "every_feature" {
   }
 
   assert {
-    condition     = aws_glue_crawler.this["files"].database_name == "shop_dev_lake_raw" && aws_glue_crawler.this["files"].schedule == "cron(15 2 * * ? *)" && one(aws_glue_crawler.this["files"].recrawl_policy).recrawl_behavior == "CRAWL_EVENT_MODE" && one(aws_glue_crawler.this["files"].schema_change_policy).update_behavior == "UPDATE_IN_DATABASE" && one(aws_glue_crawler.this["files"].schema_change_policy).delete_behavior == "DELETE_FROM_DATABASE" && one(aws_glue_crawler.this["files"].s3_target).event_queue_arn == "arn:aws:sqs:eu-west-1:111122223333:files" && one(aws_glue_crawler.this["files"].s3_target).connection_name == "shop-dev-lake-vpc" && one(aws_glue_crawler.this["files"].s3_target).sample_size == 5 && length(aws_glue_crawler.this["files"].iceberg_target) + length(aws_glue_crawler.this["files"].hudi_target) + length(aws_glue_crawler.this["files"].delta_target) == 3 && one(aws_glue_crawler.this["files"].lake_formation_configuration).use_lake_formation_credentials
+    condition     = aws_glue_crawler.this["files"].database_name == "shop_dev_lake_raw" && aws_glue_crawler.this["files"].schedule == "cron(15 2 * * ? *)" && one(aws_glue_crawler.this["files"].recrawl_policy).recrawl_behavior == "CRAWL_EVENT_MODE" && one(aws_glue_crawler.this["files"].schema_change_policy).update_behavior == "UPDATE_IN_DATABASE" && one(aws_glue_crawler.this["files"].schema_change_policy).delete_behavior == "DELETE_FROM_DATABASE" && one(aws_glue_crawler.this["files"].s3_target).event_queue_arn == "arn:aws:sqs:eu-west-1:111122223333:files" && one(aws_glue_crawler.this["files"].s3_target).connection_name == "shop-dev-lake-vpc" && one(aws_glue_crawler.this["formats"].s3_target).sample_size == 5 && length(aws_glue_crawler.this["formats"].iceberg_target) + length(aws_glue_crawler.this["formats"].hudi_target) + length(aws_glue_crawler.this["formats"].delta_target) == 3 && one(aws_glue_crawler.this["files"].lake_formation_configuration).use_lake_formation_credentials
     error_message = "A crawler has its sources."
   }
 
   assert {
-    condition     = one(aws_glue_crawler.this["databases"].recrawl_policy).recrawl_behavior == "CRAWL_NEW_FOLDERS_ONLY" && one(aws_glue_crawler.this["databases"].schema_change_policy).update_behavior == "LOG" && one(aws_glue_crawler.this["databases"].jdbc_target).path == "shop/public/%" && one(aws_glue_crawler.this["databases"].mongodb_target).connection_name == "shop-dev-lake-mongo" && length(aws_glue_crawler.this["databases"].dynamodb_target) == 2 && one(aws_glue_crawler.this["databases"].catalog_target).database_name == "events" && aws_glue_crawler.this["databases"].role == "arn:aws:iam::111122223333:role/own" && jsonencode(keys(module.crawler_roles)) == jsonencode(["files"])
+    condition     = one(aws_glue_crawler.this["databases"].recrawl_policy).recrawl_behavior == "CRAWL_NEW_FOLDERS_ONLY" && one(aws_glue_crawler.this["databases"].schema_change_policy).update_behavior == "LOG" && one(aws_glue_crawler.this["databases"].jdbc_target).path == "shop/public/%" && one(aws_glue_crawler.this["databases"].mongodb_target).connection_name == "shop-dev-lake-mongo" && length(aws_glue_crawler.this["databases"].dynamodb_target) == 2 && one(aws_glue_crawler.this["known"].catalog_target).database_name == "events" && aws_glue_crawler.this["databases"].role == "arn:aws:iam::111122223333:role/own" && jsonencode(keys(module.crawler_roles)) == jsonencode(["files", "formats", "known"])
     error_message = "Databases can be a source."
   }
 
   assert {
-    condition     = jsonencode(local.crawler_statements["files"].ReadFiles.resources) == jsonencode(["arn:aws:s3:::shop-landing/orders/*", "arn:aws:s3:::shop-ice/a*", "arn:aws:s3:::shop-hudi/*", "arn:aws:s3:::shop-delta/t/*"]) && jsonencode(local.crawler_statements["files"].ReadQueues.resources) == jsonencode(["arn:aws:sqs:eu-west-1:111122223333:files"]) && jsonencode(local.crawler_statements["files"].WriteCatalog.resources) == jsonencode(["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:database/shop_dev_lake_raw", "arn:aws:glue:eu-west-1:111122223333:table/shop_dev_lake_raw/*"]) && contains(keys(local.crawler_statements["files"]), "MakeNetworkInterface")
+    condition     = jsondecode(aws_glue_crawler.this["known"].configuration).Grouping.TableGroupingPolicy == "CombineCompatibleSchemas" && aws_glue_crawler.this["formats"].configuration == null && jsondecode(aws_glue_crawler.this["files"].configuration).Version == 1
+    error_message = "A crawler of known tables has the configuration that AWS adds itself, so that a second plan shows no change."
+  }
+
+  assert {
+    condition     = jsonencode(local.crawler_statements["files"].ReadFiles.resources) == jsonencode(["arn:aws:s3:::shop-landing/orders/*"]) && jsonencode(local.crawler_statements["formats"].ReadFiles.resources) == jsonencode(["arn:aws:s3:::shop-landing/clicks/*", "arn:aws:s3:::shop-ice/a*", "arn:aws:s3:::shop-hudi/*", "arn:aws:s3:::shop-delta/t/*"]) && jsonencode(local.crawler_statements["files"].ReadQueues.resources) == jsonencode(["arn:aws:sqs:eu-west-1:111122223333:files"]) && jsonencode(local.crawler_statements["files"].WriteCatalog.resources) == jsonencode(["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:database/shop_dev_lake_raw", "arn:aws:glue:eu-west-1:111122223333:table/shop_dev_lake_raw/*"]) && contains(keys(local.crawler_statements["files"]), "MakeNetworkInterface")
     error_message = "A crawler reads only its sources and writes only its database."
   }
 
@@ -358,13 +368,18 @@ run "every_feature" {
   }
 
   assert {
-    condition     = aws_glue_trigger.this["start"].type == "SCHEDULED" && aws_glue_trigger.this["start"].start_on_creation && aws_glue_trigger.this["then"].type == "CONDITIONAL" && one(aws_glue_trigger.this["then"].predicate).logical == "ANY" && length(one(aws_glue_trigger.this["then"].predicate).conditions) == 2 && one(aws_glue_trigger.this["then"].actions).arguments["--full"] == "yes" && aws_glue_trigger.this["event"].type == "EVENT" && one(aws_glue_trigger.this["event"].event_batching_condition).batch_size == 5 && aws_glue_trigger.this["manual"].type == "ON_DEMAND" && !aws_glue_trigger.this["manual"].enabled && one(aws_glue_trigger.this["start"].actions).crawler_name == "shop-dev-lake-files" && aws_glue_workflow.this["nightly"].max_concurrent_runs == 2
+    condition     = aws_glue_trigger.this["start"].type == "SCHEDULED" && aws_glue_trigger.this["start"].start_on_creation && aws_glue_trigger.this["then"].type == "CONDITIONAL" && one(aws_glue_trigger.this["then"].predicate).logical == "ANY" && length(one(aws_glue_trigger.this["then"].predicate).conditions) == 2 && one(aws_glue_trigger.this["then"].actions).arguments["--full"] == "yes" && aws_glue_trigger.this["event"].type == "EVENT" && one(aws_glue_trigger.this["event"].event_batching_condition).batch_size == 5 && aws_glue_trigger.this["start"].enabled && aws_glue_trigger.this["event"].enabled && aws_glue_trigger.this["paused"].type == "SCHEDULED" && !aws_glue_trigger.this["paused"].enabled && one(aws_glue_trigger.this["start"].actions).crawler_name == "shop-dev-lake-files" && aws_glue_workflow.this["nightly"].max_concurrent_runs == 2
     error_message = "Each trigger has its type."
   }
 
   assert {
-    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["silver_failed", "silver_memory", "stream_batch_time", "stream_failed"]) && jsonencode(local.alarms["silver_failed"].dimensions) == jsonencode({ JobName = "shop-dev-lake-silver", JobRunId = "ALL", ObservabilityGroup = "error", Type = "count" }) && local.alarms["silver_memory"].threshold == 80
-    error_message = "Alarms are for single jobs."
+    condition     = aws_glue_trigger.this["manual"].type == "ON_DEMAND" && !aws_glue_trigger.this["manual"].enabled
+    error_message = "A trigger by hand must not run its jobs in the apply."
+  }
+
+  assert {
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["silver_failed", "silver_memory", "stream_batch_time", "stream_failed"]) && jsonencode(local.alarms["silver_failed"].dimensions) == jsonencode({ JobName = "shop-dev-lake-silver", JobRunId = "ALL", ObservabilityGroup = "error", Type = "count" }) && local.alarms["silver_memory"].threshold == 0.8
+    error_message = "Alarms are for single jobs, and AWS counts memory from 0 to 1."
   }
 
   assert {
@@ -373,7 +388,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = alltrue([for names in [output.crawler_names, output.crawler_arns, output.crawler_role_arns] : length(names) == 2]) && length(output.connection_names) == 6 && output.workflow_names["nightly"] == "shop-dev-lake-nightly" && length(output.workflow_arns) == 1 && length(output.schema_arns) == 1
+    condition     = alltrue([for names in [output.crawler_names, output.crawler_arns, output.crawler_role_arns] : length(names) == 4]) && length(output.connection_names) == 6 && output.workflow_names["nightly"] == "shop-dev-lake-nightly" && length(output.workflow_arns) == 1 && length(output.schema_arns) == 1
     error_message = "The outputs must be there."
   }
 }
@@ -684,6 +699,35 @@ run "database_location_fails" {
   expect_failures = [var.databases]
 }
 
+run "allowed_values" {
+  command = plan
+
+  variables {
+    connections = {
+      crawl-snowflake = { url = "jdbc:snowflake://shop.snowflakecomputing.com/?user=reader&db=shop&role=read&warehouse=small", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } }
+      own-login       = { type = "POSTGRESQL", properties = { HOST = "db.example.com" }, secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" }, oauth2 = { token_url = "https://example.com/token", client_id = "abc" } }
+      kafka           = { type = "KAFKA", url = "b-1.example.com:9094" }
+    }
+
+    jobs = {
+      many   = { script = "s3://b/a.py", concurrent_runs = 4000 }
+      stream = { script = "s3://b/a.py", type = "streaming", worker_type = "G.2X" }
+    }
+
+    tables = {
+      one   = { database = "d", location = "s3://b/one/", columns = [{ name = "id", type = "long" }] }
+      one2  = { database = "d", location = "s3://b/one2/", columns = [{ name = "id", type = "long" }] }
+      again = { database = "e", location = "s3://b/two/", columns = [{ name = "id", type = "long" }], optimize = { enabled = false } }
+      two   = { database = "d", location = "s3://b/two/", columns = [{ name = "id", type = "long" }], optimize = { enabled = false } }
+    }
+  }
+
+  assert {
+    condition     = strcontains(nonsensitive(aws_glue_connection.this["crawl-snowflake"].connection_properties)["JDBC_CONNECTION_URL"], "?user=reader&") && one(aws_glue_job.this["many"].execution_property).max_concurrent_runs == 4000 && local.worker_types["stream"] == "G.2X" && length(aws_glue_catalog_table_optimizer.orphan_files) == 2
+    error_message = "What AWS allows must pass."
+  }
+}
+
 run "table_label_fails" {
   command = plan
 
@@ -764,6 +808,26 @@ run "table_optimize_fails" {
   expect_failures = [var.tables]
 }
 
+run "table_same_location_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "d", location = "s3://b/t/", columns = [{ name = "id", type = "long" }] }, b = { database = "e", location = "s3://b/t/", columns = [{ name = "id", type = "long" }] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "table_location_inside_fails" {
+  command = plan
+
+  variables {
+    tables = { a = { database = "d", location = "s3://b/t/", columns = [{ name = "id", type = "long" }] }, b = { database = "d", location = "s3://b/t/new/", format = "json", columns = [{ name = "id", type = "long" }] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
 run "optimizer_role_fails" {
   command = plan
 
@@ -778,7 +842,7 @@ run "connection_label_fails" {
   command = plan
 
   variables {
-    connections = { A = { url = "jdbc:x" } }
+    connections = { A = { url = "jdbc:x", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
   }
 
   expect_failures = [var.connections]
@@ -788,7 +852,7 @@ run "connection_url_fails" {
   command = plan
 
   variables {
-    connections = { a = { type = "JDBC" } }
+    connections = { a = { type = "JDBC", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
   }
 
   expect_failures = [var.connections]
@@ -814,11 +878,41 @@ run "connection_secret_fails" {
   expect_failures = [var.connections]
 }
 
+run "connection_login_fails" {
+  command = plan
+
+  variables {
+    connections = { a = { url = "jdbc:postgresql://db.example.com:5432/shop" } }
+  }
+
+  expect_failures = [var.connections]
+}
+
+run "connection_mongodb_login_fails" {
+  command = plan
+
+  variables {
+    connections = { a = { type = "MONGODB", url = "mongodb://db.example.com:27017/shop" } }
+  }
+
+  expect_failures = [var.connections]
+}
+
+run "connection_database_type_fails" {
+  command = plan
+
+  variables {
+    connections = { a = { type = "POSTGRESQL", properties = { HOST = "db.example.com" }, secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
+  }
+
+  expect_failures = [var.connections]
+}
+
 run "connection_password_fails" {
   command = plan
 
   variables {
-    connections = { a = { url = "jdbc:x", properties = { PASSWORD = "x" } } }
+    connections = { a = { url = "jdbc:x", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" }, properties = { PASSWORD = "x" } } }
   }
 
   expect_failures = [var.connections]
@@ -828,7 +922,17 @@ run "connection_url_password_fails" {
   command = plan
 
   variables {
-    connections = { a = { url = "jdbc:x?password=y" } }
+    connections = { a = { url = "jdbc:x?password=y", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
+  }
+
+  expect_failures = [var.connections]
+}
+
+run "connection_url_user_name_fails" {
+  command = plan
+
+  variables {
+    connections = { a = { url = "jdbc:postgresql://db.example.com:5432/shop?user=reader", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
   }
 
   expect_failures = [var.connections]
@@ -838,7 +942,7 @@ run "connection_url_user_fails" {
   command = plan
 
   variables {
-    connections = { a = { type = "MONGODB", url = "mongodb://a:b@c/d" } }
+    connections = { a = { type = "MONGODB", url = "mongodb://a:b@c/d", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" } } }
   }
 
   expect_failures = [var.connections]
@@ -848,7 +952,7 @@ run "connection_subnet_fails" {
   command = plan
 
   variables {
-    connections = { a = { url = "jdbc:x", network = { subnet_id = "x", availability_zone = "a", security_group_ids = ["sg-0123456789abcdef0"] } } }
+    connections = { a = { url = "jdbc:x", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-abc" }, network = { subnet_id = "x", availability_zone = "a", security_group_ids = ["sg-0123456789abcdef0"] } } }
   }
 
   expect_failures = [var.connections]
@@ -919,6 +1023,26 @@ run "job_small_worker_fails" {
 
   variables {
     jobs = { a = { script = "s3://b/a.py", worker_type = "G.025X" } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "job_stream_worker_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", type = "streaming", worker_type = "G.4X" } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "job_concurrent_runs_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", concurrent_runs = 0 } }
   }
 
   expect_failures = [var.jobs]
@@ -1164,6 +1288,36 @@ run "crawler_sample_fails" {
   expect_failures = [var.crawlers]
 }
 
+run "crawler_queue_sample_fails" {
+  command = plan
+
+  variables {
+    crawlers = { a = { database = "d", s3 = [{ path = "s3://b/", sample_size = 5, queue = { arn = "arn:aws:sqs:eu-west-1:111122223333:files" } }] } }
+  }
+
+  expect_failures = [var.crawlers]
+}
+
+run "crawler_queue_sources_fails" {
+  command = plan
+
+  variables {
+    crawlers = { a = { database = "d", s3 = [{ path = "s3://b/x/", queue = { arn = "arn:aws:sqs:eu-west-1:111122223333:files" } }, { path = "s3://b/y/" }] } }
+  }
+
+  expect_failures = [var.crawlers]
+}
+
+run "crawler_catalog_sources_fails" {
+  command = plan
+
+  variables {
+    crawlers = { a = { database = "d", s3 = [{ path = "s3://b/" }], catalog = [{ database = "d", tables = ["t"] }] } }
+  }
+
+  expect_failures = [var.crawlers]
+}
+
 run "crawler_configuration_fails" {
   command = plan
 
@@ -1281,6 +1435,29 @@ run "trigger_job_fails" {
 
   variables {
     triggers = { a = { jobs = ["x"] } }
+  }
+
+  expect_failures = [var.triggers]
+}
+
+run "trigger_crawlers_fails" {
+  command = plan
+
+  variables {
+    crawlers = { for label in ["a", "b", "c"] : label => { database = "d", s3 = [{ path = "s3://b/" }] } }
+    triggers = { a = { crawlers = ["a", "b", "c"] } }
+  }
+
+  expect_failures = [var.triggers]
+}
+
+run "trigger_event_off_fails" {
+  command = plan
+
+  variables {
+    jobs      = { a = { script = "s3://b/a.py" } }
+    workflows = { w = {} }
+    triggers  = { a = { jobs = ["a"], workflow = "w", event = {}, enabled = false } }
   }
 
   expect_failures = [var.triggers]

@@ -13,7 +13,7 @@ variables {
   name           = "it"
   engine_version = "7.3"
   node_type      = "db.t4g.small"
-  users          = { app = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" } }
+  users          = { app = { access_string = "on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" } }
 }
 
 run "setup_vpc" {
@@ -96,7 +96,7 @@ run "no_change" {
 
   assert {
     condition     = output.arn == run.cluster.arn && output.endpoint == run.cluster.endpoint
-    error_message = "A second plan must not change the cluster."
+    error_message = "A second plan must keep the cluster."
   }
 }
 

@@ -74,12 +74,12 @@ flowchart LR
 | Cheaper storage for logs that nobody reads | `log_storage_tier = "INTELLIGENT_TIERING"` | Free to turn on. Logs that nobody read for 30 days, and again after 90 days, cost less |
 | Personal data hidden in every log group | `log_policies` with `DATA_PROTECTION_POLICY` | Free for the class Standard, charged for each GB in Infrequent Access |
 | All logs sent to one place | `log_policies` with `SUBSCRIPTION_FILTER_POLICY` | The destination costs money |
-| Traces of AgentCore agents and other apps, searchable in CloudWatch | `transaction_search = { enabled = true }` | **Charged** for each GB of traces, for all apps of the account that send traces to X-Ray |
+| Traces of AgentCore agents and other apps, searchable in CloudWatch | `transaction_search = { enabled = true }` | **Charged** for each GB of traces, for all apps of the account that send traces to X-Ray, and for `indexed_percent` above 1 |
 | Metrics grouped by your own tags | `telemetry_enrichment` | AWS lists no price for it |
 | Metrics of AWS services in PromQL | `otel_enrichment` | **Charged** for each GB that gets a tag |
 | Detailed metrics of an ElastiCache group | `resource_metrics` | **Charged** |
 | Logs changed or renamed while they arrive | `pipelines` | No charge above the normal price of logs |
-| Logs in Athena or Redshift | `s3_tables` | No storage charge. Reading them is charged by S3 |
+| Logs in Athena or Redshift, for as long as the log group keeps them | `s3_tables` | No storage charge. Reading them is charged by S3 |
 
 One log group only? Use `observability/cloudwatch/log-group`.
 
@@ -105,7 +105,22 @@ covers all.
 - **`METRIC_EXTRACTION_POLICY` stops Container Insights and Application Signals**, unless you exclude
   `/aws/containerinsights`, `/aws/ecs/containerinsights` and `/aws/application-signals/data`.
 - Prefixes of two policies of the same type must not overlap: `/a` and `/a/b` do.
-- A log group with its own transformer or index policy ignores the one of the account. Masking and subscriptions add up.
+- A log group with its own transformer or index policy ignores the one of the account, except an index policy for a data source. Masking and
+  subscriptions add up.
+
+### Pipelines from S3 or another company
+
+A pipeline with `body` that reads from S3, Okta or another company needs a log group that exists and allows it, or AWS drops the logs. Make it
+first with `observability/cloudwatch/log-group`, and write its name into the sink. Pipelines for metrics need nothing.
+
+```hcl
+producers = {
+  pipelines = {
+    service     = "telemetry-pipelines.observabilityadmin.amazonaws.com"
+    source_arns = ["arn:aws:observabilityadmin:us-east-1:111122223333:telemetry-pipeline/*"]
+  }
+}
+```
 
 ### Accounts and Regions
 
@@ -193,7 +208,7 @@ statements, for `key_policy_statements` of `security/kms`:
 | --- | --- |
 | Encryption | S3 tables use your key by default. Nothing else here takes a key. |
 | Deletion protection | AWS has none for these settings. |
-| Backup | Nothing to back up. S3 tables hold copies of logs. |
+| Backup | Nothing to back up. S3 tables are no backup: a row goes when its log group no longer keeps it, or is deleted. For longer copies send logs to S3 with a subscription. |
 | High availability | All settings are Regional and managed by AWS. |
 | Logging | Changes are in CloudTrail. |
 | Alarms | Off by default: `alarms = { create = true }`. See [Alarms](#alarms). |
@@ -251,12 +266,12 @@ Before you use it:
 | `kms_key_arn` | Your key. Needed exactly when `s3_tables.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
 | `log_policies` | Label to `{ type, document, selection_criteria = null }`. See [Log policies](#log-policies). | `map(object({...}))` | `{}` | No |
 | `log_storage_tier` | `STANDARD` or `INTELLIGENT_TIERING`. `null` changes nothing. | `string` | `null` | No |
-| `transaction_search` | `enabled` sends the traces of the account to CloudWatch (`true`) or back to X-Ray (`false`). `indexed_percent`, 0 to 100: how many also get a summary in X-Ray; AWS uses 1 when nobody set it. `null` changes nothing. | `object` | `null` | No |
+| `transaction_search` | `enabled` sends the traces of the account to CloudWatch (`true`) or back to X-Ray (`false`). `indexed_percent`, 0 to 100: how many also get a summary in X-Ray; AWS uses 1 when nobody set it. 1 percent is free, above it AWS charges for each span. `null` changes nothing. | `object` | `null` | No |
 | `telemetry_enrichment` | Adds the tags of your resources to metrics and logs. | `bool` | `false` | No |
 | `otel_enrichment` | `{ create = false, include = {}, exclude = {} }`. Both map a namespace to metric names, `[]` for all. **Costs money.** | `object({...})` | `{}` | No |
 | `resource_metrics` | Label to `{ resource_arn, metrics = [] }`. ElastiCache replication groups only. **Costs money.** | `map(object({...}))` | `{}` | No |
-| `pipelines` | Name to `{ data_source = { name, type }, processors = "[]", role = null, managed_policy_arns = [], permissions_boundary_arn = null }`, or `{ body }` for your own configuration. At most 20 steps. | `map(object({...}))` | `{}` | No |
-| `s3_tables` | `{ create = false, sources = [{ name = "*", type = "*" }], role = null, managed_policy_arns = [], permissions_boundary_arn = null }`. The default sends all logs. | `object({...})` | `{}` | No |
+| `pipelines` | Name to `{ data_source = { name, type }, processors = "[]", role = null, managed_policy_arns = [], permissions_boundary_arn = null }`, or `{ body }` for your own configuration. At most 100 steps. | `map(object({...}))` | `{}` | No |
+| `s3_tables` | `{ create = false, sources = [{ name = "*", type = "*" }], role = null, managed_policy_arns = [], permissions_boundary_arn = null }`. The default sends all logs. The tables keep a log as long as its log group does. | `object({...})` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
 
 ## Outputs Specification
@@ -303,6 +318,9 @@ Before you use it:
 | `transformation_errors` | `TRANSFORMER_POLICY` | Transformers of the account could not read this many lines, in 5 minutes | 1 |
 
 The other settings publish no metric for errors.
+
+**AWS allows 200 alarms with a Metrics Insights query in a Region**, for all modules together, and these are such alarms. Turn off what you do not
+need with `disabled`.
 
 ### What can fail
 

@@ -10,7 +10,7 @@ With only the required inputs you get three rule sets of AWS that block the usua
 | --- | --- |
 | Layer | `app` |
 | Create it | One for all load balancers and APIs of an environment that take the same rules |
-| Price while idle | Each web ACL and each rule by the month |
+| Price while idle | Until 2027-01-31 each web ACL and each rule by the month, then each protected resource by the hour |
 
 ## Connects to
 
@@ -80,7 +80,7 @@ flowchart LR
 
 | Name | Stops | Units |
 | --- | --- | --- |
-| `anti_ddos` | Floods of requests. **Paid** | 50 |
+| `anti_ddos` | Floods of requests. **Paid until 2027-01-31** | 50 |
 | `ip_reputation` (default) | Addresses that Amazon knows as bad | 25 |
 | `anonymous_ip` | VPN, Tor and hosting providers. It also blocks good visitors | 50 |
 | `known_bad_inputs` (default) | Requests of known attacks, such as Log4j | 200 |
@@ -94,7 +94,7 @@ flowchart LR
 | `wordpress` | Attacks on WordPress | 100 |
 | `account_creation` | Fake sign-ups. **Paid** | 50 |
 | `account_takeover` | Stolen passwords at the login. **Paid** | 50 |
-| `bot_control` | Bots. **Paid** | 50 |
+| `bot_control` | Bots. **Paid**, from 2027-02-01 only the level `TARGETED` | 50 |
 
 - **Start with `count_only = true`** for a new set in production. Look at the sampled requests for some days, then remove it.
 - **Uploads:** `common` blocks every body above 8 KB with a 403, also long JSON. Name the paths that may take more: `upload_paths = ["/upload"]`.
@@ -102,9 +102,9 @@ flowchart LR
   real files. When a rule stops good files, turn off only this rule in `actions`, such as `CrossSiteScripting_BODY = "count"`. Files can also
   go directly into S3 with a presigned URL: then they never pass WAF.
 - A wrong rule name in `actions` is ignored by AWS without a message. Copy it from the [list](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html).
-- **Units:** up to 1500 are in the price, 5000 is the limit. `own_rules_capacity` counts too, 500 by default. The plan stops above 5000.
+- **Units:** up to 1500 are in the price, from 2027-02-01 up to 2500. 5000 is the limit. `own_rules_capacity` counts too, 500 by default. The plan stops above 5000.
 
-Settings of the paid sets: `bot_control = { level = "COMMON" | "TARGETED", machine_learning }`, `anti_ddos = { block_sensitivity, challenge, challenge_sensitivity }`, and `login = { path, payload, username_field, password_field, email_field, registration_page }`
+Settings of single sets: `bot_control = { level = "COMMON" | "TARGETED", machine_learning }`, `anti_ddos = { block_sensitivity, challenge, challenge_sensitivity }`, and `login = { path, payload, username_field, password_field, email_field, registration_page }`
 for `account_takeover` and `account_creation`.
 
 ### Own rules
@@ -119,7 +119,7 @@ for `account_takeover` and `account_creation`.
 
 All conditions of a rule must match. `not = true` turns one around. For "this or that" write two rules.
 
-Actions: `block`, `allow`, `count`, `captcha` (a puzzle) and `challenge` (a silent check of the browser). `captcha` and `challenge` cost extra per request and work only for browsers, not for apps and APIs.
+Actions: `block`, `allow`, `count`, `captcha` (a puzzle) and `challenge` (a silent check of the browser). `captcha` and `challenge` work only for browsers, not for apps and APIs, and cost extra per request until 2027-01-31.
 
 ### CloudFront
 
@@ -171,7 +171,7 @@ Not covered: payments by bots (`monetization_config`), hiding data in samples (`
 | Public access | Not applicable. |
 | High availability | Run by AWS. A load balancer blocks when WAF does not answer, unless you set `allow_when_waf_fails`. |
 | Secrets | `captcha_api_key` is marked as sensitive, but each browser sees it. |
-| Cost | Per web ACL, rule and request. The paid sets, `captcha`, `challenge`, `body_limit_kb` and more than 1500 units cost extra: [prices](https://aws.amazon.com/waf/pricing/). |
+| Cost | **AWS changes the [prices](https://aws.amazon.com/waf/pricing/) on 2027-02-01.** Until then per web ACL, rule and request, and extra for the paid sets, `captcha`, `challenge`, `body_limit_kb` and more than 1500 units. After it per protected resource and request, and extra only for `account_creation`, `account_takeover` and `bot_control` with `TARGETED`. |
 
 ## Requirements & Providers
 
@@ -204,9 +204,9 @@ These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cl
 | `managed_rules` | Name of a set to `{ count_only = false, actions = {}, version }` and its settings. See [the table](#rule-sets-of-aws). | `map(object({...}))` | `common`, `known_bad_inputs`, `ip_reputation` | No |
 | `allowed_ips` | Ranges that always get in. | `list(string)` | `[]` | No |
 | `blocked_ips` | Ranges that never get in. | `list(string)` | `[]` | No |
-| `blocked_countries` | Codes such as `KP`. | `set(string)` | `[]` | No |
-| `only_countries` | Only these get in. | `set(string)` | `[]` | No |
-| `rate_limits` | Name to `{ limit, window_seconds = 300, paths = [], action = "block" }`. | `map(object({...}))` | `{}` | No |
+| `blocked_countries` | Codes such as `KP`, at most 50. | `set(string)` | `[]` | No |
+| `only_countries` | Only these get in, at most 50. | `set(string)` | `[]` | No |
+| `rate_limits` | Name to `{ limit, window_seconds = 300, paths = [], action = "block" }`. At most 4. | `map(object({...}))` | `{}` | No |
 | `rules` | Name to `{ priority, action = "block", labels = [], conditions }`. See [Own rules](#own-rules). | `map(object({...}))` | `{}` | No |
 | `upload_paths` | Paths that take bodies above 8 KB, by how they start, such as `/upload`. Blocked everywhere else. | `list(string)` | `[]` | No |
 | `ip_sets` | Key to ranges, for `rules`. | `map(list(string))` | `{}` | No |
@@ -214,7 +214,7 @@ These cannot be combined: `blocked_countries` and `only_countries`; `scope = "cl
 | `rule_groups` | Label to `{ arn, priority, count_only = false }`. | `map(object({...}))` | `{}` | No |
 | `client_ip_header` | Header with the address of the visitor. | `string` | `null` | No |
 | `block_page` | `{ body, status = 403, content_type = "TEXT_HTML" }` for your own rules. | `object({...})` | `null` | No |
-| `body_limit_kb` | How much of a body WAF reads: 16, 32, 48 or 64. Paid above 16. A load balancer has 8. | `number` | `16` | No |
+| `body_limit_kb` | How much of a body WAF reads: 16, 32, 48 or 64. Paid above 16 until 2027-01-31. A load balancer has 8. | `number` | `16` | No |
 | `token_domains` | Domains that share the token of captcha and challenge. | `set(string)` | `[]` | No |
 | `captcha_key_domains` | Domains that show the captcha on their own page. | `set(string)` | `[]` | No |
 | `logs` | `{ create = false, retention_in_days = 3, destination = { arn }, actions = [], hidden_headers = ["authorization", "cookie"], hide_query = false }`. | `object({...})` | `{}` | No |

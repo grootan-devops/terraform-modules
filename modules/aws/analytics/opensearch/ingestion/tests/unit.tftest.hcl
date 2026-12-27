@@ -204,7 +204,7 @@ run "files" {
   }
 
   assert {
-    condition     = jsonencode(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source) == jsonencode({ s3 = { acknowledgments = true, aws = { region = "eu-west-1" }, codec = { newline = null }, compression = "automatic", notification_type = "sqs", sqs = { queue_url = "https://sqs.eu-west-1.amazonaws.com/111122223333/files" } } }) && length(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.sink) == 1
+    condition     = jsonencode(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source) == jsonencode({ s3 = { acknowledgments = true, aws = { region = "eu-west-1" }, codec = { newline = null }, compression = "automatic", notification_type = "sqs", sqs = { queue_url = "https://sqs.eu-west-1.amazonaws.com/111122223333/files", visibility_duplication_protection = true } } }) && length(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.sink) == 1
     error_message = "The queue names the files."
   }
 
@@ -229,7 +229,7 @@ run "stream" {
   }
 
   assert {
-    condition     = jsonencode(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source) == jsonencode({ kinesis_data_streams = { acknowledgments = true, aws = { region = "eu-west-1" }, codec = { json = null }, consumer_strategy = "polling", streams = [{ initial_position = "LATEST", stream_name = "orders" }] } }) && local.role_statements.DecryptStream.conditions[0].values[0] == "kinesis.eu-west-1.amazonaws.com" && !contains(keys(local.role_statements), "ReadAsConsumer") && !contains(local.role_statements.ReadStream.actions, "kinesis:RegisterStreamConsumer")
+    condition     = jsonencode(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source) == jsonencode({ kinesis_data_streams = { acknowledgments = true, aws = { region = "eu-west-1" }, codec = { json = null }, consumer_strategy = "polling", polling = { idle_time_between_reads = "250ms", max_polling_records = 10000 }, streams = [{ initial_position = "LATEST", stream_arn = "arn:aws:kinesis:eu-west-1:111122223333:stream/orders" }] } }) && local.role_statements.DecryptStream.conditions[0].values[0] == "kinesis.eu-west-1.amazonaws.com" && !contains(keys(local.role_statements), "ReadAsConsumer") && !contains(local.role_statements.ReadStream.actions, "kinesis:RegisterStreamConsumer")
     error_message = "The shared way costs nothing more."
   }
 }
@@ -244,7 +244,7 @@ run "stream_fan_out" {
   }
 
   assert {
-    condition     = yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source.kinesis_data_streams.consumer_strategy == "fan-out" && yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source.kinesis_data_streams.streams[0].initial_position == "EARLIEST" && contains(local.role_statements.ReadStream.actions, "kinesis:RegisterStreamConsumer") && local.role_statements.ReadAsConsumer.resources[1] == "arn:aws:kinesis:eu-west-1:111122223333:stream/orders/consumer/*" && !contains(keys(local.role_statements), "DecryptStream")
+    condition     = yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source.kinesis_data_streams.consumer_strategy == "fan-out" && !can(yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source.kinesis_data_streams.polling) && yamldecode(aws_osis_pipeline.this.pipeline_configuration_body).main.source.kinesis_data_streams.streams[0].initial_position == "EARLIEST" && contains(local.role_statements.ReadStream.actions, "kinesis:RegisterStreamConsumer") && local.role_statements.ReadAsConsumer.resources[1] == "arn:aws:kinesis:eu-west-1:111122223333:stream/orders/consumer/*" && !contains(keys(local.role_statements), "DecryptStream")
     error_message = "An own consumer needs its rights."
   }
 }

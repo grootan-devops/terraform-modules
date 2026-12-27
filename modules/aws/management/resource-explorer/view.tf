@@ -1,3 +1,9 @@
+resource "terraform_data" "scope" {
+  for_each = var.views
+
+  input = each.value.scope
+}
+
 resource "aws_resourceexplorer2_view" "this" {
   for_each = var.views
 
@@ -20,6 +26,10 @@ resource "aws_resourceexplorer2_view" "this" {
     content {
       name = included_property.value
     }
+  }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.scope[each.key]]
   }
 
   depends_on = [aws_resourceexplorer2_index.this]

@@ -123,25 +123,6 @@ run "bucket_with_tables" {
   }
 }
 
-run "tables_of_another_stack" {
-  state_key = "attach"
-
-  variables {
-    name                  = "attach"
-    existing_table_bucket = { arn = run.bucket_with_tables.arn }
-    kms_key_arn           = run.setup_kms.arn
-
-    tables = {
-      returns = { namespace = run.bucket_with_tables.namespaces["sales"], schema = [{ name = "return_id", type = "uuid", required = true }] }
-    }
-  }
-
-  assert {
-    condition     = startswith(output.table_arns["returns"], "${run.bucket_with_tables.arn}/table/")
-    error_message = "Another call adds a table to the bucket."
-  }
-}
-
 run "schema_change_keeps_the_table" {
   state_key = "main"
 
@@ -166,5 +147,24 @@ run "schema_change_keeps_the_table" {
   assert {
     condition     = output.table_arns == run.bucket_with_tables.table_arns
     error_message = "A new schema does not replace the table."
+  }
+}
+
+run "tables_of_another_stack" {
+  state_key = "attach"
+
+  variables {
+    name                  = "attach"
+    existing_table_bucket = { arn = run.bucket_with_tables.arn }
+    kms_key_arn           = run.setup_kms.arn
+
+    tables = {
+      returns = { namespace = run.bucket_with_tables.namespaces["sales"], schema = [{ name = "return_id", type = "uuid", required = true }] }
+    }
+  }
+
+  assert {
+    condition     = startswith(output.table_arns["returns"], "${run.bucket_with_tables.arn}/table/")
+    error_message = "Another call adds a table to the bucket."
   }
 }

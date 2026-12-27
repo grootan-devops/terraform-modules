@@ -188,6 +188,7 @@ run "cache_and_alerts" {
     pull_through_cache = {
       docker-hub = { upstream = "docker-hub", secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:ecr-pullthroughcache/hub-AbCdEf" }
       kubernetes = { upstream = "kubernetes" }
+      azure      = { upstream = "shop-a1b2c3.azurecr.io", secret_arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:ecr-pullthroughcache/azure-AbCdEf" }
       central    = { upstream = "444455556666.dkr.ecr.eu-west-1.amazonaws.com", role_arn = "arn:aws:iam::111122223333:role/cache", upstream_prefix = "base" }
     }
     alerts = {
@@ -641,4 +642,36 @@ run "alert_without_repository_fails" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "disabled_key_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn  = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    repositories = { api = {} }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = false, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Disabled", key_usage = "ENCRYPT_DECRYPT" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
+}
+
+run "key_usage_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn  = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    repositories = { api = {} }
+  }
+
+  override_data {
+    target = data.aws_kms_key.this[0]
+    values = { arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111", aws_account_id = "111122223333", enabled = true, key_manager = "CUSTOMER", key_spec = "SYMMETRIC_DEFAULT", key_state = "Enabled", key_usage = "SIGN_VERIFY" }
+  }
+
+  expect_failures = [data.aws_kms_key.this]
 }

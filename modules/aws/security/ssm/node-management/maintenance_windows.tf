@@ -20,7 +20,7 @@ resource "aws_ssm_maintenance_window_target" "this" {
 
   window_id     = aws_ssm_maintenance_window.this[each.key].id
   name          = "${local.rendered_name}-${each.key}"
-  description   = "Nodes of the maintenance window ${local.rendered_name}-${each.key}."
+  description   = substr("Nodes of the maintenance window ${local.rendered_name}-${each.key}.", 0, 128)
   resource_type = each.value.targets.resource_group == null ? "INSTANCE" : "RESOURCE_GROUP"
 
   dynamic "targets" {

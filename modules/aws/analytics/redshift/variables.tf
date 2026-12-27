@@ -116,7 +116,7 @@ variable "serverless" {
 }
 
 variable "cluster" {
-  description = "Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC: action, schedule such as cron(0 20 ? * MON-FRI *), enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as [\"rate(12 hours)\"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes <warehouse>-final on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account."
+  description = "Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as cron(0 20 ? * MON-FRI *), enabled. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, backup_schedule such as [\"rate(12 hours)\"], backup_copy to another Region: region, kms_key_arn there, retention_days (7). final_snapshot (true) makes <warehouse>-final on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account."
   type = object({
     node_type   = optional(string, "rg.large")
     nodes       = optional(number, 1)
@@ -176,6 +176,11 @@ variable "cluster" {
   validation {
     condition     = var.cluster == null ? true : !var.cluster.multi_az || var.cluster.nodes >= 2
     error_message = "cluster.multi_az needs at least 2 nodes. Got ${try(var.cluster.nodes, "null")}."
+  }
+
+  validation {
+    condition     = var.cluster == null ? true : !var.cluster.multi_az || length(var.cluster.schedules) == 0
+    error_message = "cluster.schedules need multi_az = false, because AWS cannot pause or resume a cluster in two zones."
   }
 
   validation {
@@ -405,14 +410,14 @@ variable "max_query_seconds" {
 }
 
 variable "parameters" {
-  description = "More settings by name. Both types: auto_mv, datestyle, query_group and search_path. serverless: enable_large_strings_opt_in, and limits of a query that start with max_, such as max_scan_row_count; do not take a key out again, set it back to its default. cluster: auto_analyze, extra_float_digits, max_concurrency_scaling_clusters, max_cursor_result_set_size and wlm_json_configuration; some count after a restart. TLS, logs, the time of a query and capital letters have their own inputs."
+  description = "More settings by name. Both types: auto_mv, datestyle, query_group and search_path. serverless: enable_large_strings_opt_in, and limits of a query that start with max_, such as max_scan_row_count; do not take a key out again, set it back to its default. cluster: auto_analyze, enable_large_strings_opt_in, extra_float_digits, max_concurrency_scaling_clusters, max_cursor_result_set_size and wlm_json_configuration; some count after a restart. TLS, logs, the time of a query and capital letters have their own inputs."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = alltrue([for key in keys(var.parameters) : var.type == "cluster" ? contains(["auto_analyze", "auto_mv", "datestyle", "extra_float_digits", "max_concurrency_scaling_clusters", "max_cursor_result_set_size", "query_group", "search_path", "wlm_json_configuration"], key) : can(regex("^(auto_mv|datestyle|enable_large_strings_opt_in|query_group|search_path|max_[a-z_]+)$", key)) && key != "max_query_execution_time"])
-    error_message = "parameters has a key that type ${var.type} does not take, or that has its own input. Got ${join(", ", keys(var.parameters))}. ${var.type == "cluster" ? "Allowed: auto_analyze, auto_mv, datestyle, extra_float_digits, max_concurrency_scaling_clusters, max_cursor_result_set_size, query_group, search_path and wlm_json_configuration." : "Allowed: auto_mv, datestyle, enable_large_strings_opt_in, query_group, search_path and limits that start with max_. For max_query_execution_time use max_query_seconds."}"
+    condition     = alltrue([for key in keys(var.parameters) : var.type == "cluster" ? contains(["auto_analyze", "auto_mv", "datestyle", "enable_large_strings_opt_in", "extra_float_digits", "max_concurrency_scaling_clusters", "max_cursor_result_set_size", "query_group", "search_path", "wlm_json_configuration"], key) : can(regex("^(auto_mv|datestyle|enable_large_strings_opt_in|query_group|search_path|max_[a-z_]+)$", key)) && key != "max_query_execution_time"])
+    error_message = "parameters has a key that type ${var.type} does not take, or that has its own input. Got ${join(", ", keys(var.parameters))}. ${var.type == "cluster" ? "Allowed: auto_analyze, auto_mv, datestyle, enable_large_strings_opt_in, extra_float_digits, max_concurrency_scaling_clusters, max_cursor_result_set_size, query_group, search_path and wlm_json_configuration." : "Allowed: auto_mv, datestyle, enable_large_strings_opt_in, query_group, search_path and limits that start with max_. For max_query_execution_time use max_query_seconds."}"
   }
 }
 
@@ -626,7 +631,7 @@ variable "logs" {
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default: set create = true. Keys of both: connections (1600) and usage_<label> for each entry of usage_limits (80 percent of its amount). serverless: capacity (at serverless.max_capacity for 15 minutes), and only with a number in thresholds compute_seconds, queries_failed, queries_queued and stored_megabytes. cluster: unhealthy, cpu (80 percent), disk (80 percent), and only with a number commit_queue."
+  description = "CloudWatch alarms, off by default: set create = true. Keys of both: connections (1600) and usage_<label> for each entry of usage_limits (80 percent of its amount). serverless: capacity (the average of 30 minutes is at serverless.max_capacity), and only with a number in thresholds compute_seconds, queries_failed, queries_queued and stored_megabytes. cluster: unhealthy, cpu (80 percent), disk (80 percent), and only with a number commit_queue."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)
@@ -653,7 +658,7 @@ variable "alarms" {
 }
 
 variable "alerts" {
-  description = "Messages about a cluster to an SNS topic, by your own label, off by default. Only for type cluster: AWS sends none for serverless. events: configuration, management, monitoring, pending and security, all by default. severity: ERROR (default) or INFO, which sends every event. enabled = false pauses it. The topic and its key must allow Redshift to send, see the README."
+  description = "Messages about a cluster to an SNS topic, by your own label, off by default. Only for type cluster: AWS sends those of serverless to EventBridge. events: configuration, management, monitoring, pending and security, all by default. severity: ERROR (default) or INFO, which sends every event. enabled = false pauses it. The topic and its key must allow Redshift to send, see the README."
   type = map(object({
     sns_topic_arn = string
     events        = optional(set(string), ["configuration", "management", "monitoring", "pending", "security"])
@@ -665,7 +670,7 @@ variable "alerts" {
 
   validation {
     condition     = var.type == "cluster" || length(var.alerts) == 0
-    error_message = "alerts work only with type cluster. AWS sends no messages for serverless: use alarms."
+    error_message = "alerts work only with type cluster. For serverless AWS sends events to EventBridge: use alarms, or a rule of integration/eventbridge/rules."
   }
 
   validation {

@@ -262,7 +262,7 @@ scope. All names and IDs are placeholders.
 | `internet_monitors` | Label to `{ resource_arns, enabled = true, traffic_percentage = 100, max_city_networks = 100, health_event_thresholds = { availability = 95, performance = 95 }, s3_delivery = null }`. `resource_arns` takes 1 to 50. `s3_delivery` is `{ bucket_name, prefix = null, enabled = true }`. | `map(object({...}))` | `{}` | No |
 | `probe_monitors` | Label to `{ probes, aggregation_period = 60 }`. `probes` is label to `{ source_subnet_arn, destination, tcp_port = null, packet_size = 56 }`. `destination` is one IP address. | `map(object({...}))` | `{}` | No |
 | `flow_monitors` | Label to `{ local, remote = [] }`. At most 25 entries on each side. | `map(object({...}))` | `{}` | No |
-| `flow_scope` | `{ existing = null, targets = [] }`. `null` creates a scope only if `flow_monitors` has entries, `{}` creates it always, `existing = { arn }` uses one that exists. A target is `{ account_id, region = null }`, at most 100. | `object({...})` | `null` | No |
+| `flow_scope` | `{ existing = null, targets = [] }`. `null` creates a scope only if `flow_monitors` has entries, `{}` creates it always, `existing = { arn }` uses one that exists. A target is `{ account_id, region = null }`, at most 1,000 for at most 100 accounts. | `object({...})` | `null` | No |
 | `internet_monitor_logs` | `{ retention_in_days = 3 }`. For the log groups of all internet monitors. | `object({...})` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`, for the log groups. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key for the log groups. Needed with `internet_monitors` while `encryption` is `customer_key`, not allowed with `aws_key`. | `string` | `null` | With `internet_monitors` |
@@ -317,13 +317,15 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
 | `<internet monitor>_bytes_in` | Users send this many bytes in one hour | None: only with a threshold |
 | `<internet monitor>_bytes_out` | Users load this many bytes in one hour. Finds a bot before the bill does | None: only with a threshold |
 | `<probe monitor>_packet_loss` | One of its probes loses this much, in percent, or sends no data | 5 |
-| `<probe monitor>_aws_line` | AWS has a problem on the line | 1. The metric is 0 or 100 |
+| `<probe monitor>_aws_line` | AWS has a problem on a Direct Connect line, or on the way to another Region. **Says nothing about a VPN**, and is not reliable with Cloud WAN: add it to `disabled` there | 1. The metric is 0 or 100 |
 | `<probe monitor>_round_trip` | One of its probes needs this long, in **microseconds** | None: only with a threshold |
 | `<flow monitor>_aws_network` | AWS has a problem on this traffic | 1. The metric is 0 or 100 |
 | `<flow monitor>_timeouts` | This many timeouts in 5 minutes | None: only with a threshold |
 | `<flow monitor>_retransmissions` | This many packets sent again in 5 minutes | None: only with a threshold |
 
 - Six alarms have no default, because only you know what is normal for your line and your traffic.
+- **AWS allows 200 alarms with a Metrics Insights query in a Region**, for all modules together, and these are such alarms. Turn off what you do not
+  need with `disabled`.
 - Availability, performance and flow alarms look back 25 minutes, as AWS asks. Probe alarms need three bad minutes of five, and
   `_round_trip` five of five.
 - AWS documents no dimensions for probe metrics. The module uses `Monitor`, the name that Grafana uses. If it were wrong,

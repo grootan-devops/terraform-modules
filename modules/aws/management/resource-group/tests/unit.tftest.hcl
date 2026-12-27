@@ -88,6 +88,19 @@ run "hosts" {
   }
 }
 
+run "firewall" {
+  command = plan
+
+  variables {
+    groups = { app = { match_tags = { Application = ["orders"] }, resource_types = ["AWS::EC2::Instance"], configuration = { "AWS::NetworkFirewall::RuleGroup" = {} } } }
+  }
+
+  assert {
+    condition     = length(aws_resourcegroups_group.this["app"].resource_query) == 1 && one(aws_resourcegroups_group.this["app"].configuration).type == "AWS::NetworkFirewall::RuleGroup"
+    error_message = "A group for Network Firewall needs both the tags and the configuration."
+  }
+}
+
 run "null_fields" {
   command = plan
 
@@ -105,12 +118,12 @@ run "limits" {
   command = plan
 
   variables {
-    name   = join("", [for n in range(114) : "a"])
+    name   = join("", [for n in range(287) : "a"])
     groups = { abc = { description = join("", [for n in range(1024) : "a"]), match_tags = { for n in range(50) : "t${n}" => [for m in range(20) : "v"] } } }
   }
 
   assert {
-    condition     = length(aws_resourcegroups_group.this["abc"].name) == 127
+    condition     = length(aws_resourcegroups_group.this["abc"].name) == 300 && length(aws_resourcegroups_group.this["abc"].tags["Name"]) == 256
     error_message = "The highest accepted values must work."
   }
 }
@@ -151,7 +164,7 @@ run "rejects_long_name" {
   variables {
     application = "shop"
     environment = "dev"
-    name        = join("", [for n in range(119) : "a"])
+    name        = join("", [for n in range(292) : "a"])
   }
 
   expect_failures = [var.name]
@@ -171,7 +184,7 @@ run "rejects_tag_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]
@@ -211,7 +224,7 @@ run "rejects_group_long_name" {
   command = plan
 
   variables {
-    name   = join("", [for n in range(115) : "a"])
+    name   = join("", [for n in range(288) : "a"])
     groups = { abc = { match_tags = { A = ["b"] } } }
   }
 
@@ -244,6 +257,16 @@ run "rejects_group_tags_and_configuration" {
 
   variables {
     groups = { app = { match_tags = { A = ["b"] }, configuration = { "AWS::EC2::HostManagement" = {} } } }
+  }
+
+  expect_failures = [var.groups]
+}
+
+run "rejects_group_firewall_without_tags" {
+  command = plan
+
+  variables {
+    groups = { app = { configuration = { "AWS::NetworkFirewall::RuleGroup" = {} } } }
   }
 
   expect_failures = [var.groups]

@@ -134,7 +134,7 @@ run "limits" {
 
   variables {
     name     = join("", [for n in range(182) : "a"])
-    licenses = { (join("", [for n in range(64) : "a"])) = { counting_type = "Core", count = 0 } }
+    licenses = { (join("", [for n in range(64) : "a"])) = { counting_type = "Core", count = 1 } }
   }
 
   assert {
@@ -301,7 +301,7 @@ run "rejects_tag_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]
@@ -367,6 +367,16 @@ run "rejects_license_negative" {
   expect_failures = [var.licenses]
 }
 
+run "rejects_license_zero" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "vCPU", count = 0, hard_limit = true } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
 run "rejects_license_hard_limit" {
   command = plan
 
@@ -422,6 +432,26 @@ run "rejects_license_tenancy" {
 
   variables {
     licenses = { a = { counting_type = "vCPU", rules = { allowedTenancy = "Default" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_core_tenancy" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "Core", rules = { allowedTenancy = "EC2-Default" } } }
+  }
+
+  expect_failures = [var.licenses]
+}
+
+run "rejects_license_socket_tenancy" {
+  command = plan
+
+  variables {
+    licenses = { a = { counting_type = "Socket", rules = { allowedTenancy = "EC2-DedicatedHost,EC2-DedicatedInstance" } } }
   }
 
   expect_failures = [var.licenses]

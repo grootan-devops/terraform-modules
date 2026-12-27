@@ -52,6 +52,13 @@ locals {
       Action   = local.key_statements.UseKey.actions
       Resource = local.key_statements.UseKey.resources
     } if needed],
+    [for needed in [var.encryption == "customer_key" && !local.uses_role] : {
+      Sid       = "LetGlueUseKeyInBackground"
+      Effect    = "Allow"
+      Action    = local.key_statements.LetGlueUseKeyInBackground.actions
+      Resource  = local.key_statements.LetGlueUseKeyInBackground.resources
+      Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:CallerAccount" = local.account_id, "kms:EncryptionContext:glue_catalog_id" = local.account_id } }
+    } if needed],
     [for needed in [local.encrypts_passwords] : {
       Sid      = "UseConnectionPasswords"
       Effect   = "Allow"

@@ -40,16 +40,19 @@ locals {
       notification_type = "sqs"
       compression       = var.source_data.s3.compression
       codec             = { (local.codecs[var.source_data.s3.format]) = null }
-      sqs               = { queue_url = var.source_data.s3.queue.url }
+      sqs               = { queue_url = var.source_data.s3.queue.url, visibility_duplication_protection = true }
       aws               = { region = local.region }
     } if local.from_s3 },
-    { for name in ["kinesis_data_streams"] : name => {
-      acknowledgments   = true
-      codec             = { (local.codecs[var.source_data.kinesis.format]) = null }
-      consumer_strategy = var.source_data.kinesis.fan_out ? "fan-out" : "polling"
-      streams           = [{ stream_name = split("/", var.source_data.kinesis.stream_arn)[1], initial_position = var.source_data.kinesis.from_start ? "EARLIEST" : "LATEST" }]
-      aws               = { region = local.region }
-    } if local.from_kinesis },
+    { for name in ["kinesis_data_streams"] : name => merge(
+      {
+        acknowledgments   = true
+        codec             = { (local.codecs[var.source_data.kinesis.format]) = null }
+        consumer_strategy = var.source_data.kinesis.fan_out ? "fan-out" : "polling"
+        streams           = [{ stream_arn = var.source_data.kinesis.stream_arn, initial_position = var.source_data.kinesis.from_start ? "EARLIEST" : "LATEST" }]
+        aws               = { region = local.region }
+      },
+      { for key in ["polling"] : key => { max_polling_records = 10000, idle_time_between_reads = "250ms" } if !var.source_data.kinesis.fan_out },
+    ) if local.from_kinesis },
     { for name in ["dynamodb"] : name => {
       tables = [merge(
         { table_arn = var.source_data.dynamodb.table_arn, stream = { start_position = "LATEST" } },

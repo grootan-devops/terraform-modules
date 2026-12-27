@@ -218,8 +218,13 @@ run "no_role" {
   }
 
   assert {
-    condition     = aws_glue_data_catalog_encryption_settings.this.data_catalog_encryption_settings[0].encryption_at_rest[0].catalog_encryption_mode == "SSE-KMS" && aws_glue_data_catalog_encryption_settings.this.data_catalog_encryption_settings[0].encryption_at_rest[0].catalog_encryption_service_role == null && length(module.encryption_role) == 0 && output.encryption_role_arn == null && jsondecode(output.user_policy_json).Statement[0].Sid == "UseCatalogKey" && length(jsondecode(output.user_policy_json).Statement) == 2
+    condition     = aws_glue_data_catalog_encryption_settings.this.data_catalog_encryption_settings[0].encryption_at_rest[0].catalog_encryption_mode == "SSE-KMS" && aws_glue_data_catalog_encryption_settings.this.data_catalog_encryption_settings[0].encryption_at_rest[0].catalog_encryption_service_role == null && length(module.encryption_role) == 0 && output.encryption_role_arn == null && jsondecode(output.user_policy_json).Statement[0].Sid == "UseCatalogKey" && length(jsondecode(output.user_policy_json).Statement) == 3
     error_message = "Without the role each user needs the key."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(output.user_policy_json).Statement[1]) == jsonencode({ Action = ["kms:CreateGrant"], Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:CallerAccount" = "111122223333", "kms:EncryptionContext:glue_catalog_id" = "111122223333" } }, Effect = "Allow", Resource = [var.kms_key_arn], Sid = "LetGlueUseKeyInBackground" })
+    error_message = "Without the role a user must let Glue make a grant, only for this catalog."
   }
 }
 

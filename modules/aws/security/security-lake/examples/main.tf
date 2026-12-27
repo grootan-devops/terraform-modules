@@ -47,6 +47,12 @@ locals {
         },
       ]
     }
+
+    security-lake-queues = {
+      principals = { Service = ["s3.amazonaws.com"] }
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = [local.account_id] }]
+    }
   }
 }
 

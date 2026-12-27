@@ -18,6 +18,11 @@ locals {
 
   tags = merge(var.tags, local.governance_tags)
 
+  tool_search_regions = [
+    "ap-northeast-1", "ap-northeast-2", "ap-south-1", "ap-south-2", "ap-southeast-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-north-1",
+    "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1", "us-east-1", "us-east-2", "us-west-2",
+  ]
+
   web_search_regions = ["ap-northeast-1", "ap-southeast-1", "ap-southeast-2", "eu-central-1", "eu-west-1", "us-east-1", "us-east-2", "us-gov-west-1", "us-west-2"]
 
   interceptors = [for point in ["request", "response"] : {
@@ -29,6 +34,7 @@ locals {
   policy_engine_prefix   = trimsuffix(substr(replace(local.gateway_name, "-", "_"), 0, 39), "_")
   policy_engine_name     = "${local.policy_engine_prefix}_${substr(md5("${local.gateway_name} ${var.encryption == "customer_key" ? var.kms_key_arn : "aws"}"), 0, 8)}"
   policy_kinds           = { for label, text in var.policies : label => regex("(permit|forbid)\\s*\\(", text)[0] }
+  policy_names           = { for label in keys(var.policies) : label => length("${replace(local.gateway_name, "-", "_")}_${label}") <= 48 ? "${replace(local.gateway_name, "-", "_")}_${label}" : "${substr(label, 0, 39)}_${substr(md5("${local.gateway_name} ${label}"), 0, 8)}" }
   policy_validation_mode = var.policy_checks == "strict" ? "FAIL_ON_ANY_FINDINGS" : "IGNORE_ALL_FINDINGS"
 
   rate_limit_keys = {
@@ -101,6 +107,9 @@ locals {
   api_keys     = [for label in distinct([for target in values(var.targets) : target.login.label if target.login.type == "api_key"]) : { arn = aws_bedrockagentcore_api_key_credential_provider.this[label].credential_provider_arn, secret = var.api_keys[label] }]
   oauth        = [for label in distinct([for target in values(var.targets) : target.login.label if target.login.type == "oauth"]) : { arn = aws_bedrockagentcore_oauth2_credential_provider.this[label].credential_provider_arn, secret = var.oauth_clients[label] }]
   logins       = concat(local.api_keys, local.oauth)
+
+  signed_token_clients = [for label in distinct([for target in values(var.targets) : target.login.label if target.login.grant == "token_exchange"]) : var.oauth_clients[label] if try(var.oauth_clients[label].token_exchange.actor_token == "AWS_IAM_ID_TOKEN_JWT", false)]
+  signed_token_uses    = distinct([for client in local.signed_token_clients : client.endpoints == null ? "*" : client.endpoints.token])
 
   s3_files = [for file in flatten([for target in values(var.targets) : [try(target.lambda.s3, null), try(target.openapi.s3, null), try(target.smithy.s3, null), try(target.mcp_server.s3, null)]]) : file if file != null]
 
@@ -197,6 +206,10 @@ locals {
     [for statement in [{ Sid = "GetToken", Effect = "Allow", Action = ["bedrock-agentcore:GetWorkloadAccessToken"], Resource = local.workload_identities }] : statement if length(local.logins) > 0],
     [for logins in [local.api_keys] : { Sid = "UseApiKeys", Effect = "Allow", Action = ["bedrock-agentcore:GetResourceApiKey"], Resource = concat(local.workload_identities, ["${local.agentcore_prefix}:token-vault/default"], logins[*].arn) } if length(logins) > 0],
     [for logins in [local.oauth] : { Sid = "UseOauthClients", Effect = "Allow", Action = ["bedrock-agentcore:GetResourceOauth2Token"], Resource = concat(local.workload_identities, ["${local.agentcore_prefix}:token-vault/default"], logins[*].arn) } if length(logins) > 0],
+    [for audiences in [local.signed_token_uses] : merge(
+      { Sid = "GetSignedToken", Effect = "Allow", Action = ["sts:GetWebIdentityToken"], Resource = ["*"] },
+      { for name, uses in { Condition = audiences } : name => { "ForAllValues:StringEquals" = { "sts:IdentityTokenAudience" = uses }, Null = { "sts:IdentityTokenAudience" = "false" } } if !contains(uses, "*") },
+    ) if length(audiences) > 0],
     [for logins in [local.logins] : { Sid = "ReadSecrets", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = distinct(logins[*].secret.secret_arn) } if length(logins) > 0],
     [for keys in [distinct([for login in local.logins : login.secret.kms_key_arn if login.secret.kms_key_arn != null])] : { Sid = "DecryptSecrets", Effect = "Allow", Action = ["kms:Decrypt"], Resource = keys, Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${local.region}.amazonaws.com" } } } if length(keys) > 0],
     [for files in [local.s3_files] : { Sid = "ReadSchemas", Effect = "Allow", Action = ["s3:GetObject"], Resource = distinct([for file in files : "arn:${local.partition}:s3:::${trimprefix(file.uri, "s3://")}"]) } if length(files) > 0],

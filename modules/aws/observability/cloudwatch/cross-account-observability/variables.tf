@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -78,7 +78,7 @@ variable "sink" {
 }
 
 variable "links" {
-  description = "Only in an account that shares its data: label to the sink of a monitoring account, at most 5. share is metrics, logs, traces, application_signals, application_insights and internet_monitors, and the sink must allow all of them. account_label is how the monitoring account shows this account. log_group_filter and metric_filter share only a part, such as LogGroupName LIKE '/orders/%' and Namespace IN ('AWS/SQS', 'Orders')."
+  description = "Only in an account that shares its data: label to the sink of a monitoring account, at most 5. share is metrics, logs, traces, application_signals, application_insights and internet_monitors, and the sink must allow all of them. account_label is how the monitoring account shows this account. log_group_filter and metric_filter share only a part, such as LogGroupName LIKE '/orders/%' and Namespace IN ('AWS/SQS', 'Orders'). To take a filter away, set it to * first."
   type = map(object({
     sink_arn         = string
     share            = optional(set(string), ["metrics", "logs"])
@@ -125,13 +125,13 @@ variable "links" {
   }
 
   validation {
-    condition     = alltrue([for key, link in var.links : link == null || try(link.log_group_filter == null || (contains(link.share, "logs") && strcontains(link.log_group_filter, "LogGroupName") && length(link.log_group_filter) <= 2000), false)])
-    error_message = "links log_group_filter needs logs in share, uses the word LogGroupName and has at most 2,000 characters. Invalid keys: ${join(", ", [for key, link in var.links : key if !(link == null || try(link.log_group_filter == null || (contains(link.share, "logs") && strcontains(link.log_group_filter, "LogGroupName") && length(link.log_group_filter) <= 2000), false))])}."
+    condition     = alltrue([for key, link in var.links : link == null || try(link.log_group_filter == null || (contains(link.share, "logs") && (link.log_group_filter == "*" || strcontains(link.log_group_filter, "LogGroupName")) && length(link.log_group_filter) <= 2000), false)])
+    error_message = "links log_group_filter needs logs in share, uses the word LogGroupName, or is * for all, and has at most 2,000 characters. Invalid keys: ${join(", ", [for key, link in var.links : key if !(link == null || try(link.log_group_filter == null || (contains(link.share, "logs") && (link.log_group_filter == "*" || strcontains(link.log_group_filter, "LogGroupName")) && length(link.log_group_filter) <= 2000), false))])}."
   }
 
   validation {
-    condition     = alltrue([for key, link in var.links : link == null || try(link.metric_filter == null || (contains(link.share, "metrics") && strcontains(link.metric_filter, "Namespace") && length(link.metric_filter) <= 2000), false)])
-    error_message = "links metric_filter needs metrics in share, uses the word Namespace and has at most 2,000 characters. Invalid keys: ${join(", ", [for key, link in var.links : key if !(link == null || try(link.metric_filter == null || (contains(link.share, "metrics") && strcontains(link.metric_filter, "Namespace") && length(link.metric_filter) <= 2000), false))])}."
+    condition     = alltrue([for key, link in var.links : link == null || try(link.metric_filter == null || (contains(link.share, "metrics") && (link.metric_filter == "*" || strcontains(link.metric_filter, "Namespace")) && length(link.metric_filter) <= 2000), false)])
+    error_message = "links metric_filter needs metrics in share, uses the word Namespace, or is * for all, and has at most 2,000 characters. Invalid keys: ${join(", ", [for key, link in var.links : key if !(link == null || try(link.metric_filter == null || (contains(link.share, "metrics") && (link.metric_filter == "*" || strcontains(link.metric_filter, "Namespace")) && length(link.metric_filter) <= 2000), false))])}."
   }
 }
 
@@ -184,7 +184,7 @@ variable "receiver_role" {
 }
 
 variable "central_logs" {
-  description = "Only in the management account of the organization, or its delegated administrator for CloudWatch: label to a rule that copies new logs of many accounts and Regions into one place. from lists account IDs, OU IDs (ou-...) or the organization ID (o-...), from_regions their Regions. The copy goes to to_account_id (this account) and to_region (this Region), encrypted with kms_key_arn of that account and Region, or encryption = aws_key. log_groups is * or a filter such as LogGroupName LIKE '/aws/lambda%'. include_encrypted also copies groups with an own key. log_group_name is a pattern, see the README. backup = { region, kms_key_arn } keeps a second copy. metrics also copies all metrics."
+  description = "Only in the management account of the organization, or its delegated administrator for CloudWatch: label to a rule that copies new logs of many accounts and Regions into one place. from lists account IDs, OU IDs (ou-...) or the organization ID (o-...), from_regions their Regions. The copy goes to to_account_id (this account) and to_region (this Region), encrypted with kms_key_arn of that account and Region, or encryption = aws_key. log_groups is * or a filter such as LogGroupName LIKE '/aws/lambda%'. include_encrypted also copies groups with an own key. log_group_name is a pattern, see the README. backup = { region, kms_key_arn } keeps a second copy. metrics also copies all metrics. Data that data_protection masks at the source arrives unmasked, and the copies have no end date: see the README."
   type = map(object({
     from              = set(string)
     from_regions      = set(string)

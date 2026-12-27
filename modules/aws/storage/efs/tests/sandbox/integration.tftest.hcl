@@ -1,3 +1,19 @@
+variable "sandbox_zone" {
+  type = string
+}
+
+variable "sandbox_subnet_id" {
+  type = string
+}
+
+variable "sandbox_security_group_id" {
+  type = string
+}
+
+variable "sandbox_principal_arn" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

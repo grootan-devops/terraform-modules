@@ -17,5 +17,6 @@ resource "aws_ec2_capacity_reservation" "this" {
   instance_match_criteria = "targeted"
   end_date_type           = "unlimited"
   tenancy                 = var.placement.tenancy
+  placement_group_arn     = var.placement.strategy == "cluster" ? one(aws_placement_group.this[*].arn) : null
   tags                    = local.tags
 }

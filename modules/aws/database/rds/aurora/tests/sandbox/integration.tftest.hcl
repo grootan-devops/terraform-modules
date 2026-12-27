@@ -167,7 +167,7 @@ run "postgres_no_change" {
 
   assert {
     condition     = aws_rds_cluster_parameter_group.this.arn != null && aws_rds_cluster.this.storage_type == "" && output.resource_id == run.postgres.resource_id
-    error_message = "A second plan must not change the cluster."
+    error_message = "A second plan must keep the cluster."
   }
 }
 
@@ -186,7 +186,7 @@ run "postgres_with_options" {
     enhanced_monitoring   = { interval_seconds = 30 }
     logs                  = { create = true, types = ["postgresql", "iam-db-auth-error", "instance"] }
     alarms                = { create = true, thresholds = { connections = 100, deadlocks = 1, local_storage = 1000000 } }
-    alerts                = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:not-there", events = ["failover", "failure", "low_storage", "deletion", "maintenance", "availability", "recovery", "configuration_change"], enabled = false } }
+    alerts                = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:${split(":", run.setup_vpc.arn)[4]}:not-there", events = ["failover", "failure", "low_storage", "deletion", "maintenance", "availability", "recovery", "configuration_change"], enabled = false } }
     updates               = { immediately = true }
     backup_retention_days = 1
   }
@@ -214,14 +214,14 @@ run "postgres_with_options_no_change" {
     enhanced_monitoring   = { interval_seconds = 30 }
     logs                  = { create = true, types = ["postgresql", "iam-db-auth-error", "instance"] }
     alarms                = { create = true, thresholds = { connections = 100, deadlocks = 1, local_storage = 1000000 } }
-    alerts                = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:not-there", events = ["failover", "failure", "low_storage", "deletion", "maintenance", "availability", "recovery", "configuration_change"], enabled = false } }
+    alerts                = { ops = { sns_topic_arn = "arn:aws:sns:us-east-1:${split(":", run.setup_vpc.arn)[4]}:not-there", events = ["failover", "failure", "low_storage", "deletion", "maintenance", "availability", "recovery", "configuration_change"], enabled = false } }
     updates               = { immediately = true }
     backup_retention_days = 1
   }
 
   assert {
     condition     = output.resource_id == run.postgres.resource_id && alltrue([for instance in aws_rds_cluster_instance.this : instance.monitoring_interval == 30])
-    error_message = "A second plan must be empty, also for Enhanced Monitoring, which only the instances set."
+    error_message = "A second plan must keep the cluster and Enhanced Monitoring, which only the instances set."
   }
 }
 
@@ -296,7 +296,7 @@ run "ireland_no_change" {
 
   assert {
     condition     = output.resource_id == run.ireland_joins.resource_id
-    error_message = "A second plan must not change the second cluster."
+    error_message = "A second plan must keep the second cluster."
   }
 }
 
@@ -337,6 +337,8 @@ run "clone" {
     serverless         = { min_capacity = 0, max_capacity = 1 }
     restore            = { source_cluster_id = run.mysql.id, clone = true }
   }
+
+  expect_failures = [check.extended_support]
 
   assert {
     condition     = output.resource_id != run.mysql.resource_id && aws_rds_cluster.this.storage_encrypted

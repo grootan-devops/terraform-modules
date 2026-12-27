@@ -439,6 +439,7 @@ tunnels and `/bgp` for BGP, the second only when a connection uses BGP. Both are
 | What | Price |
 | --- | --- |
 | Each connection | By the hour, also when both tunnels are down |
+| The public IPv4 addresses of the tunnels | By the hour |
 | On a transit gateway | Also the attachment by the hour, and each GB |
 | `vpn_concentrator` | By the hour for the concentrator, much more than a connection, plus a small price for each site. One attachment for all. Cheaper only with many sites |
 | `bandwidth = "large"` | A much higher price by the hour |
@@ -577,6 +578,7 @@ virtual private gateway, 100 sites for each concentrator, 5 concentrators for ea
 and then creates a virtual private gateway on a VPC and a concentrator. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
+- **It costs about 2 USD an hour**, most of it for the concentrator. If the run stops early, delete the concentrator first.
 - The Region must support concentrators and have the zone `a` for your account.
 - The addresses of the devices are not real, so the tunnels stay down. Bringing up a tunnel, certificates, acceleration, large
   tunnels, Direct Connect and Cloud WAN are not tested.

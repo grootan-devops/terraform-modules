@@ -696,6 +696,7 @@ run "keys_with_hyphens" {
       dc-ipv6_loss                                = var.simple_alarm
       (join("", [for index in range(128) : "k"])) = var.simple_alarm
     }
+    mute_rules = { weekly-window = merge(var.mute_rule, { alarm_keys = ["dc-ipv6_loss"] }) }
     composite_alarms = {
       dc-health = {
         description  = "Look at the runbook."
@@ -708,6 +709,11 @@ run "keys_with_hyphens" {
   assert {
     condition     = aws_cloudwatch_metric_alarm.this["dc-ipv6_loss"].alarm_name == "${local.rendered_name}-dc-ipv6_loss"
     error_message = "An alarm key may have a hyphen."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_alarm_mute_rule.this["weekly-window"].name == "${local.rendered_name}-weekly-window"
+    error_message = "The key of a mute rule may have a hyphen."
   }
 
   assert {
@@ -1109,28 +1115,83 @@ run "bad_namespace_fails" {
   expect_failures = [var.alarms]
 }
 
-run "more_than_20_queries_fails" {
+run "ten_metrics_and_ten_expressions" {
   command = plan
 
   variables {
     alarms = {
       errors = merge(var.math_alarm, {
         metric_queries = merge(
-          {
-            e1 = {
-              expression  = "SUM(METRICS())"
-              return_data = true
-            }
-          },
-          {
-            for index in range(20) : "m${index}" => {
-              metric_name = "RequestCount"
-              namespace   = "AWS/ApplicationELB"
-              period      = 60
-              stat        = "Sum"
-            }
-          }
+          { for index in range(10) : "e${index}" => { expression = "SUM(METRICS())", return_data = index == 0 } },
+          { for index in range(10) : "m${index}" => { metric_name = "RequestCount", namespace = "AWS/ApplicationELB", period = 60, stat = "Sum" } },
         )
+      })
+    }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.this["errors"].metric_query) == 20
+    error_message = "AWS allows 10 metrics and 10 expressions in one alarm."
+  }
+}
+
+run "more_than_10_metrics_fails" {
+  command = plan
+
+  variables {
+    alarms = {
+      errors = merge(var.math_alarm, {
+        metric_queries = merge(
+          { e1 = { expression = "SUM(METRICS())", return_data = true } },
+          { for index in range(11) : "m${index}" => { metric_name = "RequestCount", namespace = "AWS/ApplicationELB", period = 60, stat = "Sum" } },
+        )
+      })
+    }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "more_than_10_expressions_fails" {
+  command = plan
+
+  variables {
+    alarms = {
+      errors = merge(var.math_alarm, {
+        metric_queries = merge(
+          { for index in range(11) : "e${index}" => { expression = "SUM(METRICS())", return_data = index == 0 } },
+          { m1 = { metric_name = "RequestCount", namespace = "AWS/ApplicationELB", period = 60, stat = "Sum" } },
+        )
+      })
+    }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "two_results_fail" {
+  command = plan
+
+  variables {
+    alarms = {
+      errors = merge(var.math_alarm, {
+        metric_queries = merge(var.math_alarm.metric_queries, {
+          m1 = merge(var.math_alarm.metric_queries.m1, { return_data = true })
+        })
+      })
+    }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "band_without_result_fails" {
+  command = plan
+
+  variables {
+    alarms = {
+      cpu = merge(var.anomaly_alarm, {
+        metric_queries = { for id, query in var.anomaly_alarm.metric_queries : id => merge(query, { return_data = false }) }
       })
     }
   }

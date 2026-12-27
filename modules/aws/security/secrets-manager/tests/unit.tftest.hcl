@@ -916,6 +916,39 @@ run "wrong_alert_no_event" {
   expect_failures = [var.alerts]
 }
 
+run "window_until_midnight" {
+  command = plan
+
+  variables {
+    rotation = { lambda_arn = "arn:aws:lambda:us-east-1:111122223333:function:rotate", schedule = "cron(0 20 * * ? *)", window_hours = 4 }
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.this[0].rotation_rules[0].duration == "4h"
+    error_message = "A window that ends at midnight must be accepted."
+  }
+}
+
+run "wrong_rotation_window_after_midnight" {
+  command = plan
+
+  variables {
+    rotation = { lambda_arn = "arn:aws:lambda:us-east-1:111122223333:function:rotate", schedule = "cron(0 22 * * ? *)", window_hours = 4 }
+  }
+
+  expect_failures = [var.rotation]
+}
+
+run "wrong_schedule_every_2_hours" {
+  command = plan
+
+  variables {
+    rotation = { lambda_arn = "arn:aws:lambda:us-east-1:111122223333:function:rotate", schedule = "cron(0 1/2 * * ? *)" }
+  }
+
+  expect_failures = [var.rotation]
+}
+
 run "wrong_schedule_0" {
   command = plan
 

@@ -454,7 +454,7 @@ export AWS_PROFILE=<sandbox-profile>
 export AWS_REGION=us-east-1
 aws sts get-caller-identity
 terraform init -test-directory=tests/sandbox
-terraform test -test-directory=tests/sandbox
+terraform test -verbose -test-directory=tests/sandbox
 ```
 
 - The Region must have no IPAM yet, and a zone that ends in `a`.

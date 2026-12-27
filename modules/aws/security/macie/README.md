@@ -2,7 +2,8 @@
 
 Finds personal data in S3, such as names, card numbers and passwords, and warns when a bucket becomes public.
 
-With only the required inputs Macie is on and watches the settings of all buckets. **It reads no file until you add a job.**
+With only the required inputs Macie is on and watches the settings of all buckets. **AWS then usually also starts to read samples of your files by itself.** This "automated discovery" is free for 30 days and
+then has a price for each GB and each file. The provider cannot turn it off: see [What this module cannot set](#what-this-module-cannot-set).
 
 ## At a glance
 
@@ -10,7 +11,7 @@ With only the required inputs Macie is on and watches the settings of all bucket
 | --- | --- |
 | Layer | `account` |
 | Create it | Once for each account and Region, best for the whole organization from one account |
-| Price while idle | Each bucket by the month. Jobs cost by the size of what they read |
+| Price while idle | Each bucket by the month, and automated discovery until you turn it off. Jobs cost by the size of what they read |
 
 ## Connects to
 
@@ -86,7 +87,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| Automated discovery, which looks into a part of all buckets every day | Console or CLI | **It is paid. Look in the console if it is on after the first apply** |
+| Automated discovery, which looks into a part of all buckets every day | `aws macie2 update-automated-discovery-configuration --status DISABLED`, once in each Region, in an organization in the administrator account | **Expect that it is on after the first apply.** AWS turns it on "depending on your account settings" and does not say which. Turn it off, or accept the [price](https://aws.amazon.com/macie/pricing/) |
 | Lists of allowed texts | Console or CLI | `ignore_words` of `data_identifiers` |
 | Show the found text in a finding | Console or CLI | |
 
@@ -113,7 +114,7 @@ The key of `results_export` needs `macie.amazonaws.com` with `kms:GenerateDataKe
 | Public access | None. It warns about public buckets. |
 | High availability | Regional, run by AWS. |
 | Secrets | None. |
-| Cost | For each bucket, and for each GB that a job reads. No job by default. |
+| Cost | For each bucket, for each GB that automated discovery and jobs read, and for each file that automated discovery watches. No job by default. |
 
 ### Alerts
 
@@ -130,6 +131,14 @@ The key of `results_export` needs `macie.amazonaws.com` with `kms:GenerateDataKe
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
+
+### Sandbox test
+
+`tests/sandbox` turns on Macie with a pattern and a filter. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- **Use an account and Region where Macie is off.** At the end the test turns Macie off, and AWS deletes the findings.
+- It reads no file with a job, and needs no organization. Look in the console if automated discovery is on.
 
 ## Usage Example
 

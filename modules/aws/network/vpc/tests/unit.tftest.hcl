@@ -1292,7 +1292,7 @@ run "tags_bad_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]
@@ -1456,6 +1456,65 @@ run "secondary_benchmark_range" {
 
   variables {
     secondary_cidr_blocks = ["198.19.0.0/16"]
+  }
+
+  expect_failures = [var.secondary_cidr_blocks]
+}
+
+run "secondary_one_in_ten_zero" {
+  command = plan
+
+  variables {
+    secondary_cidr_blocks = ["10.0.0.0/16", "10.1.0.0/16"]
+  }
+
+  assert {
+    condition     = length(aws_vpc_ipv4_cidr_block_association.this) == 2
+    error_message = "AWS allows 10.0.0.0/16 next to 10.20.0.0/16."
+  }
+}
+
+run "secondary_default_vpc_range" {
+  command = plan
+
+  variables {
+    cidr_block            = "172.20.0.0/16"
+    subnets               = { data = { type = "isolated", cidr_blocks = { us-east-1a = "172.20.0.0/24" } } }
+    secondary_cidr_blocks = ["172.31.0.0/20"]
+  }
+
+  expect_failures = [var.secondary_cidr_blocks]
+}
+
+run "secondary_next_to_ten_one" {
+  command = plan
+
+  variables {
+    cidr_block            = "10.1.0.0/16"
+    subnets               = { data = { type = "isolated", cidr_blocks = { us-east-1a = "10.1.0.0/24" } } }
+    secondary_cidr_blocks = ["10.0.0.0/16"]
+  }
+
+  expect_failures = [var.secondary_cidr_blocks]
+}
+
+run "secondary_next_to_ten_zero" {
+  command = plan
+
+  variables {
+    cidr_block            = "10.0.0.0/20"
+    subnets               = { data = { type = "isolated", cidr_blocks = { us-east-1a = "10.0.0.0/24" } } }
+    secondary_cidr_blocks = ["10.0.16.0/20"]
+  }
+
+  expect_failures = [var.secondary_cidr_blocks]
+}
+
+run "secondary_two_in_ten_zero" {
+  command = plan
+
+  variables {
+    secondary_cidr_blocks = ["10.0.0.0/20", "10.0.16.0/20"]
   }
 
   expect_failures = [var.secondary_cidr_blocks]

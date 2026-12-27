@@ -98,13 +98,13 @@ variable "subnets" {
 }
 
 variable "security_group_ids" {
-  description = "Security groups of the entrances, 1 to 5. They must allow port 2049 from your servers, containers or functions. Make them with network/security-group."
+  description = "Security groups of the entrances, 1 to 16. More than 5 need a higher quota of the VPC. They must allow port 2049 from your servers, containers or functions. Make them with network/security-group."
   type        = list(string)
   nullable    = false
 
   validation {
-    condition     = length(var.security_group_ids) >= 1 && length(var.security_group_ids) <= 5 && alltrue([for id in var.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))])
-    error_message = "security_group_ids needs 1 to 5 security group IDs, sg-..."
+    condition     = length(var.security_group_ids) >= 1 && length(var.security_group_ids) <= 16 && alltrue([for id in var.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))])
+    error_message = "security_group_ids needs 1 to 16 security group IDs, sg-..."
   }
 }
 
@@ -208,7 +208,7 @@ variable "allow_root" {
 }
 
 variable "access_points" {
-  description = "Entrances for apps, by a label: each sees only path (default /<label>) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755). Lambda, and most containers, need one. A change makes a new access point and keeps the files."
+  description = "Entrances for apps, by a label: each sees only path (default /<label>, and / is everything) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755); / belongs to root until you change it. Lambda, and most containers, need one. A change makes a new access point and keeps the files."
   type = map(object({
     path           = optional(string, null)
     uid            = optional(number, 1000)
@@ -220,8 +220,8 @@ variable "access_points" {
   nullable = false
 
   validation {
-    condition     = length([for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null ? true : can(regex("^(/[^/$#<>;`|&?{}^*\\\\]+){1,4}$", value.path)) && length(value.path) <= 100, false)]) == 0
-    error_message = "access_points labels must have only lowercase letters, digits and -, and path is a folder such as /data/app, with at most 4 levels and 100 characters. Invalid keys: ${join(", ", [for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null ? true : can(regex("^(/[^/$#<>;`|&?{}^*\\\\]+){1,4}$", value.path)) && length(value.path) <= 100, false)])}."
+    condition     = length([for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null || value.path == "/" ? true : can(regex("^(/[^/$#<>;`|&?{}^*\\\\]+){1,4}$", value.path)) && length(value.path) <= 100, false)]) == 0
+    error_message = "access_points labels must have only lowercase letters, digits and -, and path is / or a folder such as /data/app, with at most 4 levels and 100 characters. Invalid keys: ${join(", ", [for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null || value.path == "/" ? true : can(regex("^(/[^/$#<>;`|&?{}^*\\\\]+){1,4}$", value.path)) && length(value.path) <= 100, false)])}."
   }
 
   validation {

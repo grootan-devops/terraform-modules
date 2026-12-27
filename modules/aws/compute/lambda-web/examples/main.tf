@@ -26,15 +26,18 @@ module "kms" {
       actions     = ["kms:Decrypt"]
       source_arns = ["arn:aws:lambda:eu-west-1:111122223333:web-function/shop-prod-web/revision/*"]
     }
-    logs = {
-      service         = "logs.eu-west-1.amazonaws.com"
-      actions         = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
-      source_accounts = ["111122223333"]
-    }
     alarms = {
       service         = "cloudwatch.amazonaws.com"
       actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
       source_accounts = ["111122223333"]
+    }
+  }
+
+  key_policy_statements = {
+    logs = {
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:log-group:*"] }]
     }
   }
 }

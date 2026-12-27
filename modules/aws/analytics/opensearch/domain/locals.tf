@@ -16,7 +16,7 @@ locals {
   account_id = data.aws_caller_identity.current.account_id
   domain_arn = "arn:${local.partition}:es:${local.region}:${local.account_id}:domain/${local.domain_name}"
 
-  type_pattern     = "^((c7g|m7g|r7g|r7gd|c8g|m8g|r8g|r8gd|or1|or2|om2|oi2|im4gn|i4i|i7i|i8g|i8ge|c7i|m7i|r7i)\\.(medium|large|([0-9]+)?xlarge)|t3\\.(small|medium))\\.search$"
+  type_pattern     = "^((m7g|r7g|r7gd|m8g|r8g|r8gd|or1|or2)\\.medium|(c7g|m7g|r7g|r7gd|c8g|m8g|r8g|r8gd|or1|or2|om2|oi2|im4gn|i4i|i7i|i8g|i8ge|c7i|m7i|r7i)\\.(large|([0-9]+)?xlarge)|t3\\.(small|medium))\\.search$"
   own_disk_pattern = "^(i4i|i7i|i8g|i8ge|im4gn|oi2|r7gd|r8gd)\\."
 
   zone_count = var.public_access == null ? max(length(var.subnets), 1) : var.public_access.zones
@@ -26,7 +26,9 @@ locals {
 
   is_t3 = startswith(var.data_nodes.type, "t3.") || startswith(try(var.master_nodes.type, "none"), "t3.")
 
-  node_count = local.data_count + try(var.master_nodes.count, 0) + try(var.coordinator_nodes.count, 0) + try(var.warm_nodes.count, 0)
+  coordinators_on = try(var.coordinator_nodes.enabled, false)
+
+  node_count = local.data_count + try(var.master_nodes.count, 0) + (local.coordinators_on ? var.coordinator_nodes.count : 0) + try(var.warm_nodes.count, 0)
 
   log_types = {
     errors        = "ES_APPLICATION_LOGS"
@@ -44,9 +46,11 @@ locals {
     read = [
       { name = "Read", actions = ["es:ESHttpGet", "es:ESHttpHead"], resources = ["${local.domain_arn}/*"] },
       { name = "Search", actions = ["es:ESHttpPost"], resources = [for path in local.search_paths : "${local.domain_arn}/${path}"] },
+      { name = "OtherDomains", actions = ["es:ESCrossClusterGet"], resources = [local.domain_arn] },
     ]
     write = [
       { name = "Write", actions = local.every_action, resources = ["${local.domain_arn}/*"] },
+      { name = "OtherDomains", actions = ["es:ESCrossClusterGet"], resources = [local.domain_arn] },
     ]
   }
 
@@ -55,12 +59,12 @@ locals {
   access_policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(
-      [{
-        Sid       = "Admin"
+      [for statement in local.access_statements.write : {
+        Sid       = trimsuffix("Admin${statement.name}", "Write")
         Effect    = "Allow"
         Principal = { AWS = [var.admin_role_arn] }
-        Action    = local.every_action
-        Resource  = ["${local.domain_arn}/*"]
+        Action    = statement.actions
+        Resource  = statement.resources
       }],
       flatten([for label, client in var.clients : [for statement in local.access_statements[client.access] : {
         Sid       = "${statement.name}${replace(title(replace(label, "-", " ")), " ", "")}"
@@ -69,13 +73,13 @@ locals {
         Action    = statement.actions
         Resource  = statement.resources
       }]]),
-      [for open in [local.login_without_iam] : {
-        Sid       = "LoginInsideOpenSearch"
+      [for statement in local.access_statements.write : {
+        Sid       = trimsuffix("LoginInsideOpenSearch${statement.name}", "Write")
         Effect    = "Allow"
         Principal = { AWS = ["*"] }
-        Action    = local.every_action
-        Resource  = ["${local.domain_arn}/*"]
-      } if open],
+        Action    = statement.actions
+        Resource  = statement.resources
+      } if local.login_without_iam],
     )
   })
 
@@ -119,7 +123,7 @@ locals {
     write_queue     = { on = true, metric = "ThreadpoolWriteQueue", statistic = "Average", threshold = 100, period = 60, periods = 1, text = "Writes wait in ${local.domain_name}. Send bigger and fewer bulk requests, or take more data_nodes." }
     master_cpu      = { on = var.master_nodes != null, metric = "MasterCPUUtilization", statistic = "Maximum", threshold = 50, period = 900, periods = 3, text = "The master nodes of ${local.domain_name} are too small. Take a bigger master_nodes.type." }
     master_memory   = { on = var.master_nodes != null, metric = "MasterOldGenJVMMemoryPressure", statistic = "Maximum", threshold = 80, period = 60, periods = 3, text = "The master nodes of ${local.domain_name} run out of memory. Take a bigger master_nodes.type, or keep fewer shards." }
-    coordinator_cpu = { on = var.coordinator_nodes != null, metric = "CoordinatorCPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The coordinator nodes of ${local.domain_name} are busy all the time. Take bigger or more coordinator_nodes." }
+    coordinator_cpu = { on = local.coordinators_on, metric = "CoordinatorCPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The coordinator nodes of ${local.domain_name} are busy all the time. Take bigger or more coordinator_nodes." }
     warm_cpu        = { on = var.warm_nodes != null, metric = "WarmCPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The warm nodes of ${local.domain_name} are busy all the time. Take more warm_nodes, or keep data that is searched often on the data nodes." }
     key_disabled    = { on = var.encryption == "customer_key", metric = "KMSKeyError", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "The key of ${local.domain_name} is disabled, and the domain stops soon. Turn the key on again at once." }
     key_lost        = { on = var.encryption == "customer_key", metric = "KMSKeyInaccessible", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "The key of ${local.domain_name} is deleted or refuses OpenSearch. The data is lost if the key does not come back. Cancel its deletion at once." }

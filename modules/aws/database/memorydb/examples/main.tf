@@ -22,7 +22,7 @@ locals {
   account_id = "111122223333"
   region     = "us-east-1"
   topic_arn  = "arn:aws:sns:${local.region}:${local.account_id}:shop-prod-db-alerts"
-  app_access = "-@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
+  app_access = "resetchannels -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
   sessions   = { engine_version = "7.3", node_type = "db.r7g.xlarge", shards = 1 }
 }
 
@@ -146,7 +146,7 @@ module "orders_db" {
 
   users = {
     app     = { access_string = "on ~orders:* ~customers:* ${local.app_access}" }
-    reports = { access_string = "on ~orders:* -@all +@read +@connection -@dangerous +cluster|slots +cluster|shards +info" }
+    reports = { access_string = "on ~orders:* resetchannels -@all +@read +@connection -@dangerous +cluster|slots +cluster|shards +info" }
   }
 
   existing_users = ["shop-prod-old-batch"]

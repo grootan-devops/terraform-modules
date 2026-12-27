@@ -42,10 +42,14 @@ resource "aws_s3files_access_point" "this" {
   root_directory {
     path = each.value.path == null ? "/${each.key}" : each.value.path
 
-    creation_permissions {
-      owner_uid   = each.value.uid
-      owner_gid   = each.value.gid
-      permissions = each.value.permissions
+    dynamic "creation_permissions" {
+      for_each = each.value.path == "/" ? [] : [each.value]
+
+      content {
+        owner_uid   = creation_permissions.value.uid
+        owner_gid   = creation_permissions.value.gid
+        permissions = creation_permissions.value.permissions
+      }
     }
   }
 }

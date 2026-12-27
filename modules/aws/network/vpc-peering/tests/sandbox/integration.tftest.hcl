@@ -1,3 +1,11 @@
+variable "sandbox_other_region" {
+  type = string
+}
+
+variable "sandbox_region" {
+  type = string
+}
+
 provider "aws" {}
 
 provider "aws" {

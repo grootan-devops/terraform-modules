@@ -74,7 +74,7 @@ removed at the next apply. Other shares in the account are not touched.
 | To share with every account, also new ones | `share_with = [module.organization.arn]` |
 | To share with one OU | `share_with = [module.organization.organizational_unit_arns["workloads"]]` |
 | To share with one role | `share_with = ["arn:aws:iam::444455556666:role/app"]`, for the types that allow it |
-| To give less than AWS gives by default | `permissions`, see [below](#permissions) |
+| To give less than AWS gives by default | `permissions`, for some types, see [below](#permissions) |
 | To share in another Region | `region` |
 | To share with a partner | `allow_outside_organization = true`. The partner accepts with `accept_shares` |
 
@@ -102,6 +102,10 @@ one of these in `shares[*].permissions`:
 | A label of your own `permissions` | `use-pool` |
 
 - **One for each type.** A share with subnets and a transit gateway needs two permissions, or none.
+- **Your own permission works only for some types,** such as IPAM pools, parameters, KMS keys and Route 53 Profiles, and not for transit
+  gateways, subnets, prefix lists, Resolver rules, Network Firewall, Glue or Aurora: there the apply fails. The AWS list below has a column
+  for it. AWS refuses the conditions `aws:PrincipalOrgID`, `aws:PrincipalOrgPaths`, `aws:PrincipalAccount`, `aws:SourceArn` and
+  `aws:SourceAccount`.
 - **RAM is only the upper limit.** The other account must still allow its own users in IAM.
 - A KMS key that encrypts a shared resource is not shared with it. Allow the other account in the key policy, with
   `key_policy_statements` of `security/kms`.
@@ -139,7 +143,8 @@ Copy the ones that you need. AWS keeps the [full list](https://docs.aws.amazon.c
 | Cost | Billing views, cost dashboards | `cost` |
 | Text messages | Phone numbers, pools, sender IDs, opt-out lists | `text-messages` |
 
-Not in the example: App Mesh, which AWS ended on 2026-09-30.
+Not in the example: Outposts, AppRegistry, Marketplace entities and Refactor Spaces, which also work, and App Mesh, which AWS ended on
+2026-09-30.
 
 **The account that owns a resource shares it.** The example has everything in one account to keep it short. With several
 owners, call the module once for each. Billing views belong to the management account.
@@ -242,7 +247,7 @@ RAM itself is free.
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Every type that RAM can share, from start to end. All IDs are placeholders.
+A share for almost every type, from start to end. All IDs are placeholders.
 
 1. The management account allows sharing in the organization, once.
 2. The platform account shares with the organization, an OU, one account, one role, an AWS service and a partner. It also

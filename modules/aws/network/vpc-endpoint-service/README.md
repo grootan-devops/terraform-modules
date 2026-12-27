@@ -18,7 +18,7 @@ waits until you accept it.
 
 | Input | From | What for |
 | --- | --- | --- |
-| `network_load_balancer_arns[*]` | `network/load-balancer` `arn` | Your service, behind a load balancer of the type `network` |
+| `network_load_balancer_arns[*]` | `network/load-balancer` `arn` | Your service, behind a load balancer of the type `network`. It can belong to only one endpoint service |
 | `gateway_load_balancer_arns[*]` | `network/load-balancer` `arn` | A firewall or another tool that sees all traffic |
 | `accept_connections[*]` | `network/vpc-endpoint` `ids` | Connections that you allow |
 | `notifications.sns_topic_arn` | `integration/sns` `arn` | Who hears of a new request |
@@ -191,7 +191,7 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 ### Cost
 
 The service and the connections cost the provider nothing by the hour. You pay for the load balancer, the alarms, and each
-extra Region in `supported_regions`, per hour. Consumers pay their endpoints.
+other Region from which at least one endpoint is connected, per hour. Consumers pay their endpoints.
 [Prices](https://aws.amazon.com/privatelink/pricing/).
 
 ## Usage Example

@@ -315,7 +315,7 @@ export TF_VAR_sandbox_region=us-east-1
 export TF_VAR_sandbox_other_region=eu-west-1
 aws sts get-caller-identity
 terraform init -test-directory=tests/sandbox
-terraform test -test-directory=tests/sandbox
+terraform test -verbose -test-directory=tests/sandbox
 ```
 
 ## AWS references

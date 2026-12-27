@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -293,8 +293,8 @@ variable "flow_scope" {
   }
 
   validation {
-    condition     = try(length(var.flow_scope.targets), 0) <= 100
-    error_message = "flow_scope.targets takes at most 100 entries. Got ${try(length(var.flow_scope.targets), 0)}."
+    condition     = try(length(var.flow_scope.targets), 0) <= 1000 && length(distinct(try([for target in var.flow_scope.targets : target.account_id], []))) <= 100
+    error_message = "flow_scope.targets takes at most 1,000 entries for at most 100 accounts. Got ${try(length(var.flow_scope.targets), 0)} entries for ${length(distinct(try([for target in var.flow_scope.targets : target.account_id], [])))} accounts."
   }
 
   validation {

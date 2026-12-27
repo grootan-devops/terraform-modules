@@ -820,7 +820,7 @@ run "tags_bad_key" {
 
   variables {
     filters = { low = { match = { severity = [{ value = "LOW" }] } } }
-    tags    = { "bad key" = "v" }
+    tags    = { "bad*key" = "v" }
   }
 
   expect_failures = [var.tags]

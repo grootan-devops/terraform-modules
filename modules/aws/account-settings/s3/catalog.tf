@@ -36,6 +36,8 @@ resource "aws_glue_catalog" "s3_tables" {
   }
 
   lifecycle {
+    ignore_changes = [description]
+
     precondition {
       condition     = local.lake_formation || contains(local.s3_tables_iam_access_regions, data.aws_region.current.region)
       error_message = "${local.rendered_name}: in ${data.aws_region.current.region} the S3 Tables catalog also needs Lake Formation. Set s3_tables_catalog.lake_formation.create = true."

@@ -16,7 +16,7 @@ module "cluster_role" {
   name                     = "${var.name}-eks-${terraform_data.region.output}"
   description              = "Control plane of the cluster ${local.rendered_name}."
   trusted_services         = ["eks.amazonaws.com"]
-  managed_policy_arns      = ["${local.aws_policy}/AmazonEKSClusterPolicy"]
+  managed_policy_arns      = local.cluster_policies
 }
 
 module "node_role" {

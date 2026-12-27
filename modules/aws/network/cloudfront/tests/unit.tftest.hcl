@@ -95,12 +95,13 @@ run "every_feature" {
     certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/a"
     web_acl_arn     = "arn:aws:wafv2:us-east-1:111122223333:global/webacl/a/b"
     edge_locations  = "all"
+    http_version    = "http2"
     origins = {
       files = { type = "s3", domain_name = "files.s3.eu-west-1.amazonaws.com", shield_region = "eu-west-1" }
       api   = { type = "private", domain_name = "api.example.com", arn = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/a/0", protocol = "http", http_port = 8080 }
       other = { type = "private", domain_name = "b.example.com", vpc_origin = { id = "vo_1", account_id = "444455556666" } }
       func  = { type = "lambda", domain_name = "a.lambda-url.eu-central-1.on.aws", function_arn = "arn:aws:lambda:eu-central-1:111122223333:function:f" }
-      shop  = { type = "web", domain_name = "shop.example.org", path = "/v1", headers = { X-Origin = "a" }, client_certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/a", complete_seconds = 60, ip_type = "dualstack" }
+      shop  = { type = "web", domain_name = "shop.example.org", path = "/v1", headers = { X-Origin = "a" }, client_certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/a", ip_type = "dualstack" }
     }
     origin_groups    = { safe = { first = "files", second = "shop" } }
     default_behavior = { origin = "safe", functions = { request = "go" }, response_headers = "own" }
@@ -183,6 +184,7 @@ run "single_page_app_to_a_bucket" {
 
   variables {
     single_page_app = true
+    http_version    = "http2"
     logs            = { create = true, bucket = { arn = "arn:aws:s3:::logs", prefix = "site" }, format = "parquet" }
     rollout         = { staging_domain_name = "d9.cloudfront.net", header = "aws-cf-cd-test", value = "1" }
   }
@@ -198,8 +200,9 @@ run "an_api" {
   state_key = "api"
 
   variables {
-    origins = { api = { type = "web", domain_name = "api.example.com" } }
-    staging = true
+    origins      = { api = { type = "web", domain_name = "api.example.com" } }
+    http_version = "http2"
+    staging      = true
   }
 
   assert {
@@ -466,6 +469,49 @@ run "origins_headers_fails" {
   expect_failures = [var.origins]
 }
 
+run "origins_header_of_the_list_fails" {
+  command = plan
+
+  variables {
+    origins = { a = { type = "web", domain_name = "a.example.com", headers = { Range = "a" } } }
+  }
+
+  expect_failures = [var.origins]
+}
+
+run "origins_header_authorization_with_a_bucket_fails" {
+  command = plan
+
+  variables {
+    origins = { a = { type = "s3", domain_name = "a.s3.eu-west-1.amazonaws.com", headers = { Authorization = "a" } } }
+  }
+
+  expect_failures = [var.origins]
+}
+
+run "origins_limits" {
+  command = plan
+
+  variables {
+    origins = { a = { type = "web", domain_name = "a.example.com", headers = { Authorization = "a" }, keepalive_seconds = 300, complete_seconds = 60 } }
+  }
+
+  assert {
+    condition     = one(aws_cloudfront_distribution.this[0].origin).custom_origin_config[0].origin_keepalive_timeout == 300 && one(one(aws_cloudfront_distribution.this[0].origin).custom_header).name == "Authorization" && one(aws_cloudfront_distribution.this[0].origin).response_completion_timeout == 60
+    error_message = "AWS takes 300 seconds, and a header Authorization for an address on the internet."
+  }
+}
+
+run "origins_keepalive_fails" {
+  command = plan
+
+  variables {
+    origins = { a = { type = "web", domain_name = "a.example.com", keepalive_seconds = 301 } }
+  }
+
+  expect_failures = [var.origins]
+}
+
 run "origin_groups_fails" {
   command = plan
 
@@ -511,6 +557,17 @@ run "default_behavior_lambda_fails" {
 
   variables {
     default_behavior = { lambda_functions = { x = { arn = "x" } } }
+  }
+
+  expect_failures = [var.default_behavior]
+}
+
+run "default_behavior_two_kinds_of_functions_fail" {
+  command = plan
+
+  variables {
+    functions        = { go = { code = "x" } }
+    default_behavior = { functions = { request = "go" }, lambda_functions = { viewer-response = { arn = "arn:aws:lambda:us-east-1:111122223333:function:e:3" } } }
   }
 
   expect_failures = [var.default_behavior]
@@ -564,6 +621,31 @@ run "behaviors_lambda_fails" {
   }
 
   expect_failures = [var.behaviors]
+}
+
+run "behaviors_two_kinds_of_functions_fail" {
+  command = plan
+
+  variables {
+    functions = { go = { code = "x" } }
+    behaviors = [{ path = "/a", functions = { request = "go" }, lambda_functions = { viewer-request = { arn = "arn:aws:lambda:us-east-1:111122223333:function:e:3" } } }]
+  }
+
+  expect_failures = [var.behaviors]
+}
+
+run "behaviors_functions_and_origin_events" {
+  command = plan
+
+  variables {
+    functions = { go = { code = "x" } }
+    behaviors = [{ path = "/a", functions = { request = "go" }, lambda_functions = { origin-request = { arn = "arn:aws:lambda:us-east-1:111122223333:function:e:3" } } }]
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_distribution.this[0].ordered_cache_behavior[0].function_association) == 1 && length(aws_cloudfront_distribution.this[0].ordered_cache_behavior[0].lambda_function_association) == 1
+    error_message = "A function and Lambda work together at different events."
+  }
 }
 
 run "behaviors_encryption_fails" {
@@ -757,6 +839,28 @@ run "client_certificates_fails" {
   expect_failures = [var.client_certificates]
 }
 
+run "client_certificates_with_http3_fail" {
+  command = plan
+
+  variables {
+    client_certificates = { trust_store = { id = "ts" } }
+  }
+
+  expect_failures = [var.client_certificates]
+}
+
+run "client_certificates_without_https_fail" {
+  command = plan
+
+  variables {
+    http_version        = "http2"
+    client_certificates = { trust_store = { id = "ts" } }
+    behaviors           = [{ path = "/open", http = "allow" }]
+  }
+
+  expect_failures = [var.client_certificates]
+}
+
 run "connection_function_fails" {
   command = plan
 
@@ -771,6 +875,7 @@ run "connection_function_store_fails" {
   command = plan
 
   variables {
+    http_version        = "http2"
     client_certificates = { trust_store = { id = "ts" } }
     connection_function = { code = "x", key_value_store = "x" }
   }
@@ -792,8 +897,19 @@ run "staging_fails" {
   command = plan
 
   variables {
+    http_version = "http2"
+    staging      = true
+    rollout      = { staging_domain_name = "a" }
+  }
+
+  expect_failures = [var.staging]
+}
+
+run "staging_with_http3_fails" {
+  command = plan
+
+  variables {
     staging = true
-    rollout = { staging_domain_name = "a" }
   }
 
   expect_failures = [var.staging]
@@ -803,7 +919,8 @@ run "rollout_fails" {
   command = plan
 
   variables {
-    rollout = { staging_domain_name = "a", percent = 50 }
+    http_version = "http2"
+    rollout      = { staging_domain_name = "a", percent = 50 }
   }
 
   expect_failures = [var.rollout]
@@ -813,7 +930,31 @@ run "rollout_sticky_fails" {
   command = plan
 
   variables {
-    rollout = { staging_domain_name = "a", sticky_seconds = 1 }
+    http_version = "http2"
+    rollout      = { staging_domain_name = "a", sticky_seconds = 1 }
+  }
+
+  expect_failures = [var.rollout]
+}
+
+run "rollout_with_http3_fails" {
+  command = plan
+
+  variables {
+    http_version = "http3"
+    rollout      = { staging_domain_name = "a" }
+  }
+
+  expect_failures = [var.rollout]
+}
+
+run "rollout_with_complete_seconds_fails" {
+  command = plan
+
+  variables {
+    http_version = "http2"
+    origins      = { a = { type = "web", domain_name = "a.example.com", complete_seconds = 60 } }
+    rollout      = { staging_domain_name = "a" }
   }
 
   expect_failures = [var.rollout]

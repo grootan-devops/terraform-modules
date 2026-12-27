@@ -147,6 +147,7 @@ module "orders" {
   event_sources = {
     orders = {
       type            = "sqs"
+      enabled         = false
       arn             = module.queue.arn
       batch_size      = 20
       window_seconds  = 5
@@ -156,6 +157,7 @@ module "orders" {
     }
     changes = {
       type       = "dynamodb"
+      enabled    = false
       arn        = "arn:aws:dynamodb:eu-west-1:111122223333:table/shop-prod-orders/stream/2026-01-01T00:00:00.000"
       start      = "LATEST"
       parallel   = 2

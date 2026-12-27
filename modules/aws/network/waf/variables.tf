@@ -66,7 +66,7 @@ variable "scope" {
 }
 
 variable "association_arns" {
-  description = "What the web ACL protects, by a label of your choice: ARNs of an application load balancer, a REST API stage, an AppSync API, a Cognito user pool, or with scope cloudfront an Amplify app. For CloudFront leave it out, and pass the output arn to the distribution."
+  description = "What the web ACL protects, by a label of your choice: ARNs of an application load balancer, a REST API stage, an AppSync API, a Cognito user pool, an App Runner service, a Verified Access instance, or with scope cloudfront an Amplify app. For CloudFront leave it out, and pass the output arn to the distribution."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -77,8 +77,8 @@ variable "association_arns" {
   }
 
   validation {
-    condition     = length([for key, value in var.association_arns : key if !can(regex("^arn:aws[a-z-]*:(elasticloadbalancing|apigateway|appsync|cognito-idp|amplify|bedrock-agentcore):", value))]) == 0
-    error_message = "association_arns must be ARNs of an application load balancer, REST API stage, AppSync API, Cognito user pool, Amplify app or AgentCore gateway. Invalid keys: ${join(", ", [for key, value in var.association_arns : key if !can(regex("^arn:aws[a-z-]*:(elasticloadbalancing|apigateway|appsync|cognito-idp|amplify|bedrock-agentcore):", value))])}."
+    condition     = length([for key, value in var.association_arns : key if !can(regex("^arn:aws[a-z-]*:((elasticloadbalancing|apigateway|appsync|cognito-idp|apprunner|amplify|bedrock-agentcore):|ec2:.+:verified-access-instance/)", value))]) == 0
+    error_message = "association_arns must be ARNs of an application load balancer, REST API stage, AppSync API, Cognito user pool, App Runner service, Verified Access instance, Amplify app or AgentCore gateway. Invalid keys: ${join(", ", [for key, value in var.association_arns : key if !can(regex("^arn:aws[a-z-]*:((elasticloadbalancing|apigateway|appsync|cognito-idp|apprunner|amplify|bedrock-agentcore):|ec2:.+:verified-access-instance/)", value))])}."
   }
 }
 
@@ -95,7 +95,7 @@ variable "default_action" {
 }
 
 variable "managed_rules" {
-  description = "Rule sets of AWS, by name: anti_ddos, ip_reputation, anonymous_ip, known_bad_inputs, common, admin_protection, sql_database, linux, posix, windows, php, wordpress, account_creation, account_takeover, bot_control. The default has common, known_bad_inputs and ip_reputation; your map replaces it. count_only = true only counts, to try a set first. actions changes single rules, such as { SizeRestrictions_BODY = \"count\" }. version fixes a version. The paid sets anti_ddos, bot_control, account_takeover and account_creation have their own settings, see the README."
+  description = "Rule sets of AWS, by name: anti_ddos, ip_reputation, anonymous_ip, known_bad_inputs, common, admin_protection, sql_database, linux, posix, windows, php, wordpress, account_creation, account_takeover, bot_control. The default has common, known_bad_inputs and ip_reputation; your map replaces it. count_only = true only counts, to try a set first. actions changes single rules, such as { SizeRestrictions_BODY = \"count\" }. version fixes a version. anti_ddos, bot_control, account_takeover and account_creation have their own settings and can cost extra, see the README."
   type = map(object({
     count_only = optional(bool, false)
     actions    = optional(map(string), {})
@@ -172,7 +172,7 @@ variable "blocked_ips" {
 }
 
 variable "blocked_countries" {
-  description = "Countries that do not get in, as two capital letters. Only for exact needs: a VPN gets around it."
+  description = "Countries that do not get in, as two capital letters, at most 50. Only for exact needs: a VPN gets around it."
   type        = set(string)
   default     = []
   nullable    = false
@@ -181,10 +181,15 @@ variable "blocked_countries" {
     condition     = alltrue([for code in var.blocked_countries : can(regex("^[A-Z]{2}$", code))])
     error_message = "blocked_countries must be codes of two capital letters, such as DE."
   }
+
+  validation {
+    condition     = length(var.blocked_countries) <= 50
+    error_message = "blocked_countries takes at most 50 countries, the limit of AWS for one rule. Got ${length(var.blocked_countries)}."
+  }
 }
 
 variable "only_countries" {
-  description = "Only these countries get in, as two capital letters."
+  description = "Only these countries get in, as two capital letters, at most 50."
   type        = set(string)
   default     = []
   nullable    = false
@@ -195,13 +200,18 @@ variable "only_countries" {
   }
 
   validation {
+    condition     = length(var.only_countries) <= 50
+    error_message = "only_countries takes at most 50 countries, the limit of AWS for one rule. Got ${length(var.only_countries)}."
+  }
+
+  validation {
     condition     = length(var.only_countries) == 0 || length(var.blocked_countries) == 0
     error_message = "only_countries and blocked_countries do not work together."
   }
 }
 
 variable "rate_limits" {
-  description = "How many requests one address may send, by a name: limit in window_seconds (300; also 60, 120 and 600). paths limits it to addresses that start with one of them, such as /login. action is block (default), count, captcha or challenge. The address may come back when it is slower."
+  description = "How many requests one address may send, by a name, at most 4 entries: limit in window_seconds (300; also 60, 120 and 600). paths limits it to addresses that start with one of them, such as /login. action is block (default), count, captcha or challenge. The address may come back when it is slower."
   type = map(object({
     limit          = number
     window_seconds = optional(number, 300)
@@ -210,6 +220,11 @@ variable "rate_limits" {
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = length(var.rate_limits) <= 4
+    error_message = "rate_limits takes at most 4 entries, because AWS allows no more in one rule group. Got ${length(var.rate_limits)}."
+  }
 
   validation {
     condition     = length([for key, value in var.rate_limits : key if !can(regex("^[a-z][a-z0-9-]{0,62}$", key)) || value.limit < 10 || value.limit > 2000000000 || !contains([60, 120, 300, 600], value.window_seconds) || !contains(["block", "count", "captcha", "challenge"], value.action)]) == 0
@@ -305,7 +320,7 @@ variable "ip_sets" {
 }
 
 variable "own_rules_capacity" {
-  description = "Room for your own rules in units of AWS (WCU). A change makes the rule group again without a gap. More than 1500 for everything together costs extra."
+  description = "Room for your own rules in units of AWS (WCU). A change makes the rule group again without a gap. More than 1500 for everything together costs extra until 2027-01-31."
   type        = number
   default     = 500
   nullable    = false
@@ -364,7 +379,7 @@ variable "block_page" {
 }
 
 variable "body_limit_kb" {
-  description = "How much of a body WAF looks at, for CloudFront, API Gateway and Cognito: 16, 32, 48 or 64. PAID above 16. An application load balancer has 8, which the provider cannot change yet."
+  description = "How much of a body WAF looks at, for CloudFront, API Gateway and Cognito: 16, 32, 48 or 64. PAID above 16 until 2027-01-31. An application load balancer has 8, which the provider cannot change yet."
   type        = number
   default     = 16
   nullable    = false

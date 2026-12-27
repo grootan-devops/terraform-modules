@@ -3,7 +3,7 @@
 Turns on the services that AWS Backup may back up in a Region, and the settings of the organization. **Call it once for each account and Region.** A second call in the same Region would overwrite the
 first. Vaults and plans are in [`storage/backup`](../../storage/backup/README.md).
 
-With only the required inputs every service is on. That makes no backup and costs nothing. **Without it, a plan skips a service that is off, with no error.**
+With only the required inputs every service of the list [below](#services) is on. That makes no backup and costs nothing. **Without it, a plan skips a service that is off, with no error.**
 
 ## At a glance
 
@@ -43,11 +43,18 @@ flowchart LR
 
 ### Services
 
-On by default: `Aurora`, `CloudFormation`, `DocumentDB`, `DSQL`, `DynamoDB`, `EBS`, `EC2`, `EFS`, `FSx`, `Neptune`, `RDS`, `Redshift`, `Redshift Serverless`, `S3`, `SAP HANA on Amazon EC2`,
-`Storage Gateway`, `VirtualMachine`. `services = { S3 = false }` changes only S3. The settings take no names and no tags: `application`, `environment` and `name` are only in error messages. For the list of your Region use `aws backup describe-region-settings`.
+On by default: `Aurora`, `CloudFormation`, `DocumentDB`, `DSQL`, `DynamoDB`, `EBS`, `EC2`, `EFS`, `EKS`, `FSx`, `Neptune`, `RDS`, `Redshift`, `Redshift Serverless`, `S3`, `SAP HANA on Amazon EC2`,
+`Storage Gateway`, `VirtualMachine`. `services = { S3 = false }` changes only S3. The settings take no names and no tags: `application`, `environment` and `name` are only in error messages.
 
-`full_management` gives backups of `DynamoDB` and `EFS` their own key, cold storage and copies to other accounts. **DynamoDB cannot be turned off again**, and these backups cost a little
-more than the simple ones: [prices](https://aws.amazon.com/backup/pricing/).
+The list must fit the Region. `aws backup describe-region-settings` shows its names, and [AWS has a table](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html#supported-services-by-region).
+
+| You see | Do |
+| --- | --- |
+| The apply stops with `Element present in resource type opt in preference has invalid values` | The Region lacks a service. Leave it out with `null`, such as `services = { DSQL = null }` in Cape Town, or `{ DSQL = null, Neptune = null }` in Milan |
+| Every plan wants to remove a name | AWS has a service here that the list lacks, and it stays as it was. Add it. In N. Virginia, Ohio, Oregon, Mumbai, Sydney, Tokyo, Frankfurt and Ireland this is `services = { Timestream = true }` |
+
+`full_management` gives backups of `DynamoDB` and `EFS` their own key, cold storage and copies to other accounts, for the [same price](https://aws.amazon.com/backup/pricing/). A change counts for new backups.
+The other services with full management, such as DSQL and S3, always have it.
 
 ### Accounts and Regions
 
@@ -95,7 +102,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
-Checked on 2026-12-24: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
+Checked on 2026-12-24: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet. It needs a Region with every service and `Timestream`, such as `eu-west-1`.
 
 ## Usage Example
 
@@ -110,7 +117,7 @@ The management account of an organization, with two Regions.
 | `application` | First part of every name. | `string` | `**Required**` | Yes |
 | `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
-| `services` | Name of the service to `true` or `false`, over the defaults. | `map(bool)` | `{}` | No |
+| `services` | Name of the service to `true`, `false`, or `null` to leave it out, over the defaults. | `map(bool)` | `{}` | No |
 | `full_management` | The same for full management. | `map(bool)` | `{}` | No |
 | `organization` | `{ cross_account_backup = false, delegated_administrator = false, multi_party_approval = false }`. Only in the management account. | `object({...})` | `null` | No |
 

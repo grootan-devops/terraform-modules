@@ -65,19 +65,19 @@ variable "domain_name" {
 }
 
 variable "engine_version" {
-  description = "Version of OpenSearch, such as 3.9 (default). Only 3.x: for 2.x and Elasticsearch AWS ends the standard support in 2027 and then charges more. A higher version upgrades in place. A lower one is not possible: the apply fails and the domain stays."
+  description = "Version of OpenSearch, such as 3.9 (default). AWS offers 3.1, 3.3, 3.5, 3.7 and 3.9. Only 3.x: for 2.x and Elasticsearch AWS ends the standard support in 2027 and then charges more. A higher version upgrades in place. A lower one is not possible: the apply fails and the domain stays."
   type        = string
   default     = "3.9"
   nullable    = false
 
   validation {
-    condition     = can(regex("^3\\.[0-9]{1,2}$", var.engine_version)) && var.engine_version != "3.0"
-    error_message = "engine_version must be 3.1 or later, such as 3.9. Got \"${var.engine_version}\"."
+    condition     = can(regex("^3\\.[0-9]{1,2}$", var.engine_version)) && !contains(["3.0", "3.2", "3.4", "3.6", "3.8"], var.engine_version)
+    error_message = "engine_version must be a version that AWS offers: 3.1, 3.3, 3.5, 3.7, 3.9 or later. Got \"${var.engine_version}\"."
   }
 }
 
 variable "data_nodes" {
-  description = "Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk; more costs more. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. A change moves the data to new servers without downtime."
+  description = "Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk. The price includes more for disks above 170 GiB, see the README. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. More than 10 servers need master_nodes. A change moves the data to new servers without downtime, but count on no way back from or1, or2, om2 and oi2 to other types."
   type = object({
     type           = optional(string, "m7g.medium.search")
     count          = optional(number, null)
@@ -90,7 +90,7 @@ variable "data_nodes" {
 
   validation {
     condition     = can(regex(local.type_pattern, var.data_nodes.type))
-    error_message = "data_nodes.type must be a current type, such as m7g.large.search, r8g.xlarge.search or or2.large.search. Old generations are not allowed. Got \"${var.data_nodes.type}\"."
+    error_message = "data_nodes.type must be a current type, such as m7g.large.search, r8g.xlarge.search or or2.large.search. Old generations are not allowed, and medium exists only for m7g, r7g, r7gd, m8g, r8g, r8gd, or1 and or2. Got \"${var.data_nodes.type}\"."
   }
 
   validation {
@@ -136,10 +136,15 @@ variable "master_nodes" {
     condition     = var.master_nodes == null ? true : !can(regex("^(or1|or2|om2|oi2|im4gn)\\.", var.data_nodes.type)) || can(regex("^[a-z]+[0-9]g[a-z]*\\.", var.master_nodes.type))
     error_message = "Data nodes of the type ${var.data_nodes.type} need master nodes with Graviton, such as m7g.medium.search. Got ${try(var.master_nodes.type, "null")}."
   }
+
+  validation {
+    condition     = var.master_nodes != null || local.data_count <= 10
+    error_message = "master_nodes are needed for more than 10 data_nodes. Got ${local.data_count}."
+  }
 }
 
 variable "coordinator_nodes" {
-  description = "Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes."
+  description = "Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Each needs at least the memory of a data node (up to 64 GiB), and all together 10 percent of their CPUs, or AWS stops the change. Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes."
   type = object({
     enabled = optional(bool, true)
     type    = optional(string, "m7g.large.search")
@@ -168,8 +173,8 @@ variable "warm_nodes" {
   default = null
 
   validation {
-    condition     = var.warm_nodes == null ? true : can(regex("^(ultrawarm1\\.(medium|large)|oi2\\.(large|xlarge|2xlarge|4xlarge|8xlarge))\\.search$", var.warm_nodes.type)) && var.warm_nodes.count >= 2 && var.warm_nodes.count <= 750 && floor(var.warm_nodes.count) == var.warm_nodes.count
-    error_message = "warm_nodes.type must be ultrawarm1.medium.search, ultrawarm1.large.search or oi2.large.search to oi2.8xlarge.search, and count 2 to 750. Got ${jsonencode(var.warm_nodes)}."
+    condition     = var.warm_nodes == null ? true : can(regex("^(ultrawarm1\\.(medium|large)|oi2\\.(large|xlarge|2xlarge|4xlarge|8xlarge))\\.search$", var.warm_nodes.type)) && var.warm_nodes.count >= 2 && var.warm_nodes.count <= 150 && floor(var.warm_nodes.count) == var.warm_nodes.count
+    error_message = "warm_nodes.type must be ultrawarm1.medium.search, ultrawarm1.large.search or oi2.large.search to oi2.8xlarge.search, and count 2 to 150. Got ${jsonencode(var.warm_nodes)}."
   }
 
   validation {
@@ -178,7 +183,7 @@ variable "warm_nodes" {
   }
 
   validation {
-    condition     = var.warm_nodes == null ? true : !startswith(var.warm_nodes.type, "oi2.") || (!var.warm_nodes.cold && can(regex("^(or1|or2|om2|oi2)\\.", var.data_nodes.type)) && !contains(["3.1", "3.2"], var.engine_version))
+    condition     = var.warm_nodes == null ? true : !startswith(var.warm_nodes.type, "oi2.") || (!var.warm_nodes.cold && can(regex("^(or1|or2|om2|oi2)\\.", var.data_nodes.type)) && var.engine_version != "3.1")
     error_message = "warm_nodes of the type oi2 need engine_version 3.3 or later, data nodes of the types or1, or2, om2 or oi2, and cold = false."
   }
 }
@@ -345,7 +350,7 @@ variable "clients" {
 }
 
 variable "saml" {
-  description = "Login to the dashboards with your company login (SAML): entity_id and metadata_xml of the identity provider, admin_group (gets all rights), group_attribute, user_attribute, and session_minutes (60). The policy of the domain then lets requests without an IAM role reach the login."
+  description = "Login to the dashboards with your company login (SAML): entity_id (an address) and metadata_xml of the identity provider, admin_group (gets all rights), group_attribute, user_attribute, and session_minutes (60). The policy of the domain then lets requests without an IAM role reach the login."
   type = object({
     entity_id       = string
     metadata_xml    = string
@@ -362,13 +367,18 @@ variable "saml" {
   }
 
   validation {
+    condition     = var.saml == null ? true : can(regex("^[A-Za-z][A-Za-z0-9+.-]*:", var.saml.entity_id))
+    error_message = "saml.entity_id must be an address, such as https://login.example.com/saml. Got \"${try(var.saml.entity_id, "null")}\"."
+  }
+
+  validation {
     condition     = var.saml == null || var.cognito == null
     error_message = "Use either saml or cognito: the dashboards take only one login."
   }
 }
 
 variable "cognito" {
-  description = "Login to the dashboards with a user pool of security/cognito: user_pool_id and identity_pool_id. Name the role of the identity pool in clients. The module makes the role that OpenSearch needs, with managed_policy_arns and permissions_boundary_arn, or takes role = { arn }."
+  description = "Login to the dashboards with a user pool of security/cognito, which needs its input domain: user_pool_id and identity_pool_id. Name the role of the identity pool in clients. The module makes the role that OpenSearch needs, with managed_policy_arns and permissions_boundary_arn, or takes role = { arn }."
   type = object({
     user_pool_id             = string
     identity_pool_id         = string
@@ -405,7 +415,7 @@ variable "jwt" {
   }
 
   validation {
-    condition     = try(var.jwt.jwks_url, null) == null || !contains(["3.1", "3.2"], var.engine_version)
+    condition     = try(var.jwt.jwks_url, null) == null || var.engine_version != "3.1"
     error_message = "jwt.jwks_url needs engine_version 3.3 or later."
   }
 }
@@ -426,13 +436,18 @@ variable "identity_center" {
 }
 
 variable "ai" {
-  description = "Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai. To turn one off again set it to false: when the input only goes, AWS keeps it on."
+  description = "Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money; it needs data nodes of the types or1, or2, om2 or oi2, and its indexes are not in the backups of AWS. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai, because AWS then keeps it on. Before you turn off s3_vectors, delete the indexes that use it."
   type = object({
     natural_language = optional(bool, false)
     s3_vectors       = optional(bool, false)
     gpu_vectors      = optional(bool, false)
   })
   default = null
+
+  validation {
+    condition     = var.ai == null ? true : !var.ai.s3_vectors || can(regex("^(or1|or2|om2|oi2)\\.", var.data_nodes.type))
+    error_message = "ai.s3_vectors needs data_nodes of the types or1, or2, om2 or oi2. Got ${var.data_nodes.type}."
+  }
 }
 
 variable "maintenance" {
@@ -471,7 +486,7 @@ variable "advanced_options" {
 }
 
 variable "packages" {
-  description = "Own dictionaries and plugins from S3, by a label: bucket, key, and type dictionary (default, a text file) or plugin (a zip file for this engine_version). A new file at the same key is not seen: use a new key. At most 32 characters for <domain>-<label>."
+  description = "Own dictionaries and plugins from S3, by a label: bucket, key, and type dictionary (default, a text file) or plugin (a zip file for this engine_version). A dictionary must not be encrypted with a KMS key. A new file at the same key is not seen: use a new key. At most 32 characters for <domain>-<label>."
   type = map(object({
     bucket = string
     key    = string
@@ -524,7 +539,7 @@ variable "vpc_endpoint_accounts" {
 }
 
 variable "connections" {
-  description = "Other domains that this one may search or copy from, by a label that you use in the query as <label>:<index>: domain_arn, and skip_when_down = true to answer without it when it cannot be reached. A domain of this account and Region is accepted here; the owner of any other one accepts it with accept_connections."
+  description = "Other domains that this one may search or copy from, by a label that you use in the query as <label>:<index>: domain_arn, and skip_when_down = true to answer without it when it cannot be reached. Not with T3. A domain of this account and Region is accepted here; the owner of any other one accepts it with accept_connections."
   type = map(object({
     domain_arn     = string
     skip_when_down = optional(bool, false)
@@ -535,6 +550,11 @@ variable "connections" {
   validation {
     condition     = alltrue([for label, connection in var.connections : can(regex("^[a-z][a-z0-9-]{1,99}$", label)) && can(regex("^arn:aws[a-z-]*:es:[a-z0-9-]+:[0-9]{12}:domain/[a-z][a-z0-9-]{2,27}$", connection.domain_arn))])
     error_message = "connections need labels with 2 to 100 lowercase letters, digits and -, and domain_arn as the ARN of a domain. Got ${jsonencode(var.connections)}."
+  }
+
+  validation {
+    condition     = length(var.connections) == 0 || !startswith(var.data_nodes.type, "t3.")
+    error_message = "connections do not work with T3. Take another data_nodes.type. Got ${var.data_nodes.type}."
   }
 }
 

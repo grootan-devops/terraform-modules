@@ -109,8 +109,9 @@ module "backup" {
   plans = {
     databases = {
       schedules = {
-        daily   = { continuous = true, air_gapped = true, copy_to = { spare = { vault_arn = module.spare_vault.arn, keep_days = 14 } } }
-        monthly = { every = "month", keep_days = 365, cold_after_days = 30 }
+        daily      = { continuous = true, copy_to = { spare = { vault_arn = module.spare_vault.arn, keep_days = 14 } } }
+        air_gapped = { at = "11:00", air_gapped = true }
+        monthly    = { every = "month", at = "19:00", keep_days = 365, cold_after_days = 30 }
       }
       resources = { tags = { Backup = "database" } }
     }
@@ -129,5 +130,5 @@ module "backup" {
   }
 
   alarms = { create = true, sns_topic_arn = module.alerts.arn }
-  alerts = { changes = { sns_topic_arn = module.alerts.arn, events = ["vault_changed"] } }
+  alerts = { changes = { sns_topic_arn = module.alerts.arn, events = ["copy_failed", "vault_changed"] } }
 }

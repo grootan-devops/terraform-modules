@@ -145,13 +145,18 @@ variable "log_group_class" {
 }
 
 variable "protection" {
-  description = "Deletion safeguards. deletion_protection_enabled blocks DeleteLogGroup in AWS; skip_destroy removes the log group from state on destroy and leaves it in AWS."
+  description = "Deletion safeguards. deletion_protection_enabled blocks DeleteLogGroup in AWS; skip_destroy removes the log group from state on destroy and leaves it in AWS. It does not go with log_streams."
   type = object({
     deletion_protection_enabled = optional(bool, false)
     skip_destroy                = optional(bool, false)
   })
   default  = {}
   nullable = false
+
+  validation {
+    condition     = !var.protection.skip_destroy || length(var.log_streams) == 0
+    error_message = "protection.skip_destroy does not go with log_streams: a destroy deletes these streams with their logs. Leave log_streams empty, because apps create their own streams. Got ${length(var.log_streams)} log_streams."
+  }
 }
 
 variable "producers" {
@@ -191,7 +196,7 @@ variable "producers" {
 }
 
 variable "log_streams" {
-  description = "Log stream names to pre-create, for consumers that need a named stream. Each 1 to 512 characters without : or *."
+  description = "Log stream names to pre-create, for consumers that need a named stream. Each 1 to 512 characters without : or *. Taking a name out deletes the stream and its logs."
   type        = set(string)
   default     = []
   nullable    = false
@@ -203,7 +208,7 @@ variable "log_streams" {
 }
 
 variable "metric_filters" {
-  description = "Metric filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. Needs log_group_class STANDARD. At most 100. metric_namespace is <application>-<environment>-<name> by default, so that two log groups never add up in one metric. Feed metric_namespace and metric_name to the alarm module."
+  description = "Metric filters keyed by a stable key; each is named <application>-<environment>-<name>-<key>. Needs log_group_class STANDARD. At most 100. metric_namespace is <application>-<environment>-<name> by default, so that two log groups never add up in one metric. Each filter is a paid custom metric, and each different value of a dimension one more: never use a request ID or an address as a dimension. Feed metric_namespace and metric_name to the alarm module."
   type = map(object({
     pattern                   = string
     metric_name               = string
@@ -563,6 +568,11 @@ variable "transformer" {
   validation {
     condition     = alltrue([for name in ["parse_aws", "parse_ocsf", "grok", "add_keys", "copy_value"] : length([for step in var.transformer : true if try(step[name] != null, false)]) <= 1])
     error_message = "transformer allows parse_aws, parse_ocsf, grok, add_keys and copy_value once each."
+  }
+
+  validation {
+    condition     = alltrue([for index, step in var.transformer : index == 0 || step == null || try(step.parse_aws == null && step.parse_ocsf == null, false)])
+    error_message = "transformer takes parse_aws or parse_ocsf only as the first step. Invalid steps, counted from 1: ${join(", ", [for index, step in var.transformer : index + 1 if !(index == 0 || step == null || try(step.parse_aws == null && step.parse_ocsf == null, false))])}."
   }
 
   validation {

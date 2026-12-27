@@ -231,7 +231,7 @@ variable "overwrite_replicas" {
 }
 
 variable "rotation" {
-  description = "Regular change of the value by a Lambda function of yours, off by default. lambda_arn, and either every_days (1 to 1000) or schedule, in UTC: rate(4 hours) or longer, or cron(0 <hours> <day> <month> <weekday> *). window_hours (1 to 24) is how long AWS may take. rotate_immediately = true also changes the value at apply. The secret must have a value first."
+  description = "Regular change of the value by a Lambda function of yours, off by default. lambda_arn, and either every_days (1 to 1000) or schedule, in UTC: rate(4 hours) or longer, or cron(0 <hours> <day> <month> <weekday> *). window_hours (1 to 24) is how long AWS may take, at most until midnight UTC. rotate_immediately = true also changes the value at apply. The secret must have a value first."
   type = object({
     lambda_arn         = string
     every_days         = optional(number, null)
@@ -260,14 +260,14 @@ variable "rotation" {
     condition = try(var.rotation.schedule, null) == null || anytrue([
       can(regex("^rate\\(([4-9]|[1-9][0-9]+) hours\\)$", var.rotation.schedule)),
       can(regex("^rate\\((1 day|([2-9]|[1-9][0-9]{1,2}) days)\\)$", var.rotation.schedule)),
-      can(regex("^cron\\(0 [0-9,/*-]+ (\\? [0-9A-Z,/*-]+ [0-9A-Z,/*#-]+|[0-9A-Z,/*-]+ [0-9A-Z,/*-]+ \\?) \\*\\)$", var.rotation.schedule)) && !can(regex("^cron\\(0 (\\*|\\*/[1-3]) ", var.rotation.schedule)),
+      can(regex("^cron\\(0 [0-9,/*-]+ (\\? [0-9A-Z,/*-]+ [0-9A-Z,/*#-]+|[0-9A-Z,/*-]+ [0-9A-Z,/*-]+ \\?) \\*\\)$", var.rotation.schedule)) && !can(regex("^cron\\(0 (\\*|[0-9*]*/[1-3]) ", var.rotation.schedule)),
     ])
     error_message = "rotation.schedule must be rate(<4 or more> hours), rate(1 day), rate(<2 to 999> days) or cron(0 <hours> <day> <month> <weekday> *), with ? for either day or weekday, and at least 4 hours between two rotations. Got \"${try(coalesce(var.rotation.schedule, "null"), "null")}\"."
   }
 
   validation {
-    condition     = try(var.rotation.window_hours, null) == null || contains(range(1, 25), try(var.rotation.window_hours, 0)) && try(var.rotation.window_hours <= tonumber(regex("^rate\\(([0-9]+) hours\\)$", var.rotation.schedule)[0]), true)
-    error_message = "rotation.window_hours must be a whole number from 1 to 24, and not longer than the time between two rotations. Got ${try(coalesce(var.rotation.window_hours, "null"), "null")}."
+    condition     = try(var.rotation.window_hours, null) == null || contains(range(1, 25), try(var.rotation.window_hours, 0)) && try(var.rotation.window_hours <= tonumber(regex("^rate\\(([0-9]+) hours\\)$", var.rotation.schedule)[0]), true) && try(tonumber(regex("^cron\\(0 ([0-9]+) ", var.rotation.schedule)[0]) + var.rotation.window_hours <= 24, true)
+    error_message = "rotation.window_hours must be a whole number from 1 to 24, not longer than the time between two rotations, and the window must end before midnight UTC. Got ${try(coalesce(var.rotation.window_hours, "null"), "null")}."
   }
 }
 

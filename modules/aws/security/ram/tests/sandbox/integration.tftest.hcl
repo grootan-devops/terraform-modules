@@ -1,3 +1,7 @@
+variable "sandbox_other_account_id" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -56,7 +60,7 @@ run "share" {
   }
 
   assert {
-    condition     = can(regex(":rule/ram-sbx-dev-shares-failed$", output.alert_rule_arns["failed"]))
+    condition     = can(regex(":rule/ram-sbx-dev-shares-ram-failed$", output.alert_rule_arns["failed"]))
     error_message = "EventBridge must accept the rule and its target."
   }
 

@@ -100,6 +100,11 @@ run "less" {
     condition     = output.id == run.full.id && length(output.data_source_role_arns) == 0
     error_message = "Channels, data sources and logs must go in one step, and the API must stay."
   }
+
+  assert {
+    condition     = length(aws_appsync_api.this.event_config[0].log_config) == 0
+    error_message = "AWS must have turned off the logs."
+  }
 }
 
 run "no_change" {
@@ -110,7 +115,7 @@ run "no_change" {
   }
 
   assert {
-    condition     = length(aws_appsync_api.this.event_config[0].log_config) == 0
-    error_message = "AWS must have turned off the logs."
+    condition     = output.id == run.less.id
+    error_message = "A second plan must keep the API."
   }
 }

@@ -15,7 +15,7 @@ resource "aws_glue_trigger" "this" {
   type              = local.trigger_types[each.key]
   schedule          = each.value.schedule
   workflow_name     = each.value.workflow == null ? null : aws_glue_workflow.this[each.value.workflow].name
-  enabled           = each.value.enabled
+  enabled           = each.value.enabled && local.trigger_types[each.key] != "ON_DEMAND"
   start_on_creation = contains(["SCHEDULED", "CONDITIONAL"], local.trigger_types[each.key]) && each.value.enabled ? true : null
   tags              = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
 

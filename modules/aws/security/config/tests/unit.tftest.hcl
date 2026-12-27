@@ -211,6 +211,11 @@ run "every_feature" {
   }
 
   assert {
+    condition     = jsonencode(aws_config_remediation_configuration.this["sqs-queue-no-public-access"].parameter[*].name) == jsonencode(["A", "AutomationAssumeRole", "B", "Queue"])
+    error_message = "The parameters must be sorted by name, as the provider reads them, or each plan shows a change."
+  }
+
+  assert {
     condition     = length(aws_config_organization_managed_rule.this) + length(aws_config_organization_custom_policy_rule.this) + length(aws_config_organization_custom_rule.this) + length(aws_config_organization_conformance_pack.this) + length(aws_config_conformance_pack.this) == 5 && length(output.organization_rule_arns) == 3
     error_message = "Rules and packs of the organization."
   }
@@ -623,6 +628,92 @@ run "remediation_numbers_fails" {
   }
 
   expect_failures = [var.remediations]
+}
+
+run "remediation_parameters" {
+  command = plan
+
+  variables {
+    resources = { s3 = {} }
+    remediations = {
+      s3-bucket-level-public-access-prohibited = {
+        document           = "AWSConfigRemediation-ConfigureS3BucketPublicAccessBlock"
+        role_arn           = "arn:aws:iam::111122223333:role/repair"
+        resource_parameter = "BucketName"
+        parameters         = { BlockPublicAcls = "true", RestrictPublicBuckets = "true" }
+        list_parameters    = { One = ["a"], Two = ["a", "b"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(aws_config_remediation_configuration.this["s3-bucket-level-public-access-prohibited"].parameter[*].name) == jsonencode(["AutomationAssumeRole", "BlockPublicAcls", "BucketName", "One", "RestrictPublicBuckets", "Two"])
+    error_message = "The parameters must be sorted by name."
+  }
+
+  assert {
+    condition     = aws_config_remediation_configuration.this["s3-bucket-level-public-access-prohibited"].parameter[2].resource_value == "RESOURCE_ID" && aws_config_remediation_configuration.this["s3-bucket-level-public-access-prohibited"].parameter[1].static_value == "true" && aws_config_remediation_configuration.this["s3-bucket-level-public-access-prohibited"].parameter[3].static_value == "a" && jsonencode(aws_config_remediation_configuration.this["s3-bucket-level-public-access-prohibited"].parameter[5].static_values) == jsonencode(["a", "b"])
+    error_message = "Each parameter must keep its value. A list with one value must be sent as the provider reads it back."
+  }
+}
+
+run "remediation_name_of_64" {
+  command = plan
+
+  variables {
+    name         = "n"
+    rules        = { (join("", [for index in range(53) : "a"])) = { policy = "x" } }
+    remediations = { (join("", [for index in range(53) : "a"])) = { document = "abc" } }
+  }
+
+  assert {
+    condition     = length(one(values(aws_config_remediation_configuration.this)).config_rule_name) == 64
+    error_message = "A rule with 64 characters can have a repair."
+  }
+}
+
+run "remediation_name_over_64_fails" {
+  command = plan
+
+  variables {
+    name         = "n"
+    rules        = { (join("", [for index in range(54) : "a"])) = { policy = "x" } }
+    remediations = { (join("", [for index in range(54) : "a"])) = { document = "abc" } }
+  }
+
+  expect_failures = [aws_config_remediation_configuration.this]
+}
+
+run "organization_rule_name_of_64" {
+  command = plan
+
+  variables {
+    organization_rules = { (join("", [for index in range(50) : "a"])) = { policy = "x" } }
+  }
+
+  assert {
+    condition     = length(one(values(aws_config_organization_custom_policy_rule.this)).name) == 64
+    error_message = "A rule of the organization can have 64 characters."
+  }
+}
+
+run "organization_rule_name_over_64_fails" {
+  command = plan
+
+  variables {
+    organization_rules = { (join("", [for index in range(51) : "a"])) = { policy = "x" } }
+  }
+
+  expect_failures = [var.organization_rules]
+}
+
+run "catalog_descriptions" {
+  command = plan
+
+  assert {
+    condition     = length(flatten([for rules in values(local.catalog.groups) : [for rule, spec in rules : rule if startswith(spec.description, "Important")]])) == 0
+    error_message = "A description must say what the rule checks, not repeat a note of the AWS page."
+  }
 }
 
 run "remediation_unknown_fails" {

@@ -98,7 +98,7 @@ variable "existing_vault" {
 }
 
 variable "plans" {
-  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. continuous = true lets you go back to any second, for at most 35 days. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together; except leaves some out."
+  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. Two schedules of a plan must not overlap between at and at + start_within_minutes (480), or AWS makes only the backup with the longer keep_days. continuous = true lets you go back to any second, for at most 35 days; AWS Backup then owns the automatic backups of RDS and Aurora. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together; except leaves some out."
   type = map(object({
     schedules = optional(map(object({
       every                 = optional(string, "day")
@@ -150,8 +150,8 @@ variable "plans" {
   }
 
   validation {
-    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.cron == null ? false : !can(regex("^(cron|rate)[(].+[)]$", schedule.cron))]) > 0]) == 0
-    error_message = "plans[*].schedules[*].cron must be cron(...) or rate(...). Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.cron == null ? false : !can(regex("^(cron|rate)[(].+[)]$", schedule.cron))]) > 0])}."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.cron == null ? false : !can(regex("^cron[(].+[)]$", schedule.cron))]) > 0]) == 0
+    error_message = "plans[*].schedules[*].cron must be cron(...), such as cron(0 5 ? * * *). Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.cron == null ? false : !can(regex("^cron[(].+[)]$", schedule.cron))]) > 0])}."
   }
 
   validation {
@@ -187,6 +187,16 @@ variable "plans" {
   validation {
     condition     = length([for key, value in var.plans : key if var.lock == null ? false : length([for schedule in values(value.schedules) : schedule if try(schedule.keep_days < var.lock.min_days, false) || try(schedule.keep_days > var.lock.max_days, false)]) > 0]) == 0
     error_message = "plans[*].schedules[*].keep_days does not fit lock: every backup would fail. Invalid keys: ${join(", ", [for key, value in var.plans : key if var.lock == null ? false : length([for schedule in values(value.schedules) : schedule if try(schedule.keep_days < var.lock.min_days, false) || try(schedule.keep_days > var.lock.max_days, false)]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if length(schedule.tags) > 6]) > 0]) == 0
+    error_message = "plans[*].schedules[*].tags allows at most 6 entries (AWS takes 10 for a backup and the module adds 4). Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if length(schedule.tags) > 6]) > 0])}."
+  }
+
+  validation {
+    condition     = var.include_s3 || var.role != null || length(var.managed_policy_arns) > 0 || length([for key, value in var.plans : key if length([for arn in value.resources.arns : arn if can(regex("^arn:aws[a-z-]*:s3:", arn))]) > 0]) == 0
+    error_message = "plans[*].resources.arns with buckets need include_s3 = true: without it the role has no right on buckets, and every backup fails. Keys with buckets: ${join(", ", [for key, value in var.plans : key if length([for arn in value.resources.arns : arn if can(regex("^arn:aws[a-z-]*:s3:", arn))]) > 0])}."
   }
 }
 
@@ -278,7 +288,7 @@ variable "air_gapped_vault" {
 }
 
 variable "restore_tests" {
-  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID like the real resource while it runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default); from_last_days (30); keep_hours (1) before it is deleted; and settings, such as the subnet group of a database."
+  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID for each resource that is tested, for the restored GB, and like the real resource while the copy runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default); from_last_days (30); keep_hours (1) before it is deleted; and settings, such as the subnet group of a database."
   type = map(object({
     resource_type  = string
     every          = optional(string, "week")
@@ -302,6 +312,11 @@ variable "restore_tests" {
   validation {
     condition     = length([for key, value in var.restore_tests : key if !contains(["day", "week", "month"], value.every) || !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", value.at)) || !contains(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], value.on_weekday) || value.on_day < 1 || value.on_day > 28 || value.from_last_days < 1 || value.from_last_days > 365 || value.keep_hours < 0 || value.keep_hours > 168 || length(value.arns) == 0]) == 0
     error_message = "restore_tests: every must be day, week or month, at a time such as 05:00, on_day from 1 to 28, from_last_days from 1 to 365, keep_hours from 0 to 168, and arns not empty. Invalid keys: ${join(", ", [for key, value in var.restore_tests : key if !contains(["day", "week", "month"], value.every) || !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", value.at)) || !contains(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], value.on_weekday) || value.on_day < 1 || value.on_day > 28 || value.from_last_days < 1 || value.from_last_days > 365 || value.keep_hours < 0 || value.keep_hours > 168 || length(value.arns) == 0])}."
+  }
+
+  validation {
+    condition     = var.include_s3 || var.role != null || length(var.managed_policy_arns) > 0 || length([for key, value in var.restore_tests : key if value.resource_type == "S3"]) == 0
+    error_message = "restore_tests with resource_type S3 need include_s3 = true: without it the role has no right on buckets, and every test fails. Keys with S3: ${join(", ", [for key, value in var.restore_tests : key if value.resource_type == "S3"])}."
   }
 }
 
@@ -363,7 +378,7 @@ variable "role" {
 }
 
 variable "include_s3" {
-  description = "Let the role of the module back up S3 buckets. It may then read every bucket of the account. Buckets also need versioning."
+  description = "Let the role of the module back up S3 buckets, and restore them with restore_tests. Needed as soon as a plan has a bucket, also by a tag, by backup of storage/s3/standard or inside an EKS cluster. The role may then read every bucket of the account. Buckets also need versioning."
   type        = bool
   default     = false
   nullable    = false
@@ -393,7 +408,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "windows_vss" {
-  description = "Consistent backups of Windows servers on EC2, with their applications."
+  description = "Consistent backups of Windows servers on EC2, with their applications. Each server needs the SSM agent, the VSS components and the policy AWSEC2VssSnapshotPolicy in its role. Without them AWS makes a normal backup and does not fail."
   type        = bool
   default     = false
   nullable    = false

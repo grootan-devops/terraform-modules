@@ -436,6 +436,7 @@ run "bucket_options" {
       ReadDocumentsOf444455556666 = ["arn:aws:s3:::partner-handbook/guides/*", "arn:aws:s3:::partner-handbook/rules/*", "arn:aws:s3:::partner-handbook/metadata/*", "arn:aws:s3:::partner-handbook/access/lists.json"]
       ReadDocumentsOf111122223333 = ["arn:aws:s3:::shop-prod-open/l/*", "arn:aws:s3:::shop-prod-open/m/*", "arn:aws:s3:::shop-prod-open/*"]
       DecryptFiles                = ["arn:aws:kms:eu-central-1:444455556666:key/11111111-1111-4111-8111-111111111111"]
+      LookUpKeys                  = ["arn:aws:kms:eu-central-1:444455556666:key/11111111-1111-4111-8111-111111111111"]
       WriteMetrics                = ["*"]
     })
     error_message = "The role must read only the named paths of each bucket, and use the key of the bucket."
@@ -558,6 +559,23 @@ run "vector" {
   assert {
     condition     = output.type == "vector"
     error_message = "The output must say vector, so that a gateway can refuse it."
+  }
+}
+
+run "pictures_and_sound" {
+  command   = apply
+  state_key = "pictures"
+
+  variables {
+    type          = "vector"
+    embedding     = { model_arn = "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-2-multimodal-embeddings-v1:0" }
+    store         = { s3_vectors = { index_arn = "arn:aws:s3vectors:eu-central-1:111122223333:bucket/shop-prod-products/index/products" } }
+    image_storage = { bucket_arn = "arn:aws:s3:::shop-prod-pictures" }
+  }
+
+  assert {
+    condition     = jsonencode([for statement in local.role_statements : [statement.Action, statement.Resource] if statement.Sid == "CallModelsLater"]) == jsonencode([[["bedrock:GetAsyncInvoke", "bedrock:InvokeModel"], ["arn:aws:bedrock:eu-central-1::async-invoke/*", "arn:aws:bedrock:eu-central-1:111122223333:async-invoke/*"]]])
+    error_message = "This model reads pictures, sound and video in the background, which needs two more rights."
   }
 }
 

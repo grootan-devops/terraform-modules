@@ -73,6 +73,7 @@ run "setup_kms" {
   }
 
   variables {
+    alarms                  = {}
     deletion_window_in_days = 7
 
     key_policy_statements = {

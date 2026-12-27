@@ -135,7 +135,8 @@ Call the module with `dead_letter_queue = { create = false }` and `message_reten
 ### Fair queues
 
 When one customer sends very many messages to a standard queue, SQS can give the messages of the others first. There is no setting:
-the sender adds a `MessageGroupId`, such as the customer ID, to each message. It costs no throughput and does not order messages.
+the sender adds a `MessageGroupId`, such as the customer ID, to each message. It costs no throughput and does not order messages,
+but each request with a group has a small extra price.
 CloudWatch then has metrics such as `ApproximateNumberOfNoisyGroups`.
 
 ### Time settings

@@ -43,6 +43,8 @@ run "setup_vpc" {
   variables {
     name       = "spoke"
     cidr_block = "10.99.0.0/24"
+    alarms     = {}
+    flow_logs  = {}
 
     subnets = {
       hub = {
@@ -173,7 +175,7 @@ run "attachment_is_still_there" {
   }
 }
 
-run "peering_is_still_there" {
+run "peering_is_gone" {
   state_key = "second"
 
   module {
@@ -198,7 +200,7 @@ run "peering_is_still_there" {
   }
 
   assert {
-    condition     = output.peering_attachment_ids["main"] == run.setup_second_hub.peering_attachment_ids["main"]
-    error_message = "The hub must not delete a peering that it accepted."
+    condition     = output.peering_attachment_ids["main"] != run.setup_second_hub.peering_attachment_ids["main"]
+    error_message = "The hub must delete a peering that it accepted, so that the other hub has to ask again."
   }
 }

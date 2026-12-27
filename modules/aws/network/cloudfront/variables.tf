@@ -227,13 +227,13 @@ variable "origins" {
   }
 
   validation {
-    condition     = length([for key, value in var.origins : key if value.read_seconds < 1 || value.read_seconds > 180 || value.keepalive_seconds < 1 || value.keepalive_seconds > 180 || value.connect_attempts < 1 || value.connect_attempts > 3 || value.connect_seconds < 1 || value.connect_seconds > 10 || !try(value.complete_seconds == null ? true : value.complete_seconds >= value.read_seconds, false)]) == 0
-    error_message = "origins: read_seconds and keepalive_seconds must be from 1 to 180, connect_attempts from 1 to 3, connect_seconds from 1 to 10, and complete_seconds not less than read_seconds. Invalid keys: ${join(", ", [for key, value in var.origins : key if value.read_seconds < 1 || value.read_seconds > 180 || value.keepalive_seconds < 1 || value.keepalive_seconds > 180 || value.connect_attempts < 1 || value.connect_attempts > 3 || value.connect_seconds < 1 || value.connect_seconds > 10 || !try(value.complete_seconds == null ? true : value.complete_seconds >= value.read_seconds, false)])}."
+    condition     = length([for key, value in var.origins : key if value.read_seconds < 1 || value.read_seconds > 180 || value.keepalive_seconds < 1 || value.keepalive_seconds > 300 || value.connect_attempts < 1 || value.connect_attempts > 3 || value.connect_seconds < 1 || value.connect_seconds > 10 || !try(value.complete_seconds == null ? true : value.complete_seconds >= value.read_seconds, false)]) == 0
+    error_message = "origins: read_seconds must be from 1 to 180, keepalive_seconds from 1 to 300, connect_attempts from 1 to 3, connect_seconds from 1 to 10, and complete_seconds not less than read_seconds. Invalid keys: ${join(", ", [for key, value in var.origins : key if value.read_seconds < 1 || value.read_seconds > 180 || value.keepalive_seconds < 1 || value.keepalive_seconds > 300 || value.connect_attempts < 1 || value.connect_attempts > 3 || value.connect_seconds < 1 || value.connect_seconds > 10 || !try(value.complete_seconds == null ? true : value.complete_seconds >= value.read_seconds, false)])}."
   }
 
   validation {
-    condition     = length([for key, value in var.origins : key if length([for name in keys(value.headers) : name if can(regex("(?i)^(authorization|x-amz-.*|x-edge-.*|host|cookie)$", name))]) > 0]) == 0
-    error_message = "origins[*].headers must not have Authorization, Host, Cookie, X-Amz- or X-Edge- names. Invalid keys: ${join(", ", [for key, value in var.origins : key if length([for name in keys(value.headers) : name if can(regex("(?i)^(authorization|x-amz-.*|x-edge-.*|host|cookie)$", name))]) > 0])}."
+    condition     = length([for key, value in var.origins : key if length([for name in keys(value.headers) : name if can(regex("(?i)^(cache-control|connection|content-length|cookie|host|if-match|if-modified-since|if-none-match|if-range|if-unmodified-since|max-forwards|pragma|proxy-authenticate|proxy-authorization|proxy-connection|range|request-range|te|trailer|transfer-encoding|upgrade|via|x-amz-.*|x-edge-.*|x-real-ip)$", name)) || lower(name) == "authorization" && contains(["s3", "lambda"], value.type)]) > 0]) == 0
+    error_message = "origins[*].headers must not have names that CloudFront refuses, such as Host, Cookie, Cache-Control, Range, Via, If-..., X-Real-Ip, X-Amz- and X-Edge-, and no Authorization with type s3 and lambda, where CloudFront signs itself. Invalid keys: ${join(", ", [for key, value in var.origins : key if length([for name in keys(value.headers) : name if can(regex("(?i)^(cache-control|connection|content-length|cookie|host|if-match|if-modified-since|if-none-match|if-range|if-unmodified-since|max-forwards|pragma|proxy-authenticate|proxy-authorization|proxy-connection|range|request-range|te|trailer|transfer-encoding|upgrade|via|x-amz-.*|x-edge-.*|x-real-ip)$", name)) || lower(name) == "authorization" && contains(["s3", "lambda"], value.type)]) > 0])}."
   }
 }
 
@@ -297,6 +297,11 @@ variable "default_behavior" {
   }
 
   validation {
+    condition     = length(var.default_behavior.functions) == 0 || length(setintersection(keys(var.default_behavior.lambda_functions), ["viewer-request", "viewer-response"])) == 0
+    error_message = "default_behavior: functions do not work together with viewer-request and viewer-response of lambda_functions. Use origin-request and origin-response, or only one kind."
+  }
+
+  validation {
     condition     = !(!try(var.default_behavior.field_encryption == null ? true : contains(keys(var.field_encryption), var.default_behavior.field_encryption), false) || !try(var.default_behavior.realtime_logs == null ? true : contains(keys(var.realtime_logs), var.default_behavior.realtime_logs), false))
     error_message = "default_behavior: field_encryption and realtime_logs must be labels of the inputs with these names."
   }
@@ -344,6 +349,11 @@ variable "behaviors" {
   validation {
     condition     = length([for value in var.behaviors : value if length(setsubtract(keys(value.lambda_functions), ["viewer-request", "viewer-response", "origin-request", "origin-response"])) > 0 || length([for item in values(value.lambda_functions) : item if !can(regex("^arn:aws[a-z-]*:lambda:us-east-1:[0-9]{12}:function:[A-Za-z0-9_-]+:[0-9]+$", item.arn))]) > 0]) == 0
     error_message = "behaviors: lambda_functions takes viewer-request, viewer-response, origin-request and origin-response, each with the ARN of a numbered version in us-east-1. Wrong paths: ${join(", ", [for value in var.behaviors : value.path if length(setsubtract(keys(value.lambda_functions), ["viewer-request", "viewer-response", "origin-request", "origin-response"])) > 0 || length([for item in values(value.lambda_functions) : item if !can(regex("^arn:aws[a-z-]*:lambda:us-east-1:[0-9]{12}:function:[A-Za-z0-9_-]+:[0-9]+$", item.arn))]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for value in var.behaviors : value if length(value.functions) > 0 && length(setintersection(keys(value.lambda_functions), ["viewer-request", "viewer-response"])) > 0]) == 0
+    error_message = "behaviors: functions do not work together with viewer-request and viewer-response of lambda_functions. Use origin-request and origin-response, or only one kind. Wrong paths: ${join(", ", [for value in var.behaviors : value.path if length(value.functions) > 0 && length(setintersection(keys(value.lambda_functions), ["viewer-request", "viewer-response"])) > 0])}."
   }
 
   validation {
@@ -566,7 +576,7 @@ variable "web_acl_arn" {
 }
 
 variable "client_certificates" {
-  description = "Only visitors with a certificate of your own get in (mutual TLS): bucket and key of the PEM file with your CA, its region, and version, or trust_store = { id } of one that exists. mode is required (default) or optional."
+  description = "Only visitors with a certificate of your own get in (mutual TLS): bucket and key of the PEM file with your CA, its region, and version, or trust_store = { id } of one that exists. mode is required (default) or optional. Needs http_version http2 or http1.1."
   type = object({
     bucket        = optional(string, null)
     key           = optional(string, null)
@@ -582,6 +592,16 @@ variable "client_certificates" {
   validation {
     condition     = try(var.client_certificates == null ? true : (var.client_certificates.trust_store != null) != (var.client_certificates.bucket != null && var.client_certificates.key != null) && contains(["required", "optional"], var.client_certificates.mode), false)
     error_message = "client_certificates needs bucket and key, or trust_store, and mode required or optional."
+  }
+
+  validation {
+    condition     = var.client_certificates == null || contains(["http1.1", "http2"], var.http_version)
+    error_message = "client_certificates needs http_version http2 or http1.1, because AWS has no mutual TLS with HTTP/3. Got \"${var.http_version}\"."
+  }
+
+  validation {
+    condition     = var.client_certificates == null || !contains(concat([var.default_behavior.http], var.behaviors[*].http), "allow")
+    error_message = "client_certificates needs http redirect or refuse in default_behavior and in all behaviors. Without HTTPS there is no certificate."
   }
 }
 
@@ -612,7 +632,7 @@ variable "cache_tag_header" {
 }
 
 variable "static_ips" {
-  description = "Fixed IP addresses for the site. VERY EXPENSIVE: a high fixed price for each month. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations all."
+  description = "Fixed IP addresses for the site. PAID by the hour for each address. AWS must approve them first, see the README. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations all."
   type = object({
     ip_count = optional(number, 21)
     existing = optional(object({ id = string }), null)
@@ -626,7 +646,7 @@ variable "static_ips" {
 }
 
 variable "staging" {
-  description = "This is the test copy of another site, for its rollout. It has no domain_names."
+  description = "This is the test copy of another site, for its rollout. It has no domain_names, and needs http_version http2 or http1.1."
   type        = bool
   default     = false
   nullable    = false
@@ -635,10 +655,15 @@ variable "staging" {
     condition     = !var.staging || length(var.domain_names) == 0 && var.rollout == null
     error_message = "A staging site has no domain_names and no rollout."
   }
+
+  validation {
+    condition     = !var.staging || contains(["http1.1", "http2"], var.http_version)
+    error_message = "A staging site needs http_version http2 or http1.1, because a rollout does not work with HTTP/3. Got \"${var.http_version}\"."
+  }
 }
 
 variable "rollout" {
-  description = "Try a change on a few visitors first: staging_domain_name is the output domain_name of a call with staging = true. percent (5) from 1 to 15 of the visitors see it, or only requests with header and value. sticky_seconds keeps a visitor on one side. Set it after the first apply, see the README."
+  description = "Try a change on a few visitors first: staging_domain_name is the output domain_name of a call with staging = true. percent (5) from 1 to 15 of the visitors see it, or only requests with header and value. sticky_seconds keeps a visitor on one side. Needs http_version http2 or http1.1. Set it after the first apply, see the README."
   type = object({
     staging_domain_name = string
     percent             = optional(number, 5)
@@ -657,6 +682,16 @@ variable "rollout" {
   validation {
     condition     = try(var.rollout.sticky_seconds == null ? true : var.rollout.sticky_seconds >= 300 && var.rollout.sticky_seconds <= 3600 && var.rollout.header == null, true)
     error_message = "rollout.sticky_seconds must be from 300 to 3600, and does not work with header."
+  }
+
+  validation {
+    condition     = var.rollout == null || contains(["http1.1", "http2"], var.http_version)
+    error_message = "rollout needs http_version http2 or http1.1, here and in the staging site, because it does not work with HTTP/3. Got \"${var.http_version}\"."
+  }
+
+  validation {
+    condition     = var.rollout == null || alltrue([for origin in values(var.origins) : origin.complete_seconds == null])
+    error_message = "rollout does not work with complete_seconds of origins. Leave it out while the rollout runs."
   }
 }
 
@@ -698,7 +733,7 @@ variable "connection_groups" {
 }
 
 variable "tenants" {
-  description = "For multi_tenant: the customers, by a label. domains, and certificate_arn, or managed_certificate = true, for which AWS makes the certificate when DNS already points to CloudFront. parameters fills tenant_parameters. connection_group, web_acl_arn, without_waf and only_countries are optional."
+  description = "For multi_tenant: the customers, by a label. PAID by the month above 10. domains, and certificate_arn, or managed_certificate = true, for which AWS makes the certificate when DNS already points to CloudFront. parameters fills tenant_parameters. connection_group, web_acl_arn, without_waf and only_countries are optional."
   type = map(object({
     domains             = set(string)
     certificate_arn     = optional(string, null)

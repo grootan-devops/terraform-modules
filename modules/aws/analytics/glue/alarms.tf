@@ -18,7 +18,7 @@ locals {
       evaluation_periods  = local.alarm_kinds[alarm.kind].periods
       datapoints_to_alarm = local.alarm_kinds[alarm.kind].periods
       comparison_operator = "GreaterThanOrEqualToThreshold"
-      threshold           = lookup(var.alarms.thresholds, key, local.alarm_kinds[alarm.kind].threshold)
+      threshold           = lookup(var.alarms.thresholds, key, local.alarm_kinds[alarm.kind].threshold) / (alarm.kind == "memory" ? 100 : 1)
       treat_missing_data  = "notBreaching"
     } if var.alarms.create && !contains(var.alarms.disabled, key) && (local.alarm_kinds[alarm.kind].threshold != null || contains(keys(var.alarms.thresholds), key))
   }

@@ -1196,7 +1196,7 @@ run "refuses_daemon_names" {
 
   variables {
     managed_servers = { general = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
-    daemons         = { agent = { image = "agent:1", environment_variables = { "a-b" = "1" } } }
+    daemons         = { agent = { image = "agent:1", environment_variables = { "a b" = "1" } } }
   }
 
   expect_failures = [var.daemons]

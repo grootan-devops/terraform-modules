@@ -135,7 +135,7 @@ variable "linked_databases" {
 }
 
 variable "tables" {
-  description = "Tables that Terraform defines, by label. Tables that a job or crawler makes do not belong here. database is a label of databases or the name of another one, name is the label by default. format is iceberg (default, a real table that jobs change) or parquet, json, csv, orc or avro for files that lie in location. columns are name, type (Iceberg or Hive type), comment and required (only iceberg). partition_by is for iceberg: column and transform (identity, day, bucket[16] ...). partition_keys is for the others. properties and serde_parameters are passed on. optimize is only for iceberg and on by default: AWS joins small files, deletes snapshots older than snapshot_days (5) except keep_snapshots (1), and files that belong to nothing after orphan_days (3); enabled = false switches it off. kms_key = { arn } is the key of the bucket, for optimize. Location, columns and partition_by of an Iceberg table are only for the first time: later use ALTER TABLE in a job."
+  description = "Tables that Terraform defines, by label. Tables that a job or crawler makes do not belong here. database is a label of databases or the name of another one, name is the label by default. format is iceberg (default, a real table that jobs change) or parquet, json, csv, orc or avro for files that lie in location. columns are name, type (Iceberg or Hive type), comment and required (only iceberg). partition_by is for iceberg: column and transform (identity, day, bucket[16] ...). partition_keys is for the others. properties and serde_parameters are passed on. optimize is only for iceberg and on by default: AWS joins small files, deletes snapshots older than snapshot_days (5) except keep_snapshots (1), and files in location that the table does not know after orphan_days (3), so nothing else may write there; enabled = false switches it off, and is needed in Regions without it. kms_key = { arn } is the key of the bucket, for optimize. Location, columns and partition_by of an Iceberg table are only for the first time: later use ALTER TABLE in a job."
   type = map(object({
     database    = string
     name        = optional(string, null)
@@ -198,6 +198,11 @@ variable "tables" {
     condition     = length([for label, item in var.tables : label if !try(item.optimize.snapshot_days >= 1 && item.optimize.keep_snapshots >= 1 && item.optimize.orphan_days >= 1, false)]) == 0
     error_message = "tables[*].optimize needs numbers from 1. Wrong: ${join(", ", [for label, item in var.tables : label if !try(item.optimize.snapshot_days >= 1 && item.optimize.keep_snapshots >= 1 && item.optimize.orphan_days >= 1, false)])}."
   }
+
+  validation {
+    condition     = length([for label, item in var.tables : label if try(item.format == "iceberg" && item.optimize.enabled && anytrue([for other, table in var.tables : other != label && (startswith(item.location, table.location) || startswith(table.location, item.location))]), false)]) == 0
+    error_message = "tables: an iceberg table with optimize needs its own location, not the folder of another table, and not inside or above it, because AWS would delete the files of the other table. Use another location or optimize = { enabled = false }. Wrong: ${join(", ", [for label, item in var.tables : label if try(item.format == "iceberg" && item.optimize.enabled && anytrue([for other, table in var.tables : other != label && (startswith(item.location, table.location) || startswith(table.location, item.location))]), false)])}."
+  }
 }
 
 variable "optimizer_role" {
@@ -216,7 +221,7 @@ variable "optimizer_role" {
 }
 
 variable "connections" {
-  description = "Connections to databases, Kafka and other systems, by label. type is JDBC (default), KAFKA, MONGODB, NETWORK, SNOWFLAKE, BIGQUERY, OPENSEARCH or another type of AWS. url is the JDBC or MongoDB address or the Kafka servers, without user and password. secret = { arn } has the login: the module never takes a password. network puts jobs into your VPC: subnet_id, its availability_zone and security_group_ids, of which one must allow all TCP from itself. properties are more settings of AWS; for SNOWFLAKE, BIGQUERY, OPENSEARCH and similar types they are the Spark options. oauth2 is for systems with client credentials: token_url, client_id and parameters; the client secret is in secret. TLS is on for JDBC and KAFKA."
+  description = "Connections to databases, Kafka and other systems, by label. type is JDBC (default, for PostgreSQL, MySQL, Oracle, SQL Server and Redshift), KAFKA, MONGODB, NETWORK, SNOWFLAKE, BIGQUERY, OPENSEARCH or another type of AWS. url is the JDBC or MongoDB address or the Kafka servers, without password, and without user except for a crawler of Snowflake. secret = { arn } has the login, needed for JDBC and MONGODB: the module never takes a password. network puts jobs into your VPC: subnet_id, its availability_zone and security_group_ids, of which one must allow all TCP from itself. properties are more settings of AWS; for SNOWFLAKE, BIGQUERY, OPENSEARCH and similar types they are the Spark options. oauth2 is for systems with client credentials: token_url, client_id and parameters; the client secret is in secret. TLS is on for JDBC and KAFKA."
   type = map(object({
     type        = optional(string, "JDBC")
     description = optional(string, null)
@@ -253,13 +258,23 @@ variable "connections" {
   }
 
   validation {
+    condition     = length([for label, item in var.connections : label if !try(!contains(["JDBC", "MONGODB"], item.type) || item.secret != null, false)]) == 0
+    error_message = "connections with type JDBC or MONGODB need secret = { arn }, with the login. Wrong: ${join(", ", [for label, item in var.connections : label if !try(!contains(["JDBC", "MONGODB"], item.type) || item.secret != null, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.connections : label if !try(!contains(["MYSQL", "ORACLE", "POSTGRESQL", "SQLSERVER"], item.type) || item.oauth2 != null, false)]) == 0
+    error_message = "connections to PostgreSQL, MySQL, Oracle and SQL Server use type JDBC, with url and secret. Wrong: ${join(", ", [for label, item in var.connections : label if !try(!contains(["MYSQL", "ORACLE", "POSTGRESQL", "SQLSERVER"], item.type) || item.oauth2 != null, false)])}."
+  }
+
+  validation {
     condition     = length([for label, item in var.connections : label if !try(item.secret == null ? true : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", item.secret.arn)), false)]) == 0
     error_message = "connections[*].secret.arn must be the ARN of a secret in Secrets Manager. Wrong: ${join(", ", [for label, item in var.connections : label if !try(item.secret == null ? true : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", item.secret.arn)), false)])}."
   }
 
   validation {
-    condition     = length([for label, item in var.connections : label if !try(alltrue([for key in keys(item.properties) : !can(regex("(?i)(password|username|secret|token|sfuser|\\.user|\\.pass)", key))]) && (item.url == null ? true : !can(regex("(?i)(password=|user=|://[^/@]+:[^/@]+@)", item.url))), false)]) == 0
-    error_message = "connections must not have a user, password or secret in url or properties. Put them into the secret. Wrong: ${join(", ", [for label, item in var.connections : label if !try(alltrue([for key in keys(item.properties) : !can(regex("(?i)(password|username|secret|token|sfuser|\\.user|\\.pass)", key))]) && (item.url == null ? true : !can(regex("(?i)(password=|user=|://[^/@]+:[^/@]+@)", item.url))), false)])}."
+    condition     = length([for label, item in var.connections : label if !try(alltrue([for key in keys(item.properties) : !can(regex("(?i)(password|username|secret|token|sfuser|\\.user|\\.pass)", key))]) && (item.url == null ? true : !can(regex("(?i)(password=|://[^/@]+:[^/@]+@)", item.url)) && (startswith(item.url, "jdbc:snowflake:") || !can(regex("(?i)user=", item.url)))), false)]) == 0
+    error_message = "connections must not have a user, password or secret in url or properties. Put them into the secret. Only the url of Snowflake takes user=. Wrong: ${join(", ", [for label, item in var.connections : label if !try(alltrue([for key in keys(item.properties) : !can(regex("(?i)(password|username|secret|token|sfuser|\\.user|\\.pass)", key))]) && (item.url == null ? true : !can(regex("(?i)(password=|://[^/@]+:[^/@]+@)", item.url)) && (startswith(item.url, "jdbc:snowflake:") || !can(regex("(?i)user=", item.url)))), false)])}."
   }
 
   validation {
@@ -274,7 +289,7 @@ variable "connections" {
 }
 
 variable "jobs" {
-  description = "Spark jobs, by label. script is the file in S3, which your pipeline uploads. type is etl (default) or streaming. glue_version is 6.1 (default), 6.0 or 5.1. workers is the most that a run may use (5): with auto_scaling (true) AWS takes only as many as it needs. worker_type is null (default) for the Arm workers of AWS (G.1X.GRAVITON), or G.1X, G.2X, R.1X and bigger. timeout_minutes ends a run (60, for streaming null is no end). retries (0), concurrent_runs (1), flex for cheaper runs that may start late, queue to wait for free capacity. bookmarks remembers which files were read. arguments are for your script and start with --. spark_conf are Spark settings. python_modules, python_files and jars add libraries. temp_folder and spark_ui_folder are S3 folders. scala_class is for a Scala script. table_format is iceberg (default), hudi, delta or none. connections are labels of connections. maintenance_window, such as Sun:10, is for streaming. access is what the role of the job may use, see the README. role = { arn } takes your own role, without access."
+  description = "Spark jobs, by label. script is the file in S3, which your pipeline uploads. type is etl (default) or streaming. glue_version is 6.1 (default), 6.0 or 5.1. workers is the most that a run may use (5): with auto_scaling (true) AWS takes only as many as it needs. worker_type is null (default) for G.1X.GRAVITON with Arm, or G.1X with x86 for streaming, flex and 5.1; or G.1X, G.2X, R.1X and bigger, for streaming only G.025X, G.1X and G.2X. timeout_minutes ends a run (60; for streaming null lets AWS restart it after 7 days). retries (0), concurrent_runs (1; AWS allows 4,000 until you ask for more), flex for cheaper runs that may start late, queue to wait for free capacity. bookmarks remembers which files were read. arguments are for your script and start with --. spark_conf are Spark settings. python_modules, python_files and jars add libraries. temp_folder and spark_ui_folder are S3 folders. scala_class is for a Scala script. table_format is iceberg (default), hudi, delta or none. connections are labels of connections. maintenance_window, such as Sun:10, is for streaming. access is what the role of the job may use, see the README. role = { arn } takes your own role, without access."
   type = map(object({
     script             = string
     description        = optional(string, null)
@@ -350,13 +365,13 @@ variable "jobs" {
   }
 
   validation {
-    condition     = length([for label, item in var.jobs : label if !try(item.worker_type == null ? true : contains(["G.025X", "G.1X", "G.2X", "G.4X", "G.8X", "G.12X", "G.16X", "R.1X", "R.2X", "R.4X", "R.8X"], item.worker_type) && (item.worker_type != "G.025X" || item.type == "streaming"), false)]) == 0
-    error_message = "jobs[*].worker_type must be null, G.1X, G.2X, G.4X, G.8X, G.12X, G.16X, R.1X, R.2X, R.4X or R.8X, or G.025X for streaming. The provider does not know the .GRAVITON names yet: null gives G.1X.GRAVITON. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(item.worker_type == null ? true : contains(["G.025X", "G.1X", "G.2X", "G.4X", "G.8X", "G.12X", "G.16X", "R.1X", "R.2X", "R.4X", "R.8X"], item.worker_type) && (item.worker_type != "G.025X" || item.type == "streaming"), false)])}."
+    condition     = length([for label, item in var.jobs : label if !try(item.worker_type == null ? true : contains(["G.025X", "G.1X", "G.2X", "G.4X", "G.8X", "G.12X", "G.16X", "R.1X", "R.2X", "R.4X", "R.8X"], item.worker_type) && (item.worker_type != "G.025X" || item.type == "streaming") && (item.type != "streaming" || contains(["G.025X", "G.1X", "G.2X"], item.worker_type)), false)]) == 0
+    error_message = "jobs[*].worker_type must be null, G.1X, G.2X, G.4X, G.8X, G.12X, G.16X, R.1X, R.2X, R.4X or R.8X, and for streaming null, G.025X, G.1X or G.2X. The provider does not know the .GRAVITON names yet: null gives G.1X.GRAVITON. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(item.worker_type == null ? true : contains(["G.025X", "G.1X", "G.2X", "G.4X", "G.8X", "G.12X", "G.16X", "R.1X", "R.2X", "R.4X", "R.8X"], item.worker_type) && (item.worker_type != "G.025X" || item.type == "streaming") && (item.type != "streaming" || contains(["G.025X", "G.1X", "G.2X"], item.worker_type)), false)])}."
   }
 
   validation {
-    condition     = length([for label, item in var.jobs : label if !try(item.workers >= 2 && item.workers <= 299 && floor(item.workers) == item.workers && item.retries >= 0 && item.retries <= 10 && item.concurrent_runs >= 1 && item.concurrent_runs <= 1000, false)]) == 0
-    error_message = "jobs: workers must be 2 to 299, retries 0 to 10 and concurrent_runs 1 to 1000. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(item.workers >= 2 && item.workers <= 299 && floor(item.workers) == item.workers && item.retries >= 0 && item.retries <= 10 && item.concurrent_runs >= 1 && item.concurrent_runs <= 1000, false)])}."
+    condition     = length([for label, item in var.jobs : label if !try(item.workers >= 2 && item.workers <= 299 && floor(item.workers) == item.workers && item.retries >= 0 && item.retries <= 10 && item.concurrent_runs >= 1 && floor(item.concurrent_runs) == item.concurrent_runs, false)]) == 0
+    error_message = "jobs: workers must be 2 to 299, retries 0 to 10 and concurrent_runs a whole number from 1. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(item.workers >= 2 && item.workers <= 299 && floor(item.workers) == item.workers && item.retries >= 0 && item.retries <= 10 && item.concurrent_runs >= 1 && floor(item.concurrent_runs) == item.concurrent_runs, false)])}."
   }
 
   validation {
@@ -431,7 +446,7 @@ variable "jobs" {
 }
 
 variable "crawlers" {
-  description = "Crawlers that look at data and write its tables into the catalog, by label. database is a label of databases or a name. Exactly one kind of source or more: s3 (path, exclude, sample_size, queue = { arn } for only what S3 reports, connection), iceberg, hudi and delta (paths in S3), jdbc and mongodb (connection, path, such as shop/public/%), dynamodb (table, scan_all) and catalog (database, tables). schedule is a cron expression in UTC; without it something else starts the crawler. on_change is update (default) or log, on_delete is log (default), deprecate or delete. new_folders_only looks only at folders that are new, and then changes no table. table_prefix, configuration (JSON of AWS). kms_key_arns are the keys of the data. role, managed_policy_arns and permissions_boundary_arn as for jobs."
+  description = "Crawlers that look at data and write its tables into the catalog, by label. database is a label of databases or a name. One or more kinds of source: s3 (path, exclude, sample_size, queue = { arn } for only what S3 reports, then as the only source and without sample_size, connection), iceberg, hudi and delta (paths in S3), jdbc and mongodb (connection, path, such as shop/public/%), dynamodb (table, scan_all) and catalog (database, tables), which goes with no other. schedule is a cron expression in UTC; without it something else starts the crawler. on_change is update (default) or log, on_delete is log (default), deprecate or delete. new_folders_only looks only at folders that are new, and then changes no table. table_prefix, configuration (JSON of AWS). kms_key_arns are the keys of the data. role, managed_policy_arns and permissions_boundary_arn as for jobs."
   type = map(object({
     database         = string
     description      = optional(string, null)
@@ -516,6 +531,16 @@ variable "crawlers" {
   }
 
   validation {
+    condition     = length([for label, item in var.crawlers : label if !try(length([for source in item.s3 : source if source.queue != null]) == 0 || length(item.s3) + length(item.iceberg) + length(item.hudi) + length(item.delta) + length(item.jdbc) + length(item.mongodb) + length(item.dynamodb) + length(item.catalog) == 1 && item.s3[0].sample_size == null, false)]) == 0
+    error_message = "crawlers with s3[*].queue take only this one source, without sample_size. Make one crawler for each queue. Wrong: ${join(", ", [for label, item in var.crawlers : label if !try(length([for source in item.s3 : source if source.queue != null]) == 0 || length(item.s3) + length(item.iceberg) + length(item.hudi) + length(item.delta) + length(item.jdbc) + length(item.mongodb) + length(item.dynamodb) + length(item.catalog) == 1 && item.s3[0].sample_size == null, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.crawlers : label if !try(length(item.catalog) == 0 || length(item.s3) + length(item.iceberg) + length(item.hudi) + length(item.delta) + length(item.jdbc) + length(item.mongodb) + length(item.dynamodb) == 0, false)]) == 0
+    error_message = "crawlers with catalog cannot have another source. Make a second crawler. Wrong: ${join(", ", [for label, item in var.crawlers : label if !try(length(item.catalog) == 0 || length(item.s3) + length(item.iceberg) + length(item.hudi) + length(item.delta) + length(item.jdbc) + length(item.mongodb) + length(item.dynamodb) == 0, false)])}."
+  }
+
+  validation {
     condition     = length([for label, item in var.crawlers : label if !try(item.configuration == null ? true : can(keys(jsondecode(item.configuration))), false)]) == 0
     error_message = "crawlers[*].configuration must be a JSON object. Wrong: ${join(", ", [for label, item in var.crawlers : label if !try(item.configuration == null ? true : can(keys(jsondecode(item.configuration))), false)])}."
   }
@@ -587,7 +612,7 @@ variable "workflows" {
 }
 
 variable "triggers" {
-  description = "What starts jobs and crawlers of this call, by label: jobs and crawlers are labels. Set one of schedule (cron in UTC), event = { batch_size, batch_window_seconds } for EventBridge (needs workflow), and after = { jobs, crawlers, any, state }, which waits for others to end with SUCCEEDED (default), FAILED, TIMEOUT or STOPPED. Without all three it starts by hand. enabled = false pauses it."
+  description = "What starts jobs and crawlers of this call, by label: jobs and at most 2 crawlers, as labels. Set one of schedule (cron in UTC), event = { batch_size, batch_window_seconds } for EventBridge (needs workflow), and after = { jobs, crawlers, any, state }, which waits for others to end with SUCCEEDED (default), FAILED, TIMEOUT or STOPPED, and counts only runs that a trigger started. Without all three you start it by hand. enabled = false pauses schedule and after; to pause event, disable its EventBridge rule."
   type = map(object({
     workflow = optional(string, null)
     schedule = optional(string, null)
@@ -622,6 +647,16 @@ variable "triggers" {
   validation {
     condition     = length([for label, item in var.triggers : label if !try(length(item.jobs) + length(item.crawlers) > 0 && length(setsubtract(item.jobs, keys(var.jobs))) + length(setsubtract(item.crawlers, keys(var.crawlers))) == 0 && (item.workflow == null ? true : contains(keys(var.workflows), item.workflow)), false)]) == 0
     error_message = "triggers need at least one entry in jobs or crawlers, and only labels that exist in jobs, crawlers and workflows. Wrong: ${join(", ", [for label, item in var.triggers : label if !try(length(item.jobs) + length(item.crawlers) > 0 && length(setsubtract(item.jobs, keys(var.jobs))) + length(setsubtract(item.crawlers, keys(var.crawlers))) == 0 && (item.workflow == null ? true : contains(keys(var.workflows), item.workflow)), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.triggers : label if !try(length(item.crawlers) <= 2, false)]) == 0
+    error_message = "triggers[*].crawlers takes at most 2. Give one crawler more sources, or make a second trigger. Wrong: ${join(", ", [for label, item in var.triggers : label if !try(length(item.crawlers) <= 2, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.triggers : label if !try(item.event == null || item.enabled, false)]) == 0
+    error_message = "triggers with event cannot have enabled = false, because it would start all the same. Disable the EventBridge rule. Wrong: ${join(", ", [for label, item in var.triggers : label if !try(item.event == null || item.enabled, false)])}."
   }
 
   validation {

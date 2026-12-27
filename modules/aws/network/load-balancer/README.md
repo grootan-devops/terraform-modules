@@ -104,6 +104,7 @@ An input that does not fit the type stops the plan and says so.
 | --- | --- | --- |
 | `target_type` | `ip` | `ip` for ECS and EKS, `instance`, `lambda`, or `alb` behind a network load balancer |
 | `port`, `protocol` | `HTTP` or `TCP` | Where the app listens |
+| `ip_type` | `ipv4` | `ipv6` for `ip`, and for `instance` when each instance has a primary IPv6 address. The load balancer needs a dualstack `ip_type` |
 | `targets` | - | `{ <label> = { id, port, zone } }`. **Leave it out for ECS, EKS and `compute/ec2`:** they register themselves |
 | `health_path` | `/` | Path of the health check |
 | `health_check` | - | `protocol`, `port`, `status_codes`, `interval_seconds`, `timeout_seconds`, `healthy_threshold = 5`, `unhealthy_threshold = 2`, `enabled` |
@@ -127,7 +128,7 @@ has **exactly one** of these actions:
 | `response` | `status`, `content_type`, `body` |
 
 Before the action, `login` asks for a sign-in with [Cognito](../../security/cognito/README.md), or `jwt` checks a token. A rule matches by `hosts`, `paths`, `methods`, `headers`, `query` and
-`source_cidr_blocks`; all that you give must match. `host_patterns` and `path_patterns` are regular expressions. `rewrite_path` and `rewrite_host` change the request for the target. The lowest `priority` comes first.
+`source_cidr_blocks`; all that you give must match. A rule takes at most 5 values in all of them together; for more, write a second rule. `host_patterns` and `path_patterns` are regular expressions. `rewrite_path` and `rewrite_host` change the request for the target. The lowest `priority` comes first.
 
 **An HTTP listener that forwards is refused**, because nothing is encrypted. If you need it, for example behind CloudFront inside your VPC, set `allow_plain_http = true`.
 
@@ -190,7 +191,7 @@ Not covered: sign-in with an own OIDC provider, because its client secret would 
 | Public access | Off. `public`. |
 | High availability | At least two zones with `application`. Give two subnets for the others too. |
 | Secrets | None. AWS reads the client secret of Cognito by itself. |
-| Cost | Per hour and by traffic. `reserved_capacity_units` and `trust_stores` cost extra per hour, `cross_zone` per GB. |
+| Cost | Per hour and by traffic. With `public = true` also each public IPv4 address per hour; `ip_type = "dualstack-without-public-ipv4"` saves them. `reserved_capacity_units` and `trust_stores` cost extra per hour, `cross_zone` per GB. |
 
 ### Alarms
 
@@ -240,7 +241,7 @@ These cannot be combined: two actions in one rule; `login` and `jwt`; `fixed_add
 | `deletion_protection` | AWS refuses to delete it. | `bool` | `true` | No |
 | `cross_zone` | Traffic between zones. Only `network` and `gateway`. | `bool` | `null` | No |
 | `zonal_shift` | Allow moving traffic out of a zone. | `bool` | `false` | No |
-| `reserved_capacity_units` | Capacity before a big event. Paid. | `number` | `null` | No |
+| `reserved_capacity_units` | Capacity before a big event. Paid. At least 100 for `application`, and 2750 for each zone for `network`. Raise the quota first, it is 0. | `number` | `null` | No |
 | `application_options` | `{ idle_timeout_seconds = 60, keep_alive_seconds = 3600, http2 = true, drop_invalid_headers = true, desync_mode = "defensive", preserve_host_header = false, forwarded_for = "append", forwarded_for_port = false, tls_headers = false, allow_when_waf_fails = false, ipam_pool_id }`. | `object({...})` | `null` | No |
 | `network_options` | `{ zone_affinity = "any_availability_zone", check_private_link_traffic = true, extra_ips_per_subnet = 0, ipv6_source_nat = false }`. | `object({...})` | `null` | No |
 | `logs` | `{ access, connection, health_check }`, each `{ bucket, prefix }`. | `object({...})` | `{}` | No |

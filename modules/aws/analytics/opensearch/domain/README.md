@@ -110,15 +110,15 @@ aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaw
 | To try it out | `data_nodes = { type = "t3.small.search", count = 1, disk_gib = 10 }` with one subnet |
 | Production | Three subnets, `master_nodes = {}`, and data nodes from `large` |
 | No break when a zone is lost | `standby = true` as well. It pays for a zone that waits |
-| Very many writes, such as logs | Data nodes of the types `or2` or `om2`. They keep a copy in S3 |
+| Very many writes, such as logs | Data nodes of the types `or2` or `om2`. They keep a copy in S3. Count on [no way back](#lifecycle-and-recreation) |
 | Fast local disks | The types `i8g`, `i7i`, `r8gd` and similar. They take no disk settings |
-| Heavy searches that sum up much | `coordinator_nodes` |
+| Heavy searches that sum up much | `coordinator_nodes` with at least the memory of a data node: `r7g.large.search` for `r7g.large.search` |
 | Months of old logs | `warm_nodes`, with `cold = true` for the oldest |
 
 - **Two zones without `master_nodes`** stop when the wrong zone is lost. Take one zone, or three.
 - Copies protect the data only when the index has them: at least one for each index, and two with `standby`.
 - Data moves to `warm_nodes` through a policy inside OpenSearch (Index State Management), not by itself.
-- For disks above 3 TiB, AWS allows and includes more speed. Set `iops` and `mib_per_second` yourself there.
+- The price of a disk includes 250 MiB/s above 170 GiB, and 3 IOPS for each GiB above 1024 GiB. The module stays at 125 and 3000: set `mib_per_second` and `iops` yourself.
 
 ### Who gets in
 
@@ -143,18 +143,19 @@ PUT _plugins/_security/api/rolesmapping/readall
 
 Do the same for the role of `analytics/firehose` and `ai/knowledge-base`, with a role that may write their index. Until then they get "403".
 
-- `access = "read"` may read everything and use the search paths. `write` may call every path. Rights for a single index belong inside OpenSearch.
+- `access = "read"` may read everything and use the search paths. `write` may call every path. Both may also ask through another domain (`es:ESCrossClusterGet`). Rights for a single index belong inside OpenSearch.
 - With `saml` or `jwt` the policy of the domain is open, as AWS asks for it. OpenSearch still checks every request, and in a VPC the security groups do too.
+- For `saml` the identity provider wants two addresses. With `custom_domain` you know them before the first apply: the entity ID is its name, and the sign-on address is `<name>/_dashboards/_opendistro/_security/saml/acs`. Without it, take them from the console after the first apply.
 
 ### Dictionaries and plugins
 
-`packages` takes a text file or a zip file from a bucket of this Region. For a new version upload it under a new key: the same key is not seen. `package_paths` is what you name in the settings of an index. A plugin must be built for the exact `engine_version`: before an upgrade remove it, and add the new one after.
+`packages` takes a text file or a zip file from a bucket of this Region. Upload it before the apply. AWS cannot read a dictionary that is encrypted with a KMS key: take a bucket with `encryption = "aws_key"`. For a new version upload it under a new key: the same key is not seen. `package_paths` is what you name in the settings of an index. A plugin must be built for the exact `engine_version`: before an upgrade remove it, and add the new one after.
 
 ### Other VPCs, accounts and domains
 
 - **Another VPC of this account:** `vpc_endpoints`, or a connection of the networks.
 - **Another account:** it calls `aws_opensearch_vpc_endpoint` in its own VPC with this `arn`. Here you set `vpc_endpoint_accounts` and `clients`.
-- **Search in several domains:** `connections`. This domain asks, the other one answers. With another account or Region its owner sets `accept_connections` with the ID from `connection_ids`, and must also allow the role in its policy.
+- **Search in several domains:** `connections`. This domain asks, the other one answers. With another account or Region its owner sets `accept_connections` with the ID from `connection_ids`. The role needs its rights at both domains: `clients`, or the policy outputs in the same account, and the mapping inside OpenSearch. If one of them is in a VPC, their networks must be connected (peering or transit gateway) and the security groups must let them reach each other. The asking domain needs the same version or a higher one, and none of them can be T3.
 
 ### Logs
 
@@ -167,7 +168,7 @@ Each type has its log group `/aws/opensearch/<domain>/<type>`. The slow logs and
 | Create it in another account | `providers = { aws = aws.<alias> }` |
 | Use it from another account | `clients` with `vpc_endpoint_accounts`, and `opensearch_endpoints` of `network/vpc-endpoint` there, or `connections` between domains |
 | Create it in another Region | `providers = { aws = aws.<alias> }`. Key, certificate and network must be there |
-| Copy it to other Regions | `connections` to a domain in the other Region, then turn on the copy inside OpenSearch (cross-cluster replication) |
+| Copy it to other Regions | The domain in the other Region sets `connections` to this one, and this one `accept_connections`. Then turn on the copy inside OpenSearch there (cross-cluster replication) |
 
 ### What this module cannot set
 
@@ -177,6 +178,8 @@ Checked with provider 6.75.0 on 2026-12-26.
 | --- | --- | --- |
 | Roles, index policies, slow log limits, alerts inside OpenSearch | Dashboards or the API of OpenSearch | Map the roles right after the first apply |
 | Managed copy for disasters (from 3.7), pause of the hourly snapshots, the engine mode `OPTIMIZED`, outgoing traffic through your VPC | Console or AWS CLI | - |
+| More than 150 `warm_nodes` | Console or AWS CLI | - |
+| Going on although AWS warns (`AcceptedWarnings`), such as `CoordinatorNodeUndersized` | Console or AWS CLI | Take bigger `coordinator_nodes` |
 
 ### Not covered
 
@@ -196,7 +199,8 @@ Checked with provider 6.75.0 on 2026-12-26.
 | The name, the key, or a move between a VPC and the internet | **Refused at plan.** AWS would need a new domain, and the data would be gone |
 | A lower `engine_version`, from `dualstack` to `ipv4` | The plan shows a replacement. **The apply fails and the old domain stays**, because the new one is made first and the name is taken |
 | Another VPC | AWS refuses it |
-| Servers, disks, zones, most settings | AWS copies the data to new servers (blue/green). It takes from minutes to hours, without downtime. Disks can be changed again only after 6 hours |
+| Servers, disks, zones, most settings | AWS copies the data to new servers (blue/green), also when disks change a second time within 6 hours. It takes from minutes to hours, without downtime |
+| Data nodes to `or1`, `or2`, `om2` or `oi2` | **No way back to other types.** AWS writes this for `or1`; count on it for the others too. New data is found after 10 seconds at the earliest |
 | A higher `engine_version` | Upgrade in place. Read [the changes](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/version-migration.html) first, and take a manual snapshot |
 | `clients`, `alarms`, `alerts`, `tags` | Changed in place |
 | `packages[*]`, `connections[*]` | Made again |
@@ -219,7 +223,7 @@ A key of `security/kms` needs nothing more for the data: whoever runs Terraform 
 | Feature | Behaviour |
 | --- | --- |
 | Deletion protection | **Not offered by AWS: a destroy deletes the domain with its data.** The automatic snapshots restore only this domain. Changes that would replace it are refused. Take a manual snapshot to your own bucket before a destroy. |
-| Backup | AWS makes a snapshot every hour and keeps them for 14 days, for free. They restore only this domain. AWS Backup does not support it. |
+| Backup | AWS makes a snapshot every hour and keeps them for 14 days, for free. They restore only this domain, and leave out indexes with vectors in S3 (`ai.s3_vectors`). AWS Backup does not support it. |
 | Encryption | Your key by default. `encryption = "aws_key"` uses the key of AWS. |
 | Encryption in transit | Always, also between the servers. |
 | Logging | Off. `logs.create = true` keeps them for 3 days. |
@@ -228,7 +232,7 @@ A key of `security/kms` needs nothing more for the data: whoever runs Terraform 
 | Public access | None. `public_access` puts the domain on the internet. |
 | High availability | One server in each subnet, so three zones with three subnets. `standby` for 99.99 percent. |
 | Secrets | None. |
-| Cost | By server, hour and disk, always: [prices](https://aws.amazon.com/opensearch-service/pricing/). |
+| Cost | By server, hour and disk, always, and by each GB in S3 for warm and cold data and for `or1`, `or2`, `om2` and `oi2`: [prices](https://aws.amazon.com/opensearch-service/pricing/). |
 
 ### Alarms
 
@@ -264,7 +268,7 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 A domain that survives the loss of a zone, with warm and cold storage, three kinds of login, an app and a partner, a dictionary, a connection to another domain, logs and alarms.
 
-These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `warm_nodes` of the type `oi2` and `cold`; own disks and disk settings. `cognito` and `public_access` are therefore not in the example.
+These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `warm_nodes` of the type `oi2` and `cold`; own disks and disk settings; T3 and `connections`. `cognito` and `public_access` are therefore not in the example.
 
 ## Inputs Specification
 
@@ -275,10 +279,10 @@ These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `
 | `name` | Last part of every name `<application>-<environment>-<name>`. Letters, digits, _and -. Without domain_name a change is refused at plan, because it would delete the domain. | `string` | `**Required**` | Yes |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `domain_name` | Own name of the domain, 3 to 28 lowercase letters, digits and -. Null (default) is `<application>-<environment>-<name>`, which must then fit. A change is refused at plan, because it would delete the domain with its data. | `string` | `null` | No |
-| `engine_version` | Version of OpenSearch, such as 3.9 (default). Only 3.x: for 2.x and Elasticsearch AWS ends the standard support in 2027 and then charges more. A higher version upgrades in place. A lower one is not possible: the apply fails and the domain stays. | `string` | `"3.9"` | No |
-| `data_nodes` | Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk; more costs more. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. A change moves the data to new servers without downtime. | `object({...})` | `{}` | No |
+| `engine_version` | Version of OpenSearch, such as 3.9 (default). AWS offers 3.1, 3.3, 3.5, 3.7 and 3.9. Only 3.x: for 2.x and Elasticsearch AWS ends the standard support in 2027 and then charges more. A higher version upgrades in place. A lower one is not possible: the apply fails and the domain stays. | `string` | `"3.9"` | No |
+| `data_nodes` | Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk. The price includes more for disks above 170 GiB, see the README. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. More than 10 servers need master_nodes. A change moves the data to new servers without downtime, but count on no way back from or1, or2, om2 and oi2 to other types. | `object({...})` | `{}` | No |
 | `master_nodes` | Own servers that lead the domain and hold no data: type (m7g.medium.search) and count, 3 (default) or 5. Null (default) lets the data nodes do it. Take them for production, and for standby, coordinator_nodes and warm_nodes, which need them. | `object({...})` | `null` | No |
-| `coordinator_nodes` | Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes. | `object({...})` | `null` | No |
+| `coordinator_nodes` | Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Each needs at least the memory of a data node (up to 64 GiB), and all together 10 percent of their CPUs, or AWS stops the change. Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes. | `object({...})` | `null` | No |
 | `warm_nodes` | Cheaper servers for old data, which lies in S3: type (ultrawarm1.medium.search) and count (2). ultrawarm1 types hold data that is only read, and allow cold = true, the cheapest place for data that nobody searches. oi2 types up to 8xlarge can also write, and need data nodes of the types or1, or2, om2 or oi2. Null (default) is off. Needs master_nodes. Your index policies move the data. | `object({...})` | `null` | No |
 | `standby` | Keep one of three zones ready but idle, so that the loss of a zone is not felt: 99.99 percent in place of 99.9. Needs three subnets, master_nodes and data nodes in multiples of three. Each index then needs two copies. | `bool` | `false` | No |
 | `subnets` | Private subnets by zone name, one for each zone, 1 to 3, such as { eu-west-1a = subnet-... }. subnet_ids_by_zone of network/vpc fits. Each needs three free addresses for each data node in it. Leave it out only with public_access. A domain cannot move between a VPC and the internet, or to another VPC. | `map(string)` | `{}` | No |
@@ -291,17 +295,17 @@ These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `
 | `kms_key_arn` | ARN of your KMS key for the data and the logs. Needed with encryption customer_key. Create it with security/kms. A change is refused at plan, because AWS would need a new domain. | `string` | `null` | With `customer_key` |
 | `admin_role_arn` | ARN of the IAM role that may do everything in the domain and gives rights to others there. Use a role that only few people can take, not the role of an app. | `string` | `**Required**` | Yes |
 | `clients` | IAM roles and users that the policy of the domain lets in, by a label: principal_arns and access, read (default) or write. Needed for other accounts; roles of this account can also use reader_policy_json or writer_policy_json. This opens only the outer door: map the role inside OpenSearch too, or it sees nothing. | `map(object({...}))` | `{}` | No |
-| `saml` | Login to the dashboards with your company login (SAML): entity_id and metadata_xml of the identity provider, admin_group (gets all rights), group_attribute, user_attribute, and session_minutes (60). The policy of the domain then lets requests without an IAM role reach the login. | `object({...})` | `null` | No |
-| `cognito` | Login to the dashboards with a user pool of security/cognito: user_pool_id and identity_pool_id. Name the role of the identity pool in clients. The module makes the role that OpenSearch needs, with managed_policy_arns and permissions_boundary_arn, or takes role = { arn }. | `object({...})` | `null` | No |
+| `saml` | Login to the dashboards with your company login (SAML): entity_id (an address) and metadata_xml of the identity provider, admin_group (gets all rights), group_attribute, user_attribute, and session_minutes (60). The policy of the domain then lets requests without an IAM role reach the login. | `object({...})` | `null` | No |
+| `cognito` | Login to the dashboards with a user pool of security/cognito, which needs its input domain: user_pool_id and identity_pool_id. Name the role of the identity pool in clients. The module makes the role that OpenSearch needs, with managed_policy_arns and permissions_boundary_arn, or takes role = { arn }. | `object({...})` | `null` | No |
 | `jwt` | Login of apps with a signed token (JWT): jwks_url, where the public keys are, or public_key as PEM. user_claim (sub) and roles_claim (roles) say where the name and the roles are in the token. The policy of the domain then lets requests without an IAM role reach the login. | `object({...})` | `null` | No |
 | `identity_center` | Let people of IAM Identity Center use the domain through an OpenSearch UI application: instance_arn, user_name_from (UserId, UserName or Email) and group_name_from (GroupId or GroupName). It does not change the login of the dashboards of the domain. | `object({...})` | `null` | No |
-| `ai` | Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai. To turn one off again set it to false: when the input only goes, AWS keeps it on. | `object({...})` | `null` | No |
+| `ai` | Features for AI. natural_language lets people ask in plain words, which AWS answers with a model; AWS turns it on by itself for new domains. s3_vectors keeps vectors in S3 for less money; it needs data nodes of the types or1, or2, om2 or oi2, and its indexes are not in the backups of AWS. gpu_vectors builds vector indexes on GPUs, paid by use. Null (default) leaves them as they are. To turn one off, set it to false and do not remove ai, because AWS then keeps it on. Before you turn off s3_vectors, delete the indexes that use it. | `object({...})` | `null` | No |
 | `maintenance` | Work of AWS on the domain, always in the ten quiet hours after start_hour and start_minute in UTC (0:00). software_updates (true) installs new service software. auto_tune (true) adjusts memory and queues, not on T3. save_capacity = true changes nodes in small groups, for big domains where AWS has too few free servers. | `object({...})` | `{}` | No |
 | `advanced_options` | Settings of OpenSearch that AWS lets you change, as strings: rest.action.multi.allow_explicit_index, indices.fielddata.cache.size, indices.query.bool.max_clause_count and override_main_response_version. Empty (default) keeps the values of AWS. | `map(string)` | `{}` | No |
-| `packages` | Own dictionaries and plugins from S3, by a label: bucket, key, and type dictionary (default, a text file) or plugin (a zip file for this engine_version). A new file at the same key is not seen: use a new key. At most 32 characters for `<domain>-<label>`. | `map(object({...}))` | `{}` | No |
+| `packages` | Own dictionaries and plugins from S3, by a label: bucket, key, and type dictionary (default, a text file) or plugin (a zip file for this engine_version). A dictionary must not be encrypted with a KMS key. A new file at the same key is not seen: use a new key. At most 32 characters for `<domain>-<label>`. | `map(object({...}))` | `{}` | No |
 | `vpc_endpoints` | Entrances to the domain in other VPCs of this account, by a label: subnet_ids, one for each zone, and security_group_ids that allow port 443. Each one is paid by the hour. Only for a domain in a VPC. | `map(object({...}))` | `{}` | No |
 | `vpc_endpoint_accounts` | Other accounts that may make an entrance to this domain in their own VPC. Their roles also need an entry in clients. | `set(string)` | `[]` | No |
-| `connections` | Other domains that this one may search or copy from, by a label that you use in the query as `<label>:<index>`: domain_arn, and skip_when_down = true to answer without it when it cannot be reached. A domain of this account and Region is accepted here; the owner of any other one accepts it with accept_connections. | `map(object({...}))` | `{}` | No |
+| `connections` | Other domains that this one may search or copy from, by a label that you use in the query as `<label>:<index>`: domain_arn, and skip_when_down = true to answer without it when it cannot be reached. Not with T3. A domain of this account and Region is accepted here; the owner of any other one accepts it with accept_connections. | `map(object({...}))` | `{}` | No |
 | `accept_connections` | Connections that a domain of another account or Region asked for, by a label: the ID from its output connection_ids. | `map(string)` | `{}` | No |
 | `logs` | Logs of the domain in CloudWatch, off by default: set create = true. types: errors, slow_searches and slow_writes (default), and audit, which says who did what. Each has its own log group for retention_in_days (3). Slow logs and audit also need a setting inside OpenSearch, see the README. | `object({...})` | `{}` | No |
 | `alarms` | CloudWatch alarms, off by default: set create = true. Keys and defaults are in the README, such as cluster_red, disk_space (25 percent of the disk left), cpu (80 percent) and node_missing. nodes that you do not have get no alarm. | `object({...})` | `{}` | No |
@@ -315,7 +319,7 @@ These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `
 | `arn` | ARN of the domain, for destination.opensearch.domain_arn of analytics/firehose, store.opensearch of ai/knowledge-base, data_sources of integration/appsync and connections of another domain. | No |
 | `name` | Name of the domain. | No |
 | `endpoint` | Host name of the domain without https://, for the settings of apps, store.opensearch.endpoint of ai/knowledge-base, and the CNAME record of custom_domain. | No |
-| `dashboard_url` | Address of the dashboards. In a VPC it opens only from networks that the security groups let in. | No |
+| `dashboard_url` | Address of the dashboards. In a VPC it opens only from networks that the security groups let in. With saml it is never the dualstack address, because SAML does not work there. | No |
 | `reader_policy_json` | IAM policy for a role of this account that reads and searches. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch. | No |
 | `writer_policy_json` | IAM policy for a role of this account that reads and writes. Attach it with inline_policies of security/iam/role, and map the role inside OpenSearch. | No |
 | `vpc_endpoint_addresses` | Label of each entry of vpc_endpoints to its host name, for the apps in that VPC. | No |

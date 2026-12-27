@@ -66,10 +66,14 @@ resource "aws_efs_access_point" "this" {
   root_directory {
     path = each.value.path == null ? "/${each.key}" : each.value.path
 
-    creation_info {
-      owner_uid   = each.value.uid
-      owner_gid   = each.value.gid
-      permissions = each.value.permissions
+    dynamic "creation_info" {
+      for_each = each.value.path == "/" ? [] : [each.value]
+
+      content {
+        owner_uid   = creation_info.value.uid
+        owner_gid   = creation_info.value.gid
+        permissions = creation_info.value.permissions
+      }
     }
   }
 }

@@ -74,7 +74,7 @@ flowchart LR
 | A rule for everybody or for a group | `policies` |
 | The same rule for one user and one thing, many times | `policy_templates` with `grants` |
 | Users who share things while the app runs | `policy_templates` without grants. The app adds them, with `policy_template_ids` |
-| Users who sign in with Cognito | `identity_source` with `cognito` |
+| Users who sign in with Cognito, in a user pool of the same account | `identity_source` with `cognito` |
 | Users who sign in with Okta, Entra ID or another OIDC provider | `identity_source` with `oidc` |
 
 For a few fixed roles, such as admin and user, Cognito groups alone are simpler.
@@ -191,11 +191,11 @@ A shop whose users sign in with Cognito, and a role for its API. All IDs are pla
 | `description` | At most 150 characters. | `string` | `null` | No |
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your symmetric KMS key, in the same account and Region. Needed with `customer_key`, not allowed with `aws_key`. | `string` | `null` | No |
-| `schema_json` | Cedar schema as JSON. Needed for policies unless `validate_policies` is false. | `string` | `null` | No |
+| `schema_json` | Cedar schema as JSON. Needed for policies unless `validate_policies` is false. AWS allows 100,000 bytes by default, and more on request. | `string` | `null` | No |
 | `validate_policies` | AWS refuses a policy that does not fit the schema. | `bool` | `true` | No |
 | `deletion_protection` | AWS refuses to delete the store. | `bool` | `true` | No |
-| `policies` | Label to `{ statement, description = null }`. | `map(object({...}))` | `{}` | No |
-| `policy_templates` | Label to `{ statement, description = null, grants = {} }`. A grant is `{ principal, resource }`, each `{ type, id }`. At most 40. | `map(object({...}))` | `{}` | No |
+| `policies` | Label to `{ statement, description = null }`. AWS allows 10,000 bytes for each statement by default, and more on request. | `map(object({...}))` | `{}` | No |
+| `policy_templates` | Label to `{ statement, description = null, grants = {} }`. A grant is `{ principal, resource }`, each `{ type, id }`. AWS allows 40 templates by default, and more on request. | `map(object({...}))` | `{}` | No |
 | `identity_source` | `{ user_type = null }` and either `cognito = { user_pool_arn, client_ids, group_type = null }` or `oidc = { issuer, audiences, token = "access", user_claim = "sub", user_prefix = null, group_claim = null, group_type = null }`. | `object({...})` | `null` | No |
 
 ## Outputs Specification
@@ -214,6 +214,8 @@ A shop whose users sign in with Cognito, and a role for its API. All IDs are pla
 | `encryption`, `kms_key_arn` | **Replaces the store and everything in it, with a new `id`.** AWS cannot change the key of a store. Fails while `deletion_protection` is true |
 | `schema_json`, `description`, `tags` | In place |
 | A grant, or a label | Replaces that policy. The user has no access for a moment |
+| `permit` or `forbid`, the principal or the resource in `policies` | Replaces that policy. The rule is away for a moment |
+| The same in `policy_templates` | AWS refuses it. Add a new label, move the grants, then remove the old one |
 | Removing a template | Deletes its grants, also those that the app added |
 
 ### What can fail
@@ -223,6 +225,7 @@ A shop whose users sign in with Cognito, and a role for its API. All IDs are pla
 | `ValidationException` for a policy | It does not fit the schema | Compare types and actions with `schema_json` |
 | `AccessDeniedException` with KMS in the text | The key policy does not allow Verified Permissions, or the caller has no `kms:Decrypt` | See [Key policy](#key-policy) |
 | A tag is missing after a change, with your key | Cloud Control changes tags by position, and AWS may keep another order | `aws verifiedpermissions tag-resource` |
+| Every answer is deny, and the app sends a token | AWS puts the user pool, or `user_prefix` with `oidc`, before the ID: `<user pool ID>\|<sub>` for a user and `<user pool ID>\|<group>` for a group | Write the IDs so in policies and grants, as in the example. Send the owner of a resource in the same form |
 | Every answer is deny | The app sends other type names than the policies use, or no policy matches | Use the test bench in the console |
 | Groups do not work | `group_type` is missing, or `User` has no `memberOfTypes` in the schema | Add both |
 

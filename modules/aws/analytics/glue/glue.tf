@@ -65,7 +65,7 @@ resource "aws_glue_crawler" "this" {
   role                   = each.value.role == null ? module.crawler_roles[each.key].arn : each.value.role.arn
   schedule               = each.value.schedule
   table_prefix           = each.value.table_prefix
-  configuration          = each.value.configuration
+  configuration          = each.value.configuration != null || length(each.value.catalog) == 0 ? each.value.configuration : jsonencode({ Version = 1.0, Grouping = { TableGroupingPolicy = "CombineCompatibleSchemas" } })
   security_configuration = aws_glue_security_configuration.this[0].name
   tags                   = merge(local.tags, { Name = "${local.rendered_name}-${each.key}" })
 

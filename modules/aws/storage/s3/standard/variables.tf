@@ -661,7 +661,7 @@ variable "replication_sources" {
 }
 
 variable "notifications" {
-  description = "Messages about files. eventbridge = true sends every event to EventBridge, for rules of integration/eventbridge/rules. queues, topics and functions, by label, get the chosen events directly: arn, events such as s3:ObjectCreated:*, prefix and suffix. The queue or topic must allow s3.amazonaws.com; for functions the module does it."
+  description = "Messages about files. eventbridge = true sends every event to EventBridge, for rules of integration/eventbridge/rules, and is paid for each event. queues, topics and functions, by label, get the chosen events directly: arn, events such as s3:ObjectCreated:*, prefix and suffix. The queue or topic must allow s3.amazonaws.com; for functions the module does it."
   type = object({
     eventbridge = optional(bool, false)
     queues = optional(map(object({
@@ -731,7 +731,7 @@ variable "access_logs" {
 }
 
 variable "inventories" {
-  description = "Daily or weekly lists of all files, by label, written to a bucket with log_delivery s3_inventory. bucket: arn, account_id (own account by default), prefix, and kms_key = { arn } to encrypt the list with a key. format is Parquet, ORC or CSV. old_versions also lists old versions. fields are extra columns."
+  description = "Daily or weekly lists of all files, by label, written to a bucket of the same Region with log_delivery s3_inventory. bucket: arn, account_id (own account by default), prefix, and kms_key = { arn } to encrypt the list with a key. format is Parquet, ORC or CSV. old_versions also lists old versions. fields are extra columns."
   type = map(object({
     enabled      = optional(bool, true)
     prefix       = optional(string, null)
@@ -762,9 +762,9 @@ variable "inventories" {
   validation {
     condition = alltrue([for inventory in values(var.inventories) : length(setsubtract(inventory.fields, [
       "Size", "LastModifiedDate", "StorageClass", "ETag", "IsMultipartUploaded", "ReplicationStatus", "EncryptionStatus", "ObjectLockRetainUntilDate", "ObjectLockMode",
-      "ObjectLockLegalHoldStatus", "IntelligentTieringAccessTier", "BucketKeyStatus", "ChecksumAlgorithm", "ObjectAccessControlList", "ObjectOwner", "LifecycleExpirationDate",
+      "ObjectLockLegalHoldStatus", "ObjectLockEventHoldStatus", "ObjectLockEventHoldDuration", "IntelligentTieringAccessTier", "IntelligentTieringReferenceDate", "BucketKeyStatus", "ChecksumAlgorithm", "ObjectAccessControlList", "ObjectOwner", "LifecycleExpirationDate",
     ])) == 0])
-    error_message = "inventories[*].fields take Size, LastModifiedDate, StorageClass, ETag, IsMultipartUploaded, ReplicationStatus, EncryptionStatus, ObjectLockRetainUntilDate, ObjectLockMode, ObjectLockLegalHoldStatus, IntelligentTieringAccessTier, BucketKeyStatus, ChecksumAlgorithm, ObjectAccessControlList, ObjectOwner and LifecycleExpirationDate. Got ${jsonencode({ for label, inventory in var.inventories : label => inventory.fields })}."
+    error_message = "inventories[*].fields take Size, LastModifiedDate, StorageClass, ETag, IsMultipartUploaded, ReplicationStatus, EncryptionStatus, ObjectLockRetainUntilDate, ObjectLockMode, ObjectLockLegalHoldStatus, ObjectLockEventHoldStatus, ObjectLockEventHoldDuration, IntelligentTieringAccessTier, IntelligentTieringReferenceDate, BucketKeyStatus, ChecksumAlgorithm, ObjectAccessControlList, ObjectOwner and LifecycleExpirationDate. Got ${jsonencode({ for label, inventory in var.inventories : label => inventory.fields })}."
   }
 }
 
@@ -783,7 +783,7 @@ variable "abac" {
 }
 
 variable "backup" {
-  description = "Adds the bucket to an existing AWS Backup plan: plan_id, and role_arn of a role that may back up S3. Null adds nothing. It also turns on EventBridge, which continuous backups need. Create the plan with storage/backup."
+  description = "Adds the bucket to an existing AWS Backup plan: plan_id, and role_arn of a role that may back up S3. Null adds nothing. It also turns on EventBridge, which continuous backups need and which is paid for each event. Create the plan with storage/backup and include_s3 = true."
   type = object({
     plan_id  = string
     role_arn = string

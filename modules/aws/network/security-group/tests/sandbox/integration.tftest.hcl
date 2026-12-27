@@ -1,3 +1,7 @@
+variable "sandbox_zone" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

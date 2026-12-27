@@ -430,6 +430,7 @@ These cannot be combined: `replicas` with `provisioned`, `strong_consistency` wi
 | `deletion_protection` and `point_in_time_recovery` of a copy at once | The provider changes only the backup. Apply again for the protection |
 | `kms_key_arn` | In place, without downtime. Keep the old key while backups need it |
 | `aws_key` to `customer_key` with copies | Counts as a new key for each copy, see above |
+| `aws_key` to `customer_key`, and the first copy | **In two applies:** first the key, then `replicas`. In one apply AWS refuses it, because of [an error of the provider](https://github.com/hashicorp/terraform-provider-aws/issues/49651) |
 | `stream.view_type` | A new stream with a new ARN. Changes that nobody read yet stay in the old one for 24 hours |
 | `import_from_s3`, `restore` | No effect after the table is created |
 

@@ -37,6 +37,11 @@ module "kms" {
       actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
       source_accounts = ["111122223333"]
     }
+    alerts = {
+      service         = "redshift.amazonaws.com"
+      actions         = ["kms:GenerateDataKey", "kms:Decrypt"]
+      source_accounts = ["111122223333"]
+    }
   }
 
   key_policy_statements = {
@@ -97,6 +102,14 @@ module "alerts" {
   name        = "warehouse"
   kms_key_arn = module.kms.arn
   publishers  = { alarms = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:*" }
+
+  policy_statements = {
+    Redshift = {
+      actions            = ["SNS:Publish"]
+      service_principals = ["redshift.amazonaws.com"]
+      conditions         = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+    }
+  }
 }
 
 module "files" {

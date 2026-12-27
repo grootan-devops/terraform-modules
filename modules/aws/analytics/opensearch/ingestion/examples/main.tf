@@ -19,12 +19,16 @@ module "kms" {
   application = "shop"
   environment = "prod"
   name        = "search"
-  service_principals = {
+
+  key_policy_statements = {
     logs = {
-      service         = "logs.eu-west-1.amazonaws.com"
-      actions         = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
-      source_accounts = ["111122223333"]
+      principals = { Service = ["logs.eu-west-1.amazonaws.com"] }
+      actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
+      conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:eu-west-1:111122223333:*"] }]
     }
+  }
+
+  service_principals = {
     alarms = {
       service         = "cloudwatch.amazonaws.com"
       actions         = ["kms:GenerateDataKey", "kms:Decrypt"]

@@ -120,13 +120,31 @@ run "changes_in_place" {
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]
     parameters         = { maxmemory-policy = "allkeys-lru" }
+  }
+
+  assert {
+    condition     = output.endpoint == run.one_node.endpoint && startswith(aws_elasticache_replication_group.this[0].engine_version_actual, "9.1")
+    error_message = "AWS must change the version, the nodes and the parameters in place. Got ${aws_elasticache_replication_group.this[0].engine_version_actual}."
+  }
+}
+
+run "logs_on" {
+  state_key = "small"
+
+  variables {
+    engine_version     = "9.1"
+    replicas           = 1
+    encryption         = "aws_key"
+    subnet_ids         = run.setup_vpc.subnet_ids["cache"]
+    security_group_ids = [run.setup_security_group.id]
+    parameters         = { maxmemory-policy = "allkeys-lru" }
     logs               = { create = true }
     alarms             = { create = true, thresholds = { denied_commands = 0, connections = 100, evictions = 0, denied_keys = 0 } }
   }
 
   assert {
-    condition     = output.endpoint == run.one_node.endpoint && startswith(aws_elasticache_replication_group.this[0].engine_version_actual, "9.1") && length(output.alarm_arns) == 18
-    error_message = "AWS must change everything in place. Got ${aws_elasticache_replication_group.this[0].engine_version_actual}."
+    condition     = output.endpoint == run.one_node.endpoint && length(aws_elasticache_replication_group.this[0].log_delivery_configuration) == 2 && length(output.alarm_arns) == 18
+    error_message = "AWS must take both logs and the alarms in place."
   }
 }
 

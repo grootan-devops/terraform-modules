@@ -63,6 +63,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
 
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
+  }
+
   mock_resource "aws_ec2_capacity_reservation" {
     defaults = { id = "cr-0123456789abcdef0" }
   }
@@ -133,6 +137,10 @@ mock_provider "aws" {
 
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
   }
 
   mock_resource "aws_ec2_capacity_reservation" {
@@ -207,6 +215,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
 
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
+  }
+
   mock_resource "aws_ec2_capacity_reservation" {
     defaults = { id = "cr-0123456789abcdef0" }
   }
@@ -277,6 +289,10 @@ mock_provider "aws" {
 
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
   }
 
   mock_resource "aws_ec2_capacity_reservation" {
@@ -351,6 +367,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
 
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
+  }
+
   mock_resource "aws_ec2_capacity_reservation" {
     defaults = { id = "cr-0123456789abcdef0" }
   }
@@ -421,6 +441,10 @@ mock_provider "aws" {
 
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
   }
 
   mock_resource "aws_ec2_capacity_reservation" {
@@ -495,6 +519,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
 
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
+  }
+
   mock_resource "aws_ec2_capacity_reservation" {
     defaults = { id = "cr-0123456789abcdef0" }
   }
@@ -565,6 +593,10 @@ mock_provider "aws" {
 
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
   }
 
   mock_resource "aws_ec2_capacity_reservation" {
@@ -639,6 +671,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
 
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
+  }
+
   mock_resource "aws_ec2_capacity_reservation" {
     defaults = { id = "cr-0123456789abcdef0" }
   }
@@ -709,6 +745,10 @@ mock_provider "aws" {
 
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
   }
 
   mock_resource "aws_ec2_capacity_reservation" {
@@ -783,6 +823,10 @@ mock_provider "aws" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
   }
 
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
+  }
+
   mock_resource "aws_ec2_capacity_reservation" {
     defaults = { id = "cr-0123456789abcdef0" }
   }
@@ -853,6 +897,10 @@ mock_provider "aws" {
 
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0", latest_version = 7 }
+  }
+
+  mock_resource "aws_placement_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web" }
   }
 
   mock_resource "aws_ec2_capacity_reservation" {
@@ -975,7 +1023,7 @@ run "single_with_everything" {
     metadata                 = { hop_limit = 2, tags = true }
     cpu_credits              = "standard"
     detailed_monitoring      = true
-    placement                = { strategy = "partition", partitions = 3, tenancy = "dedicated" }
+    placement                = { strategy = "cluster", tenancy = "dedicated" }
     capacity_reservation     = { create = true }
     backup                   = { plan_id = "plan", role_arn = "arn:aws:iam::111122223333:role/backup" }
     alarms                   = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops", thresholds = { cpu = 70 } }
@@ -1018,13 +1066,13 @@ run "single_with_everything" {
   }
 
   assert {
-    condition     = aws_instance.this["this"].placement_group == "shop-prod-web" && aws_instance.this["this"].tenancy == "dedicated" && aws_placement_group.this[0].partition_count == 3
+    condition     = aws_instance.this["this"].placement_group == "shop-prod-web" && aws_instance.this["this"].tenancy == "dedicated" && aws_placement_group.this[0].strategy == "cluster"
     error_message = "The placement group must be used."
   }
 
   assert {
-    condition     = aws_instance.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_id == "cr-0123456789abcdef0" && aws_ec2_capacity_reservation.this["0"].instance_count == 1 && aws_ec2_capacity_reservation.this["0"].instance_match_criteria == "targeted" && aws_ec2_capacity_reservation.this["0"].availability_zone == "us-east-1a"
-    error_message = "The server must use its reservation."
+    condition     = aws_instance.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_id == "cr-0123456789abcdef0" && aws_ec2_capacity_reservation.this["0"].instance_count == 1 && aws_ec2_capacity_reservation.this["0"].instance_match_criteria == "targeted" && aws_ec2_capacity_reservation.this["0"].availability_zone == "us-east-1a" && aws_ec2_capacity_reservation.this["0"].placement_group_arn == "arn:aws:ec2:us-east-1:111122223333:placement-group/shop-prod-web"
+    error_message = "The server must use its reservation, inside the placement group."
   }
 
   assert {
@@ -1282,7 +1330,6 @@ run "group_with_everything" {
     data_disks           = { cache = { device_name = "/dev/sdf", size = 50 } }
     spot                 = { percent = 70, on_demand_base = 1, max_price = "0.05" }
     capacity_reservation = { create = true, servers_per_subnet = 2, only = true }
-    placement            = { strategy = "spread" }
     group = {
       subnet_ids           = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
       min_size             = 1
@@ -1322,7 +1369,7 @@ run "group_with_everything" {
   }
 
   assert {
-    condition     = aws_autoscaling_group.this["this"].health_check_type == "ELB" && aws_autoscaling_group.this["this"].desired_capacity == 3 && aws_autoscaling_group.this["this"].max_instance_lifetime == 2592000 && aws_autoscaling_group.this["this"].protect_from_scale_in && jsonencode(aws_autoscaling_group.this["this"].termination_policies) == jsonencode(["OldestInstance"]) && aws_autoscaling_group.this["this"].placement_group == "shop-prod-web" && aws_autoscaling_group.this["this"].capacity_rebalance
+    condition     = aws_autoscaling_group.this["this"].health_check_type == "ELB" && aws_autoscaling_group.this["this"].desired_capacity == 3 && aws_autoscaling_group.this["this"].max_instance_lifetime == 2592000 && aws_autoscaling_group.this["this"].protect_from_scale_in && jsonencode(aws_autoscaling_group.this["this"].termination_policies) == jsonencode(["OldestInstance"]) && aws_autoscaling_group.this["this"].placement_group == null && aws_autoscaling_group.this["this"].capacity_rebalance
     error_message = "The group settings must reach the group."
   }
 
@@ -1342,7 +1389,7 @@ run "group_with_everything" {
   }
 
   assert {
-    condition     = aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_preference == "capacity-reservations-only" && length(aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_ids) == 2 && aws_ec2_capacity_reservation.this["1"].instance_count == 2 && aws_ec2_capacity_reservation.this["1"].availability_zone == "us-east-1b"
+    condition     = aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_preference == "capacity-reservations-only" && length(aws_autoscaling_group.this["this"].capacity_reservation_specification[0].capacity_reservation_target[0].capacity_reservation_ids) == 2 && aws_ec2_capacity_reservation.this["1"].instance_count == 2 && aws_ec2_capacity_reservation.this["1"].availability_zone == "us-east-1b" && aws_ec2_capacity_reservation.this["1"].placement_group_arn == null
     error_message = "Each subnet needs its reservation."
   }
 
@@ -1425,6 +1472,87 @@ run "group_with_warm_pool" {
   assert {
     condition     = !contains(keys(local.alarms), "servers_low") && contains(keys(local.alarms), "surplus_credits")
     error_message = "A group that may be empty has no alarm for too few servers."
+  }
+}
+
+run "hook_first" {
+  state_key = "hooks"
+  command   = apply
+
+  variables {
+    single          = null
+    group           = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    lifecycle_hooks = { logs = { on = "terminate", wait_seconds = 60, if_no_answer = "CONTINUE" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = one(aws_autoscaling_group.this["this"].initial_lifecycle_hook[*].heartbeat_timeout) == 60 && aws_autoscaling_lifecycle_hook.this["logs"].heartbeat_timeout == 60
+    error_message = "The first servers must have the hook."
+  }
+}
+
+run "hook_change_keeps_the_group" {
+  state_key = "hooks"
+  command   = apply
+
+  variables {
+    single          = null
+    group           = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    lifecycle_hooks = { logs = { on = "terminate", wait_seconds = 600, if_no_answer = "CONTINUE" }, warm = { on = "launch", wait_seconds = 90, if_no_answer = "CONTINUE" } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = one(aws_autoscaling_group.this["this"].initial_lifecycle_hook[*].heartbeat_timeout) == 60 && aws_autoscaling_lifecycle_hook.this["logs"].heartbeat_timeout == 600 && aws_autoscaling_lifecycle_hook.this["warm"].heartbeat_timeout == 90
+    error_message = "A changed hook must not change the group, because AWS would make it again with all its servers."
+  }
+}
+
+run "partition_group" {
+  state_key = "partition"
+  command   = apply
+
+  variables {
+    placement = { strategy = "partition", partitions = 3 }
+  }
+
+  assert {
+    condition     = aws_placement_group.this[0].strategy == "partition" && aws_placement_group.this[0].partition_count == 3 && aws_instance.this["this"].placement_group == "shop-prod-web"
+    error_message = "The partitions must reach the placement group."
+  }
+}
+
+run "fast_disks" {
+  state_key = "fast"
+  command   = plan
+
+  variables {
+    root_disk  = { size = 16, iops = 8000, throughput = 2000 }
+    data_disks = { small = { device_name = "/dev/sdf", size = 1, iops = 3000 }, fast = { device_name = "/dev/sdg", size = 10, type = "io2", iops = 10000 } }
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].root_block_device[0].throughput == 2000 && aws_ebs_volume.this["small"].iops == 3000 && aws_ebs_volume.this["fast"].iops == 10000
+    error_message = "The fastest disks of AWS must be possible."
   }
 }
 
@@ -1938,6 +2066,28 @@ run "refuses_slow_gp3" {
   expect_failures = [var.root_disk]
 }
 
+run "refuses_throughput_above_a_quarter_of_iops" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    root_disk = { throughput = 1000 }
+  }
+
+  expect_failures = [var.root_disk]
+}
+
+run "refuses_too_many_iops_for_the_size" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    root_disk = { size = 10, iops = 6000 }
+  }
+
+  expect_failures = [var.root_disk]
+}
+
 run "refuses_disk_named_root" {
   state_key = "refuse"
   command   = plan
@@ -2004,6 +2154,28 @@ run "refuses_throughput_on_io2" {
   expect_failures = [var.data_disks]
 }
 
+run "refuses_throughput_of_data_disk_above_a_quarter_of_iops" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 100, iops = 4000, throughput = 1001 } }
+  }
+
+  expect_failures = [var.data_disks]
+}
+
+run "refuses_io2_with_too_many_iops_for_the_size" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    data_disks = { a = { device_name = "/dev/sdf", size = 4, type = "io2", iops = 5000 } }
+  }
+
+  expect_failures = [var.data_disks]
+}
+
 run "refuses_same_device_twice" {
   state_key = "refuse"
   command   = plan
@@ -2032,6 +2204,30 @@ run "refuses_bad_hop_limit" {
 
   variables {
     metadata = { hop_limit = 0 }
+  }
+
+  expect_failures = [var.metadata]
+}
+
+run "refuses_metadata_tags_with_a_space" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    tags     = { "Cost Center" = "1" }
+    metadata = { tags = true }
+  }
+
+  expect_failures = [var.metadata]
+}
+
+run "refuses_metadata_tags_with_a_slash" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    tags     = { "team/name" = "web" }
+    metadata = { tags = true }
   }
 
   expect_failures = [var.metadata]
@@ -2082,6 +2278,28 @@ run "refuses_host_tenancy" {
   expect_failures = [var.placement]
 }
 
+run "refuses_dedicated_with_spread" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement = { strategy = "spread", tenancy = "dedicated" }
+  }
+
+  expect_failures = [var.placement]
+}
+
+run "refuses_dedicated_with_three_partitions" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement = { strategy = "partition", partitions = 3, tenancy = "dedicated" }
+  }
+
+  expect_failures = [var.placement]
+}
+
 run "refuses_cluster_over_zones" {
   state_key = "refuse"
   command   = plan
@@ -2111,6 +2329,30 @@ run "refuses_empty_reservation" {
 
   variables {
     capacity_reservation = {}
+  }
+
+  expect_failures = [var.capacity_reservation]
+}
+
+run "refuses_reservation_with_spread" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement            = { strategy = "spread" }
+    capacity_reservation = { create = true }
+  }
+
+  expect_failures = [var.capacity_reservation]
+}
+
+run "refuses_reservation_with_partition" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    placement            = { strategy = "partition" }
+    capacity_reservation = { create = true }
   }
 
   expect_failures = [var.capacity_reservation]

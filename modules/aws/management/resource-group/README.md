@@ -52,6 +52,7 @@ A group is named `<application>-<environment>-<name>-<label>`.
 | Everything that has a tag, with any value | An empty list: `Patch = []` |
 | Only some types | `resource_types = ["AWS::EC2::Instance"]` |
 | A group that an AWS service uses, such as Dedicated Hosts for licenses | `configuration` instead of `match_tags`, and `resource_arns` for what is in it |
+| A group whose addresses the rules of Network Firewall follow | `configuration = { "AWS::NetworkFirewall::RuleGroup" = {} }` together with `match_tags` |
 
 - A resource must have **every** tag of `match_tags`, with **one** of its values.
 - New resources with the tags join by themselves.
@@ -160,6 +161,7 @@ All resources of an app, its servers with a weekly time for patches, and a group
 | Change | Effect |
 | --- | --- |
 | A label, or a part of the name | Replaces the group. The resources in it stay |
+| From `match_tags` to `configuration`, or back | The provider refuses it. Use a new label |
 | Everything else | In place |
 
 ### What can fail

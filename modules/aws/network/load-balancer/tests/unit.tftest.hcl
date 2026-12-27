@@ -244,8 +244,8 @@ run "ecs_release_application" {
         port     = 443
         response = { status = 404 }
         rules = {
-          same = { priority = 10, hosts = ["a.example.com"], paths = ["/v1/*"], methods = ["GET"], headers = { X-A = ["1"] }, query = [{ key = "a", value = "1" }], source_cidr_blocks = ["10.0.0.0/8"], rewrite_path = { pattern = "^/v1/(.*)", replacement = "/$1" }, rewrite_host = { pattern = ".*", replacement = "api.internal" }, login = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:111122223333:userpool/staff", client_id = "abc", domain = "staff" }, forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60 }
-          live = { priority = 20, hosts = ["a.example.com"], paths = ["/v1/*"], methods = ["GET"], headers = { X-A = ["1"] }, query = [{ key = "a", value = "1" }], source_cidr_blocks = ["10.0.0.0/8"], rewrite_path = { pattern = "^/v1/(.*)", replacement = "/$1" }, rewrite_host = { pattern = ".*", replacement = "api.internal" }, login = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:111122223333:userpool/staff", client_id = "abc", domain = "staff" }, forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60, ecs_release = true }
+          same = { priority = 10, hosts = ["a.example.com"], paths = ["/v1/*"], headers = { X-A = ["1"] }, query = [{ key = "a", value = "1" }], source_cidr_blocks = ["10.0.0.0/8"], rewrite_path = { pattern = "^/v1/(.*)", replacement = "/$1" }, rewrite_host = { pattern = ".*", replacement = "api.internal" }, login = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:111122223333:userpool/staff", client_id = "abc", domain = "staff" }, forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60 }
+          live = { priority = 20, hosts = ["a.example.com"], paths = ["/v1/*"], headers = { X-A = ["1"] }, query = [{ key = "a", value = "1" }], source_cidr_blocks = ["10.0.0.0/8"], rewrite_path = { pattern = "^/v1/(.*)", replacement = "/$1" }, rewrite_host = { pattern = ".*", replacement = "api.internal" }, login = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:111122223333:userpool/staff", client_id = "abc", domain = "staff" }, forward_weights = { blue = 100, green = 0 }, sticky_seconds = 60, ecs_release = true }
           test = { priority = 5, headers = { X-Test = ["1"] }, forward_to = "green", jwt = { issuer = "https://login.example.com", jwks_url = "https://login.example.com/keys", claims = { aud = { values = ["shop"] } } }, ecs_release = true }
         }
       }
@@ -569,6 +569,31 @@ run "capacity_fails" {
   expect_failures = [var.reserved_capacity_units]
 }
 
+run "capacity_network" {
+  command = plan
+
+  variables {
+    type                    = "network"
+    reserved_capacity_units = 5500
+  }
+
+  assert {
+    condition     = aws_lb.this[0].minimum_load_balancer_capacity[0].capacity_units == 5500
+    error_message = "2750 units for each of the two zones."
+  }
+}
+
+run "capacity_network_fails" {
+  command = plan
+
+  variables {
+    type                    = "network"
+    reserved_capacity_units = 5499
+  }
+
+  expect_failures = [var.reserved_capacity_units]
+}
+
 run "application_options_type_fails" {
   command = plan
 
@@ -747,10 +772,24 @@ run "target_ip_type_fails" {
 
   variables {
     type          = "application"
-    target_groups = { a = { port = 80, target_type = "instance", ip_type = "ipv6" } }
+    target_groups = { a = { target_type = "lambda", ip_type = "ipv6" } }
   }
 
   expect_failures = [var.target_groups]
+}
+
+run "target_ip_type_of_instances" {
+  command   = apply
+  state_key = "target_ip_type_of_instances"
+
+  variables {
+    target_groups = { a = { port = 80, target_type = "instance", ip_type = "ipv6" } }
+  }
+
+  assert {
+    condition     = aws_lb_target_group.this["a"].target_type == "instance" && aws_lb_target_group.this["a"].ip_address_type == "ipv6"
+    error_message = "Instances with a primary IPv6 address."
+  }
 }
 
 run "target_two_functions_fails" {
@@ -1246,6 +1285,31 @@ run "rule_condition_fails" {
     type          = "application"
     target_groups = { a = { port = 80 } }
     listeners     = { l = { port = 443, forward_to = "a", rules = { r = { priority = 1, forward_to = "a" } } } }
+  }
+
+  expect_failures = [var.listeners]
+}
+
+run "rule_with_five_values" {
+  command = plan
+
+  variables {
+    target_groups = { a = { port = 80 } }
+    listeners     = { l = { port = 443, forward_to = "a", rules = { r = { priority = 1, hosts = ["a.example.com", "b.example.com", "c.example.com"], headers = { X-Kind = ["1", "2"] }, forward_to = "a" } } } }
+  }
+
+  assert {
+    condition     = length(aws_lb_listener_rule.this) == 1
+    error_message = "Five values are allowed."
+  }
+}
+
+run "rule_with_six_values_fails" {
+  command = plan
+
+  variables {
+    target_groups = { a = { port = 80 } }
+    listeners     = { l = { port = 443, forward_to = "a", rules = { r = { priority = 1, hosts = ["a.example.com", "b.example.com", "c.example.com"], headers = { X-Kind = ["1", "2", "3"] }, forward_to = "a" } } } }
   }
 
   expect_failures = [var.listeners]

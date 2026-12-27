@@ -352,7 +352,7 @@ variable "kms_key_arn" {
 }
 
 variable "root_disk" {
-  description = "Disk with the system. size in GiB, null takes the size of the image. type gp3 or io2. iops: 3000 to 80000 for gp3, 100 to 256000 for io2, where it is required. throughput in MiB/s, only for gp3, 125 to 2000. It is deleted with the server."
+  description = "Disk with the system. size in GiB, null takes the size of the image. type gp3 or io2. iops: 3000 to 80000 for gp3, 100 to 256000 for io2, where it is required. throughput in MiB/s, only for gp3, 125 to 2000, and at most a quarter of iops. It is deleted with the server."
   type = object({
     size       = optional(number, null)
     type       = optional(string, "gp3")
@@ -368,13 +368,13 @@ variable "root_disk" {
   }
 
   validation {
-    condition     = (contains(keys(local.disk_limits), var.root_disk.type) ? (var.root_disk.size == null ? true : try(floor(var.root_disk.size) == var.root_disk.size && var.root_disk.size >= local.disk_limits[var.root_disk.type].min_size && var.root_disk.size <= local.disk_limits[var.root_disk.type].max_size, false)) && (var.root_disk.iops == null ? var.root_disk.type != "io2" : try(floor(var.root_disk.iops) == var.root_disk.iops && local.disk_limits[var.root_disk.type].max_iops > 0 && var.root_disk.iops >= local.disk_limits[var.root_disk.type].min_iops && var.root_disk.iops <= local.disk_limits[var.root_disk.type].max_iops, false)) && (var.root_disk.throughput == null ? true : try(var.root_disk.type == "gp3" && floor(var.root_disk.throughput) == var.root_disk.throughput && var.root_disk.throughput >= 125 && var.root_disk.throughput <= 2000, false)) : true)
+    condition     = (contains(keys(local.disk_limits), var.root_disk.type) ? (var.root_disk.size == null ? true : try(floor(var.root_disk.size) == var.root_disk.size && var.root_disk.size >= local.disk_limits[var.root_disk.type].min_size && var.root_disk.size <= local.disk_limits[var.root_disk.type].max_size, false)) && (var.root_disk.iops == null ? var.root_disk.type != "io2" : try(floor(var.root_disk.iops) == var.root_disk.iops && local.disk_limits[var.root_disk.type].max_iops > 0 && var.root_disk.iops >= local.disk_limits[var.root_disk.type].min_iops && var.root_disk.iops <= local.disk_limits[var.root_disk.type].max_iops, false)) && (var.root_disk.size == null || var.root_disk.iops == null ? true : try(var.root_disk.iops <= max(local.disk_limits[var.root_disk.type].min_iops, var.root_disk.size * local.disk_limits[var.root_disk.type].iops_per_gib), false)) && (var.root_disk.throughput == null ? true : try(var.root_disk.type == "gp3" && floor(var.root_disk.throughput) == var.root_disk.throughput && var.root_disk.throughput >= 125 && var.root_disk.throughput <= 2000 && var.root_disk.throughput <= 0.25 * coalesce(var.root_disk.iops, 3000), false)) : true)
     error_message = "root_disk has a size, iops or throughput that its type does not allow. See Disks in the README."
   }
 }
 
 variable "data_disks" {
-  description = "More disks by label. device_name: such as /dev/sdf. size in GiB, null only with snapshot_id. type gp3, io2, st1 or sc1. snapshot_id: start with the data of a snapshot, counts only when the disk is made. Disks of a single server stay when it is replaced. Disks of a group are deleted with each server."
+  description = "More disks by label. device_name: such as /dev/sdf. size in GiB, null only with snapshot_id. type gp3, io2, st1 or sc1. snapshot_id: start with the data of a snapshot, counts only when the disk is made. Disks of a single server stay when it is replaced. Taking one away, or changing its device_name, stops the server, and you start it again by hand. Disks of a group are deleted with each server."
   type = map(object({
     device_name = string
     size        = optional(number, null)
@@ -397,8 +397,8 @@ variable "data_disks" {
   }
 
   validation {
-    condition     = length([for label, disk in var.data_disks : label if !(contains(keys(local.disk_limits), disk.type) ? (disk.size == null ? disk.snapshot_id != null : try(floor(disk.size) == disk.size && disk.size >= local.disk_limits[disk.type].min_size && disk.size <= local.disk_limits[disk.type].max_size, false)) && (disk.iops == null ? disk.type != "io2" : try(floor(disk.iops) == disk.iops && local.disk_limits[disk.type].max_iops > 0 && disk.iops >= local.disk_limits[disk.type].min_iops && disk.iops <= local.disk_limits[disk.type].max_iops, false)) && (disk.throughput == null ? true : try(disk.type == "gp3" && floor(disk.throughput) == disk.throughput && disk.throughput >= 125 && disk.throughput <= 2000, false)) : true)]) == 0
-    error_message = "data_disks have a size, iops or throughput that the type does not allow, or neither size nor snapshot_id. Invalid: ${join(", ", [for label, disk in var.data_disks : label if !(contains(keys(local.disk_limits), disk.type) ? (disk.size == null ? disk.snapshot_id != null : try(floor(disk.size) == disk.size && disk.size >= local.disk_limits[disk.type].min_size && disk.size <= local.disk_limits[disk.type].max_size, false)) && (disk.iops == null ? disk.type != "io2" : try(floor(disk.iops) == disk.iops && local.disk_limits[disk.type].max_iops > 0 && disk.iops >= local.disk_limits[disk.type].min_iops && disk.iops <= local.disk_limits[disk.type].max_iops, false)) && (disk.throughput == null ? true : try(disk.type == "gp3" && floor(disk.throughput) == disk.throughput && disk.throughput >= 125 && disk.throughput <= 2000, false)) : true)])}. See Disks in the README."
+    condition     = length([for label, disk in var.data_disks : label if !(contains(keys(local.disk_limits), disk.type) ? (disk.size == null ? disk.snapshot_id != null : try(floor(disk.size) == disk.size && disk.size >= local.disk_limits[disk.type].min_size && disk.size <= local.disk_limits[disk.type].max_size, false)) && (disk.iops == null ? disk.type != "io2" : try(floor(disk.iops) == disk.iops && local.disk_limits[disk.type].max_iops > 0 && disk.iops >= local.disk_limits[disk.type].min_iops && disk.iops <= local.disk_limits[disk.type].max_iops, false)) && (disk.size == null || disk.iops == null ? true : try(disk.iops <= max(local.disk_limits[disk.type].min_iops, disk.size * local.disk_limits[disk.type].iops_per_gib), false)) && (disk.throughput == null ? true : try(disk.type == "gp3" && floor(disk.throughput) == disk.throughput && disk.throughput >= 125 && disk.throughput <= 2000 && disk.throughput <= 0.25 * coalesce(disk.iops, 3000), false)) : true)]) == 0
+    error_message = "data_disks have a size, iops or throughput that the type does not allow, or neither size nor snapshot_id. Invalid: ${join(", ", [for label, disk in var.data_disks : label if !(contains(keys(local.disk_limits), disk.type) ? (disk.size == null ? disk.snapshot_id != null : try(floor(disk.size) == disk.size && disk.size >= local.disk_limits[disk.type].min_size && disk.size <= local.disk_limits[disk.type].max_size, false)) && (disk.iops == null ? disk.type != "io2" : try(floor(disk.iops) == disk.iops && local.disk_limits[disk.type].max_iops > 0 && disk.iops >= local.disk_limits[disk.type].min_iops && disk.iops <= local.disk_limits[disk.type].max_iops, false)) && (disk.size == null || disk.iops == null ? true : try(disk.iops <= max(local.disk_limits[disk.type].min_iops, disk.size * local.disk_limits[disk.type].iops_per_gib), false)) && (disk.throughput == null ? true : try(disk.type == "gp3" && floor(disk.throughput) == disk.throughput && disk.throughput >= 125 && disk.throughput <= 2000 && disk.throughput <= 0.25 * coalesce(disk.iops, 3000), false)) : true)])}. See Disks in the README."
   }
 
   validation {
@@ -413,7 +413,7 @@ variable "data_disks" {
 }
 
 variable "metadata" {
-  description = "Metadata service of the servers. Only IMDSv2 with a token is allowed. hop_limit: 1, or 2 when containers on the server need it. tags = true lets the server read its own tags."
+  description = "Metadata service of the servers. Only IMDSv2 with a token is allowed. hop_limit: 1, or 2 when containers on the server need it. tags = true lets the server read its own tags, and then no key in tags may have a space or /."
   type = object({
     hop_limit = optional(number, 1)
     tags      = optional(bool, false)
@@ -424,6 +424,11 @@ variable "metadata" {
   validation {
     condition     = try(floor(var.metadata.hop_limit) == var.metadata.hop_limit && var.metadata.hop_limit >= 1 && var.metadata.hop_limit <= 64, false)
     error_message = "metadata.hop_limit must be 1 to 64. Got ${var.metadata.hop_limit}."
+  }
+
+  validation {
+    condition     = !var.metadata.tags || length([for key in keys(var.tags) : key if !can(regex("^[A-Za-z0-9+=.,_:@-]+$", key)) || contains([".", "..", "_index"], key)]) == 0
+    error_message = "metadata.tags = true needs keys in tags that have only letters, digits and + - = . , _ : @, so no space and no /. Invalid keys: ${join(", ", [for key in keys(var.tags) : key if !can(regex("^[A-Za-z0-9+=.,_:@-]+$", key)) || contains([".", "..", "_index"], key)])}."
   }
 }
 
@@ -446,7 +451,7 @@ variable "detailed_monitoring" {
 }
 
 variable "placement" {
-  description = "Where the servers stand. strategy makes a placement group: cluster (close together, one zone), spread (each on other hardware) or partition with partitions from 1 to 7. group_name uses yours. tenancy = dedicated is hardware only for your account and costs extra."
+  description = "Where the servers stand. strategy makes a placement group: cluster (close together, one zone), spread (each on other hardware) or partition with partitions from 1 to 7. group_name uses yours. tenancy = dedicated is hardware only for your account and costs extra, not with spread, and with at most 2 partitions."
   type = object({
     strategy   = optional(string, null)
     partitions = optional(number, null)
@@ -472,13 +477,18 @@ variable "placement" {
   }
 
   validation {
+    condition     = var.placement.tenancy != "dedicated" || var.placement.strategy != "spread" && coalesce(var.placement.partitions, 1) <= 2
+    error_message = "placement.tenancy dedicated does not work with strategy spread, and allows at most 2 partitions."
+  }
+
+  validation {
     condition     = var.placement.strategy != "cluster" || try(var.group.one_zone, true)
     error_message = "placement.strategy cluster works in one zone only. Set group.one_zone = true."
   }
 }
 
 variable "capacity_reservation" {
-  description = "Reserved room for the servers. create makes a reservation: one server for single, servers_per_subnet in each subnet of a group. You pay for it from the start, also when no server uses it. ids or resource_group_arn use yours. only = true starts no server outside of it, for group. A single server always uses only the reservation."
+  description = "Reserved room for the servers. create makes a reservation: one server for single, servers_per_subnet in each subnet of a group. You pay for it from the start, also when no server uses it. With placement.strategy cluster it is inside that group, and spread and partition allow none. ids or resource_group_arn use yours. only = true starts no server outside of it, for group. A single server always uses only the reservation."
   type = object({
     create             = optional(bool, false)
     servers_per_subnet = optional(number, 1)
@@ -491,6 +501,11 @@ variable "capacity_reservation" {
   validation {
     condition     = var.capacity_reservation == null ? true : length([for set in [var.capacity_reservation.create, length(var.capacity_reservation.ids) > 0, var.capacity_reservation.resource_group_arn != null] : set if set]) == 1
     error_message = "capacity_reservation needs exactly one of create = true, ids and resource_group_arn."
+  }
+
+  validation {
+    condition     = var.capacity_reservation == null ? true : !var.capacity_reservation.create || !contains(["spread", "partition"], coalesce(var.placement.strategy, "none"))
+    error_message = "capacity_reservation.create does not work with placement.strategy ${coalesce(var.placement.strategy, "null")}, because AWS reserves no room in such a group. Use strategy cluster or none."
   }
 
   validation {

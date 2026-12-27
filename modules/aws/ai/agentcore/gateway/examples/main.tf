@@ -213,13 +213,13 @@ module "tools" {
       }
     }
 
-    carts = {
-      description = "Open carts in DynamoDB"
+    jobs = {
+      description = "Nightly jobs of the shop, in EventBridge Scheduler"
 
       smithy = {
-        s3        = { uri = "s3://shop-prod-schemas/dynamodb.json", kms_key_arn = module.kms.arn }
-        actions   = ["dynamodb:GetItem"]
-        resources = ["arn:aws:dynamodb:${local.region}:${local.account_id}:table/shop-prod-carts"]
+        s3        = { uri = "s3://shop-prod-schemas/scheduler-2021-06-30.json", kms_key_arn = module.kms.arn }
+        actions   = ["scheduler:GetSchedule"]
+        resources = ["arn:aws:scheduler:${local.region}:${local.account_id}:schedule/shop-prod/*"]
       }
     }
 
@@ -262,6 +262,15 @@ module "tools" {
         resource == AgentCore::Gateway::"{gateway_arn}"
       )
       when { context.input.amount > 100 };
+    EOT
+
+    no_other_address = <<-EOT
+      forbid(
+        principal,
+        action in AgentCore::Action::"jobs",
+        resource == AgentCore::Gateway::"{gateway_arn}"
+      )
+      when { context.input has Endpoint };
     EOT
   }
 

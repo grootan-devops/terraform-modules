@@ -127,7 +127,7 @@ variable "changes_topic_arn" {
 }
 
 variable "recording" {
-  description = "What is recorded. record: all (default), only or all_except, with resource_types such as AWS::EC2::Volume. global_resources also records IAM: set false in all Regions but one, or you pay for each copy. every: change (default) or day, which is cheaper when things change often. day_types and change_types are exceptions. snapshot_every_hours: 1, 3, 6, 12 or 24 (default)."
+  description = "What is recorded. record: all (default), only or all_except, with resource_types such as AWS::EC2::Volume. global_resources also records IAM: set false in all Regions but one, or you pay for each copy, and leave iam and organization out of resources there. every: change (default) or day, which is cheaper when things change often. day_types and change_types are exceptions. snapshot_every_hours: 1, 3, 6, 12 or 24 (default)."
   type = object({
     record               = optional(string, "all")
     resource_types       = optional(set(string), [])
@@ -243,7 +243,7 @@ variable "rules" {
 }
 
 variable "remediations" {
-  description = "Repairs, by the name of a rule from resources or rules: a runbook of Systems Manager. automatic = false (default) waits for a click. With true AWS changes your resources by itself. role_arn is a role for ssm.amazonaws.com. resource_parameter gets the ID of the resource, parameters are fixed values and list_parameters fixed lists."
+  description = "Repairs, by the name of a rule from resources or rules: a runbook of Systems Manager. The rule <application>-<environment>-<name>-<rule> must have at most 64 characters. automatic = false (default) waits for a click. With true AWS changes your resources by itself. role_arn is a role for ssm.amazonaws.com with the rights of the runbook. resource_parameter gets the ID of the resource, parameters are fixed values and list_parameters fixed lists."
   type = map(object({
     document           = string
     document_version   = optional(string, null)
@@ -296,7 +296,7 @@ variable "conformance_packs" {
 }
 
 variable "organization_rules" {
-  description = "Rules for every account of the organization, by a name. Only in the management account or the delegated administrator. excluded_accounts leaves some out. Each account needs a recorder. Exactly one of managed_rule, an identifier of AWS that is in none of the services, policy, a text in Guard language, and lambda_function_arn. Limit it with resource_types and resource_id, or tag_key and tag_value. on_change (default) checks after a change, every_hours checks on a schedule."
+  description = "Rules for every account of the organization, by a name. Only in the management account or the delegated administrator. excluded_accounts leaves some out. Each account needs a recorder. Exactly one of managed_rule, an identifier of AWS, policy, a text in Guard language, and lambda_function_arn. Limit it with resource_types and resource_id, or tag_key and tag_value. on_change (default) checks after a change, every_hours checks on a schedule."
   type = map(object({
     description         = optional(string, null)
     managed_rule        = optional(string, null)
@@ -317,6 +317,11 @@ variable "organization_rules" {
   validation {
     condition     = length([for key, value in var.organization_rules : key if !can(regex("^[a-z][a-z0-9-]{0,63}$", key))]) == 0
     error_message = "organization_rules keys must start with a lowercase letter and have only lowercase letters, digits and -, at most 64. Invalid keys: ${join(", ", [for key, value in var.organization_rules : key if !can(regex("^[a-z][a-z0-9-]{0,63}$", key))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.organization_rules : key if length("${var.application}-${var.environment}-${var.name}-${key}") > 64]) == 0
+    error_message = "organization_rules: <application>-<environment>-<name>-<key> must be at most 64 characters, the limit of AWS for a rule of the organization. Use a shorter key. Invalid keys: ${join(", ", [for key, value in var.organization_rules : key if length("${var.application}-${var.environment}-${var.name}-${key}") > 64])}."
   }
 
   validation {
@@ -375,7 +380,7 @@ variable "organization_conformance_packs" {
 }
 
 variable "aggregator" {
-  description = "One view over many accounts and Regions: account_ids, which must allow it with allow_aggregation_by, or organization = true. regions are all when empty."
+  description = "One view over many accounts and Regions: account_ids, with this account too, or organization = true. Other accounts must allow it with allow_aggregation_by. regions are all when empty."
   type = object({
     account_ids  = optional(set(string), [])
     organization = optional(bool, false)

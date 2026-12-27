@@ -54,6 +54,6 @@ module "user" {
 
   application = "orders"
   environment = "prod"
-  name        = "support-tool"
+  name        = "support-lead"
   groups      = [module.group.id]
 }

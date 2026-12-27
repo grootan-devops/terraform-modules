@@ -154,8 +154,8 @@ variable "profiles" {
   nullable = false
 
   validation {
-    condition     = alltrue([for name, profile in var.profiles : profile != null && can(regex("^[A-Za-z0-9_.-]{1,64}$", name)) && try(contains(["feature_flags", "freeform"], profile.type), false) && length(try(coalesce(profile.description, "-"), "-")) <= 1024])
-    error_message = "profiles must not be null. Names are 1 to 64 letters, digits, _ . and -, type is freeform or feature_flags, and a description has at most 1024 characters. Got ${jsonencode({ for name, profile in var.profiles : name => try(profile.type, null) })}."
+    condition     = alltrue([for name, profile in var.profiles : profile != null && can(regex("^[A-Za-z0-9_.-]{1,128}$", name)) && try(contains(["feature_flags", "freeform"], profile.type), false) && length(try(coalesce(profile.description, "-"), "-")) <= 1024])
+    error_message = "profiles must not be null. Names are 1 to 128 letters, digits, _ . and -, type is freeform or feature_flags, and a description has at most 1024 characters. Got ${jsonencode({ for name, profile in var.profiles : name => try(profile.type, null) })}."
   }
 
   validation {

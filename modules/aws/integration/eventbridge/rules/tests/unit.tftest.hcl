@@ -1399,7 +1399,7 @@ run "wrong_rule_without_pattern" {
   command = plan
 
   variables {
-    rules = { nightly = { schedule_expression = "rate(1 day)" } }
+    rules = { nightly = { description = "No pattern and no schedule" } }
   }
 
   expect_failures = [var.rules]

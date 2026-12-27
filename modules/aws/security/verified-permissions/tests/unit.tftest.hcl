@@ -195,7 +195,7 @@ run "tags_bad_key" {
   command = plan
 
   variables {
-    tags = { "bad key" = "v" }
+    tags = { "bad*key" = "v" }
   }
 
   expect_failures = [var.tags]
@@ -302,16 +302,16 @@ run "schema" {
   }
 }
 
-run "schema_at_limit" {
+run "schema_above_the_default_quota" {
   command = plan
 
   variables {
-    schema_json = "{\"a\":\"${replace(format("%99992s", ""), " ", "x")}\"}"
+    schema_json = "{\"a\":\"${replace(format("%99993s", ""), " ", "x")}\"}"
   }
 
   assert {
-    condition     = length(aws_verifiedpermissions_schema.this[0].definition[0].value) == 100000
-    error_message = "100,000 characters must be accepted."
+    condition     = length(aws_verifiedpermissions_schema.this[0].definition[0].value) == 100001
+    error_message = "A longer schema must be accepted, because AWS raises the quota on request."
   }
 }
 
@@ -320,16 +320,6 @@ run "schema_json_not_json" {
 
   variables {
     schema_json = "x"
-  }
-
-  expect_failures = [var.schema_json]
-}
-
-run "schema_json_too_long" {
-  command = plan
-
-  variables {
-    schema_json = "{\"a\":\"${replace(format("%99993s", ""), " ", "x")}\"}"
   }
 
   expect_failures = [var.schema_json]
@@ -417,17 +407,6 @@ run "policies_not_cedar" {
   expect_failures = [var.policies]
 }
 
-run "policies_too_long" {
-  command = plan
-
-  variables {
-    schema_json = "{}"
-    policies    = { a = { statement = "permit(principal, action, resource);${replace(format("%9965s", ""), " ", "x")}" } }
-  }
-
-  expect_failures = [var.policies]
-}
-
 run "policies_with_blank" {
   command = plan
 
@@ -461,17 +440,17 @@ run "policies_long_description" {
   expect_failures = [var.policies]
 }
 
-run "policy_at_limit" {
+run "policy_above_the_default_quota" {
   command = plan
 
   variables {
     schema_json = "{}"
-    policies    = { a = { statement = "permit(principal, action, resource);${replace(format("%9964s", ""), " ", "x")}" } }
+    policies    = { a = { statement = "permit(principal, action, resource);${replace(format("%9965s", ""), " ", "x")}" } }
   }
 
   assert {
-    condition     = length(aws_verifiedpermissions_policy.this["a"].definition[0].static[0].statement) == 10000
-    error_message = "10,000 characters must be accepted."
+    condition     = length(aws_verifiedpermissions_policy.this["a"].definition[0].static[0].statement) == 10001
+    error_message = "A longer policy must be accepted, because AWS raises the quota on request."
   }
 }
 
@@ -651,7 +630,7 @@ run "policy_templates_grant_long_id" {
   expect_failures = [var.policy_templates]
 }
 
-run "policy_templates_too_many" {
+run "templates_above_the_default_quota" {
   command = plan
 
   variables {
@@ -659,20 +638,9 @@ run "policy_templates_too_many" {
     policy_templates = { for i in range(41) : "t${i}" => { statement = "permit(principal == ?principal, action, resource == ?resource);" } }
   }
 
-  expect_failures = [var.policy_templates]
-}
-
-run "templates_40" {
-  command = plan
-
-  variables {
-    schema_json      = "{}"
-    policy_templates = { for i in range(40) : "t${i}" => { statement = "permit(principal == ?principal, action, resource == ?resource);" } }
-  }
-
   assert {
-    condition     = length(aws_verifiedpermissions_policy_template.this) == 40
-    error_message = "40 templates must be accepted."
+    condition     = length(aws_verifiedpermissions_policy_template.this) == 41
+    error_message = "More templates must be accepted, because AWS raises the quota on request."
   }
 }
 
@@ -700,6 +668,16 @@ run "cognito_minimal" {
     condition     = length(aws_verifiedpermissions_identity_source.this[0].configuration[0].cognito_user_pool_configuration[0].group_configuration) == 0
     error_message = "Without a group type there must be no group settings."
   }
+}
+
+run "cognito_of_another_account" {
+  command = plan
+
+  variables {
+    identity_source = { cognito = { user_pool_arn = "arn:aws:cognito-idp:eu-west-1:444455556666:userpool/eu-west-1_a", client_ids = ["a"] } }
+  }
+
+  expect_failures = [aws_verifiedpermissions_identity_source.this]
 }
 
 run "oidc_access" {

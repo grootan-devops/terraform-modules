@@ -47,8 +47,12 @@ module "search" {
       include_tags = true
     }
 
-    no-tags = {
-      filter       = "-tag.key:Application"
+    untagged = {
+      filter = "-tag.key:Application"
+    }
+
+    servers = {
+      filter       = "service:ec2 resourcetype:ec2:instance"
       include_tags = false
     }
 

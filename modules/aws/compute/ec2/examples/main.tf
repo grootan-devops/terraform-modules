@@ -45,6 +45,7 @@ module "vpc" {
   name        = "servers"
   cidr_block  = "10.0.0.0/16"
   encryption  = "aws_key"
+  nat         = { mode = "regional" }
 
   subnets = {
     public = {
@@ -145,6 +146,7 @@ module "web" {
   user_data = <<-EOT
     #!/bin/bash
     dnf install -y nginx
+    echo 'server { listen 8080; root /usr/share/nginx/html; location = /health { return 200; } }' > /etc/nginx/conf.d/web.conf
     systemctl enable --now nginx
   EOT
 

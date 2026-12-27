@@ -1150,6 +1150,33 @@ run "bad_properties_snapshot" {
   expect_failures = [var.tables]
 }
 
+run "bad_properties_codec" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    namespaces = { sales = {} }
+    tables     = { orders = { namespace = "sales", schema = [{ name = "id", type = "long" }], properties = { "write.parquet.compression-codec" = "LZ4" } } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "codec_without_compaction" {
+  command   = plan
+  state_key = "bad"
+
+  variables {
+    namespaces = { sales = {} }
+    tables     = { orders = { namespace = "sales", schema = [{ name = "id", type = "long" }], properties = { "write.parquet.compression-codec" = "lz4" }, compaction = { enabled = false } } }
+  }
+
+  assert {
+    condition     = aws_s3tables_table.this["orders"].metadata[0].iceberg[0].properties["write.parquet.compression-codec"] == "lz4"
+    error_message = "Without compaction every codec is fine."
+  }
+}
+
 run "bad_properties_gc" {
   command   = plan
   state_key = "bad"

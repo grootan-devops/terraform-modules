@@ -9,11 +9,11 @@ With only the required inputs you get a guardrail with your KMS key that blocks 
 misconduct) and attacks on the prompt, and a published version of it. No text leaves your Region, no other account can use it, and there are
 no model profiles and no alarms.
 
-> **A guardrail does nothing until a call names it.** Each app must send its ID and version with every model call. To put it on every model call
-> of the account, use [`account-settings/bedrock`](../../account-settings/bedrock).
+> **A guardrail does nothing until a call names it.** Each app must send its ID and version with every model call. To put it on every call of the
+> account through the `bedrock-runtime` endpoint, use [`account-settings/bedrock`](../../account-settings/bedrock). The `bedrock-mantle` endpoint has no guardrails.
 >
-> **You pay for each text that is checked**, for each kind of rule, also when nothing is blocked. AWS lists no
-> price for a guardrail that nobody calls. See [prices](https://aws.amazon.com/bedrock/pricing/).
+> **You pay for each text and image that is checked**, for each kind of rule, also when nothing is blocked. `blocked_words`, `profanity` and
+> `patterns` are free. AWS lists no price for a guardrail that nobody calls. See [prices](https://aws.amazon.com/bedrock/pricing/).
 
 ## At a glance
 
@@ -232,7 +232,8 @@ To use the guardrail from other accounts:
 - The others can use every version. They cannot read the rules: the module does not give `bedrock:GetGuardrail`, because AWS needs only `bedrock:ApplyGuardrail`
   to use or enforce a guardrail.
 - The account of the guardrail must be in that organization. Its own roles need only their IAM policy, not `shared_with`.
-- **A guardrail that AWS Organizations puts on many accounts** must be shared with the whole organization: set only `organization_id`, no `unit_ids`. AWS asks
+- **A guardrail that AWS Organizations puts on many accounts** must be made in the **management account**, once in each Region where it counts: AWS
+  [takes no guardrail of another account](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_bedrock_syntax.html). Share it with the whole organization: set only `organization_id`, no `unit_ids`. AWS asks
   for this; it is not confirmed if units are enough. Use a number as version, not `DRAFT`. Share it **before** you attach the policy of the organization: AWS
   checks only then. If you share it later, attach that policy again. With `STANDARD` the guardrail profiles must be shared too.
 - **With `STANDARD`, the other accounts also need a policy on the guardrail profile of AWS in each Region.** The module writes all of them through the Region of
@@ -325,6 +326,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Harmless texts are blocked | Users complain, alarm `interventions` | Look at the trace of the call. Lower `strength`, or use `detect` for some days |
 | Attacks pass | Tests | Input tags are missing, or the text came from a tool |
 | `terraform destroy` or `guardrail = null` stops with `AccessDeniedException` for `GetGuardrail` | With your own key, AWS takes its right on the key back before the guardrail is fully gone. The provider does not expect it ([issue](https://github.com/hashicorp/terraform-provider-aws/issues/51871)) | Run it again. The guardrail is already deleted, no right is missing |
+| `terraform destroy` or `guardrail = null` fails because the guardrail is enforced | It is in `account-settings/bedrock` or in a policy of the organization | Take it out there first |
 | 21st version | The apply fails with `ServiceQuotaExceededException` | Delete old versions. See [Versions](#versions) |
 | A wrong regular expression | The apply fails with `ValidationException` | Test it first. AWS does not support looking ahead or back; the plan stops for these |
 | Too many calls or too much text | `ThrottlingException`, alarm `throttled` | Ask for more in Service Quotas |
@@ -354,7 +356,8 @@ See [Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#
   organization.
 - `guardrail_policy_json` allows only this guardrail and its key. It has no `*`.
 - **A guardrail does not force itself on anybody.** A role that may call the model can leave it out. Deny calls without it with the condition
-  [`bedrock:GuardrailIdentifier`](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-permissions-id.html), or use `account-settings/bedrock`.
+  [`bedrock:GuardrailIdentifier`](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-permissions-id.html), or use `account-settings/bedrock`. Neither works
+  for the `bedrock-mantle` endpoint, which has no guardrails: also deny `bedrock-mantle:CreateInference`.
 
 ### Encryption
 
@@ -381,7 +384,7 @@ See [Bedrock quotas](https://docs.aws.amazon.com/general/latest/gr/bedrock.html#
 | Public access | Never. `shared_with` only for your organization or its units |
 | High availability | The service runs in several zones by itself. `STANDARD` also uses other Regions |
 | Secrets | None |
-| Cost | You pay for checked text. `off` is not charged. Model profiles show the costs of each app |
+| Cost | You pay for checked text and images. `off`, words and `patterns` are not charged. Model profiles show the costs of each app |
 
 ### Alarms
 

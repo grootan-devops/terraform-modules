@@ -54,7 +54,7 @@ variable "tags" {
 }
 
 variable "scanning" {
-  description = "Which images are scanned for known vulnerabilities. type BASIC is free, ENHANCED uses Amazon Inspector and is paid. scan_on_push are filters for repository names, by default * for all. continuous_scan are filters for repositories that Inspector scans again all the time, only with ENHANCED. Repositories that match no filter are not scanned."
+  description = "Which images are scanned for known vulnerabilities. type BASIC is free, ENHANCED uses Amazon Inspector and is paid. scan_on_push are filters for repository names, by default * for all. * is any text, and a filter without * counts for every name that contains it. continuous_scan are filters for repositories that Inspector scans again all the time, only with ENHANCED. Repositories that match no filter are not scanned."
   type = object({
     type            = optional(string, "BASIC")
     scan_on_push    = optional(set(string), ["*"])
@@ -75,7 +75,7 @@ variable "scanning" {
 
   validation {
     condition     = alltrue([for filter in setunion(var.scanning.scan_on_push, var.scanning.continuous_scan) : can(regex("^[a-z0-9*]([._/a-z0-9*-]*[a-z0-9*])?$", filter)) && length(filter) <= 255])
-    error_message = "scanning filters must be repository names in lowercase, where * is any text."
+    error_message = "scanning filters take at most 255 lowercase letters, digits, . _ / - and *, where * is any text."
   }
 
   validation {

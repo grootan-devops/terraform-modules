@@ -15,7 +15,7 @@ With only the required inputs and one route you get a private API that only your
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each API that must be private or needs WAF, API keys, a cache or checks of requests |
-| Price while idle | None. `cache` by the hour |
+| Price while idle | None. `cache` by the hour, and a private API needs an interface endpoint, by the hour |
 
 ## Connects to
 
@@ -253,8 +253,8 @@ aws apigateway create-api-key --name acme --enabled --query id
 
 ### Plans
 
-REST APIs have no plans. You pay for each million requests and for the data that leaves AWS. Extra cost only comes with `cache`,
-`xray_tracing`, `detailed_metrics`, logs, alarms, `web_acl` and streaming. See [prices](https://aws.amazon.com/api-gateway/pricing/).
+REST APIs have no plans. You pay for each million requests, and for the data that leaves AWS, except with a private API. Extra cost only comes with the interface
+endpoint of a private API, `cache`, `xray_tracing`, `detailed_metrics`, logs, alarms, `web_acl` and streaming. See [prices](https://aws.amazon.com/api-gateway/pricing/).
 
 ### Accounts and Regions
 

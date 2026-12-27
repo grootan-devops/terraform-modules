@@ -172,6 +172,11 @@ run "back_to_aws_key" {
     condition     = jsondecode(aws_cloudwatch_event_archive.this["all"].event_pattern) == { source = [{ exists = true }] }
     error_message = "The archive must take all events when its pattern goes."
   }
+
+  assert {
+    condition     = try(length(aws_cloudwatch_event_bus.this[0].kms_key_identifier), 0) == 0 && try(length(aws_cloudwatch_event_archive.this["all"].kms_key_identifier), 0) == 0
+    error_message = "AWS must take the old key off the bus and the archive."
+  }
 }
 
 run "no_change" {
@@ -184,8 +189,8 @@ run "no_change" {
   }
 
   assert {
-    condition     = aws_cloudwatch_event_bus.this[0].kms_key_identifier == null && aws_cloudwatch_event_archive.this["all"].kms_key_identifier == null
-    error_message = "A second plan must not find the old key on the bus or the archive."
+    condition     = output.bus_arn == run.back_to_aws_key.bus_arn
+    error_message = "A second plan must keep the bus."
   }
 }
 

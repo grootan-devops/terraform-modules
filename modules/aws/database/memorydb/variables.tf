@@ -188,7 +188,7 @@ variable "network_type" {
 }
 
 variable "users" {
-  description = "Users with IAM login, by a label of yours. There are no passwords. access_string: what the user may do, such as \"on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info\"; the README explains it. The name for the login is <cluster name>-<label>, at most 40 characters. At least one user, except with existing_users or open_access."
+  description = "Users with IAM login, by a label of yours. There are no passwords. access_string: what the user may do, such as \"on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info\"; the README explains it. The name for the login is <cluster name>-<label>, at most 40 characters. At least one user, except with existing_users or open_access."
   type = map(object({
     access_string = string
   }))

@@ -24,7 +24,7 @@ module "backup_settings" {
   application     = "platform"
   environment     = "prod"
   name            = "backup"
-  services        = { VirtualMachine = false, "Storage Gateway" = false }
+  services        = { VirtualMachine = false, "Storage Gateway" = false, Timestream = true }
   full_management = { EFS = true }
   organization    = { cross_account_backup = true, delegated_administrator = true, multi_party_approval = true }
 }
@@ -36,5 +36,5 @@ module "backup_settings_spare" {
   application = "platform"
   environment = "prod"
   name        = "backup-spare"
-
+  services    = { Timestream = true }
 }

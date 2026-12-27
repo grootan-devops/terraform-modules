@@ -76,7 +76,7 @@ flowchart LR
 | Files that also exist as objects in S3 | This module |
 | Files only for servers, with very many small changes or renames | [`storage/efs`](../../efs/README.md) |
 | Only a part of the bucket | `prefix`. Take the smallest folder that the app needs |
-| Files in a Lambda function | `access_points`, then `file_system = { arn = module.files.access_point_arns["app"], bucket_arn = ... }` of `compute/lambda` |
+| Files in a Lambda function | `access_points` (`path = "/"` for all files), then `file_system = { arn = module.files.access_point_arns["app"], bucket_arn = ... }` of `compute/lambda` |
 | Files on a server or in a container | `writer_policy_json` or `reader_policy_json` in the role |
 | Clients without a VPC, such as AI agents | `allow_outside_vpc = true` |
 | Fast reads of files that many read again and again | A higher `cache.max_bytes` |
@@ -106,7 +106,7 @@ AWS always asks for IAM rights and TLS; there is no access without a role.
 
 - **`clients` gives rights. It does not lock out the other roles of this account** that have `s3files:ClientMount` in their own policy.
 - **A folder limits only the file system, not S3.** `reader_policy_json` and `writer_policy_json` also allow reading every object below `prefix` directly from the bucket, which makes big reads fast. For a role that may see only one folder, write an own policy with that folder.
-- **A folder that is already in the bucket belongs to root**, so the user of an access point can read it but not write. `uid`, `gid` and `permissions` count only for a new folder. [How to change the owner](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-posix-permissions.html).
+- **A folder that is already in the bucket belongs to root**, and `/` too, so the user of an access point can read it but not write. `uid`, `gid` and `permissions` count only for a new folder. [How to change the owner](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files-posix-permissions.html).
 
 ### Mount it
 
@@ -224,7 +224,7 @@ These cannot be combined: `sync_role.role` and its other two fields; a role in `
 | `ip_type` | Addresses of the entrances: ipv4 (default), ipv6 or dualstack. It must fit the subnets. A change makes the entrances again, and the files cannot be reached for some minutes. | `string` | `"ipv4"` | No |
 | `allow_outside_vpc` | Let clients without a VPC, such as AI agents, connect over the S3 Files Endpoints of AWS on port 443. They still need IAM rights and must run in AWS in the same Region. false (default) refuses this way for everybody. | `bool` | `false` | No |
 | `cache` | What AWS copies to the fast storage, which costs more. Files smaller than max_bytes (131072) are copied, 0 copies none, and bigger ones are read from the bucket. load_on is folder (default, all small files when a folder is opened) or file (only a file that is read). Copies that nobody reads for unused_days (30) go away; the file stays in the bucket. folders sets max_bytes and load_on for up to 9 folders below prefix, such as { "hot/" = { max_bytes = 1048576 } }. | `object({...})` | `{}` | No |
-| `access_points` | Entrances for apps, by a label: each sees only path (default `/<label>`) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755) only when it does not exist: a folder that is already in the bucket keeps its owner, mostly root. Lambda needs an access point. A change makes a new access point and keeps the files. | `map(object({...}))` | `{}` | No |
+| `access_points` | Entrances for apps, by a label: each sees only path (default `/<label>`, and `/` is everything) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755) only when it does not exist: a folder that is already in the bucket keeps its owner, mostly root. Lambda needs an access point. A change makes a new access point and keeps the files. | `map(object({...}))` | `{}` | No |
 | `clients` | Rights for IAM roles in the policy of the file system, by a label: role_arns, write (true), root (false), which may change every file, and access_points, labels of access_points. With access_points the roles are refused at every other entrance. Roles of other accounts need an entry here. **It does not lock out other roles of this account** that have s3files:ClientMount in their own rights: use blocked_role_arns for those. | `map(object({...}))` | `{}` | No |
 | `blocked_role_arns` | IAM roles that may never use the files, also when their own rights allow it. | `list(string)` | `[]` | No |
 | `sync_role` | Role with which AWS copies between the bucket and the file system. The module creates one. role = { arn } uses your own. managed_policy_arns and permissions_boundary_arn are for the created role. Another role makes a new file system. | `object({...})` | `{}` | No |

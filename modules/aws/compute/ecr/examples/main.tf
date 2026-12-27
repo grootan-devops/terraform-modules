@@ -52,7 +52,7 @@ module "docker_hub_login" {
   environment = "prod"
   name        = "docker-hub"
   secret_name = "ecr-pullthroughcache/docker-hub"
-  kms_key_arn = module.kms.arn
+  encryption  = "aws_key"
 }
 
 module "registry" {

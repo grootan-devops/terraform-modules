@@ -133,9 +133,9 @@ module "search" {
   domain_name    = "shop-prod-search"
   engine_version = "3.9"
 
-  data_nodes        = { type = "or2.large.search", count = 3, disk_gib = 200, iops = 3000, mib_per_second = 125 }
+  data_nodes        = { type = "or2.large.search", count = 3, disk_gib = 200, iops = 3000, mib_per_second = 250 }
   master_nodes      = { type = "m7g.large.search", count = 3 }
-  coordinator_nodes = { type = "m7g.large.search", count = 3 }
+  coordinator_nodes = { type = "r7g.large.search", count = 3 }
   warm_nodes        = { type = "ultrawarm1.medium.search", count = 3, cold = true }
   standby           = true
 

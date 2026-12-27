@@ -365,10 +365,10 @@ run "subscribers" {
       OKTA = { principal = "444455556666", external_id = "okta-1", event_classes = ["AUTHENTICATION"], regions = ["us-east-1", "eu-west-1"], version = "2.1" }
       dns  = { principal = "appfabric.amazonaws.com", external_id = "dns-1" }
     }
-    sources = { ROUTE53 = {}, WAF = { regions = ["us-east-1"], version = "1.0" } }
+    sources = { ROUTE53 = {}, S3_DATA = { regions = ["us-east-1"], version = "1.0" } }
     subscribers = {
-      siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "WAF"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
-      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
+      siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "S3_DATA"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
+      web      = { principal = "777788889999", external_id = "web-1", sources = ["S3_DATA"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
       analysts = { principal = "444455556666", external_id = "analysts-1", sources = ["ROUTE53"], access = "query", region = "eu-west-1" }
     }
   }
@@ -379,7 +379,7 @@ run "subscribers" {
   }
 
   assert {
-    condition     = { for source in flatten(aws_securitylake_subscriber.this["siem"].source[*].aws_log_source_resource) : source.source_name => source.source_version } == { ROUTE53 = "2.0", WAF = "1.0" } && { for source in flatten(aws_securitylake_subscriber.this["siem"].source[*].custom_log_source_resource) : source.source_name => source.source_version } == { OKTA = "2.1" }
+    condition     = { for source in flatten(aws_securitylake_subscriber.this["siem"].source[*].aws_log_source_resource) : source.source_name => source.source_version } == { ROUTE53 = "2.0", S3_DATA = "1.0" } && { for source in flatten(aws_securitylake_subscriber.this["siem"].source[*].custom_log_source_resource) : source.source_name => source.source_version } == { OKTA = "2.1" }
     error_message = "The subscriber reads its sources in the version that is collected."
   }
 
@@ -438,10 +438,10 @@ run "own_roles" {
       OKTA = { principal = "444455556666", external_id = "okta-1", event_classes = ["AUTHENTICATION"], regions = ["us-east-1", "eu-west-1"], version = "2.1" }
       dns  = { principal = "appfabric.amazonaws.com", external_id = "dns-1" }
     }
-    sources = { ROUTE53 = {}, WAF = { regions = ["us-east-1"], version = "1.0" } }
+    sources = { ROUTE53 = {}, S3_DATA = { regions = ["us-east-1"], version = "1.0" } }
     subscribers = {
-      siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "WAF"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
-      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
+      siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "S3_DATA"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
+      web      = { principal = "777788889999", external_id = "web-1", sources = ["S3_DATA"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
       analysts = { principal = "444455556666", external_id = "analysts-1", sources = ["ROUTE53"], access = "query", region = "eu-west-1" }
     }
     roles = { metastore = { role = { arn = "arn:aws:iam::111122223333:role/own-metastore" } }, replication = { role = { arn = "arn:aws:iam::111122223333:role/own-replication" } }, crawler = { role = { arn = "arn:aws:iam::111122223333:role/own-crawler" } }, notification = { role = { arn = "arn:aws:iam::111122223333:role/own-notification" } } }
@@ -470,10 +470,10 @@ run "extended_roles" {
       OKTA = { principal = "444455556666", external_id = "okta-1", event_classes = ["AUTHENTICATION"], regions = ["us-east-1", "eu-west-1"], version = "2.1" }
       dns  = { principal = "appfabric.amazonaws.com", external_id = "dns-1" }
     }
-    sources = { ROUTE53 = {}, WAF = { regions = ["us-east-1"], version = "1.0" } }
+    sources = { ROUTE53 = {}, S3_DATA = { regions = ["us-east-1"], version = "1.0" } }
     subscribers = {
-      siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "WAF"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
-      web      = { principal = "777788889999", external_id = "web-1", sources = ["WAF"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
+      siem     = { principal = "777788889999", external_id = "siem-1", sources = ["ROUTE53", "S3_DATA"], custom_sources = ["OKTA"], description = "SIEM", notification = {} }
+      web      = { principal = "777788889999", external_id = "web-1", sources = ["S3_DATA"], notification = { https = { endpoint = "https://siem.example.com/files", method = "PUT" } } }
       analysts = { principal = "444455556666", external_id = "analysts-1", sources = ["ROUTE53"], access = "query", region = "eu-west-1" }
     }
     roles = { metastore = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }, replication = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }, crawler = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }, notification = { managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" } }
@@ -811,6 +811,46 @@ run "wrong_source_version" {
   expect_failures = [var.sources]
 }
 
+run "wrong_waf_version_1" {
+  command = plan
+
+  variables {
+    sources = { WAF = { version = "1.0" } }
+  }
+
+  expect_failures = [var.sources]
+}
+
+run "wrong_eks_version_1" {
+  command = plan
+
+  variables {
+    sources = { EKS_AUDIT = { version = "1.0" } }
+  }
+
+  expect_failures = [var.sources]
+}
+
+run "waf_without_us_east_1" {
+  command = plan
+
+  variables {
+    other_regions = { eu-west-1 = { kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111" } }
+    sources       = { WAF = { regions = ["eu-west-1"] } }
+  }
+
+  expect_failures = [check.waf_of_cloudfront]
+}
+
+run "metastore_reads_encrypted_queues" {
+  command = plan
+
+  assert {
+    condition     = local.metastore_statements.UseKeys.conditions[0].values == ["s3.*.amazonaws.com", "sqs.*.amazonaws.com"] && tolist(local.metastore_statements.UseKeys.resources) == tolist([var.kms_key_arn])
+    error_message = "The metastore role must use the key through S3 and through its queues."
+  }
+}
+
 run "wrong_custom_name" {
   command = plan
 
@@ -1088,10 +1128,10 @@ run "wrong_source_region_without_lake" {
   command = plan
 
   variables {
-    sources = { WAF = { regions = ["eu-west-1"] } }
+    sources = { ROUTE53 = { regions = ["eu-west-1"] } }
   }
 
-  expect_failures = [aws_securitylake_aws_log_source.this["WAF"]]
+  expect_failures = [aws_securitylake_aws_log_source.this["ROUTE53"]]
 }
 
 run "wrong_custom_region_without_lake" {

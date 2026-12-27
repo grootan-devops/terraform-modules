@@ -67,7 +67,7 @@ flowchart LR
 | Shared by users | Yes, one after the other | **No: one MicroVM for each** | As you build it |
 | Runs for | Up to 30 minutes | Up to 8 hours, and sleeps when idle | Without a limit |
 | Who starts it | An event | **Your app, with an API call** | Terraform |
-| Price | For each call | While it runs, less while it sleeps | Each second that it is on |
+| Price | For each call | While it runs, less while it sleeps, and for each start, sleep and wake-up | Each second that it is on |
 | Module | `compute/lambda` | This one | `compute/ec2` |
 
 ### How your app uses it
@@ -88,7 +88,6 @@ vm = client.run_microvm(
     **json.loads(os.environ["MICROVM_RUN_PARAMETERS"]),
     maximumDurationInSeconds=3600,
     idlePolicy={"autoResumeEnabled": True, "maxIdleDurationSeconds": 900, "suspendedDurationSeconds": 1800},
-    runHookPayload="session-4711",
 )
 
 token = client.create_microvm_auth_token(
@@ -104,7 +103,7 @@ client.terminate_microvm(microvmIdentifier=vm["microvmId"])
 | --- | --- |
 | `maximumDurationInSeconds` | Ends the MicroVM for sure, at most 28800 (8 hours). **Always set it**, or a forgotten one goes on costing money |
 | `idlePolicy` | Sleep after so many seconds without a request (at least 60), and end after so many seconds asleep |
-| `runHookPayload` | Values for this one user, up to 4096 characters. Not for secrets: pass the name of a secret |
+| `runHookPayload` | Reaches the app only through the hook `/run`, which this module [cannot set](#what-this-module-cannot-set). Without the hook, send the values of a user with the first request |
 | `imageVersion` | Pins a version. Without it the newest one runs |
 
 - The MicroVM is `PENDING` at first. Wait with `GetMicrovm` until it is `RUNNING` before the first request.
@@ -115,10 +114,10 @@ client.terminate_microvm(microvmIdentifier=vm["microvmId"])
 
 Put a `Dockerfile` and your app in a `.zip`. Lambda runs it, starts your app and takes a picture of the running memory. Each MicroVM starts from that picture.
 
-- **Do not make random values, IDs or keys during the build.** All MicroVMs would share them. Make them when the MicroVM starts.
+- **Do not make random values, IDs or keys during the build.** All MicroVMs would share them. Make them at the first request.
 - Programs must be for ARM processors.
 - A new `code.key` builds a new version, and running MicroVMs keep the old one. A new file under the same key is not noticed.
-- **Build again every month or two.** AWS retires a base image version about 90 days after a newer one comes, and your image then does not start any more. Change `code.key` or `description` to build again.
+- **Build again every month or two.** AWS retires a base image version about 90 days after a newer one comes, and your image then does not start any more. Change `code.key` or `description` to build again. With `base_image.version` raise this number too: 60 days after a newer one AWS builds nothing on it.
 - AWS keeps 50 versions of an image. Delete old ones with `aws lambda-microvms delete-microvm-image-version`.
 
 ### Accounts and Regions
@@ -127,7 +126,7 @@ Put a `Dockerfile` and your app in a `.zip`. Lambda runs it, starts your app and
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
 | Use it from another account | Not with an image policy: AWS has none. Let the other app assume a role of this account that has `runner_policy_json` |
-| Create it in another Region | `providers = { aws = aws.<alias> }`, one call for each Region |
+| Create it in another Region | `providers = { aws = aws.<alias> }`, one call for each Region, with the `.zip` in a bucket of that Region |
 | Copy it to other Regions | Not supported by AWS. Build the image in each Region |
 
 AWS offers MicroVMs in 21 Regions, by its announcements up to November 2026: N. Virginia, Ohio, N. California, Oregon, Canada Central, São Paulo, Ireland, London, Paris, Frankfurt, Stockholm, Spain, Mumbai, Singapore, Sydney, Tokyo, Osaka, Seoul, Hong Kong, Malaysia and Thailand.
@@ -177,7 +176,7 @@ The build role gets `kms:Decrypt` on `code.kms_key_arn` in its own policy. The k
 | Public access | Address on the internet, never without a token. Use the VPC endpoint `lambda-microvm` to reach it privately. |
 | High availability | One MicroVM is one machine in one zone. Start a new one when it fails. The connector needs two zones. |
 | Secrets | None. |
-| Cost | The stored image, and each MicroVM while it runs or sleeps: [prices](https://aws.amazon.com/lambda/pricing/). |
+| Cost | The stored image, each version for at least a week. Each MicroVM while it runs, and more above its 2 GB and 1 vCPU. Its stored state while it sleeps. The data that is read or written at each start, sleep and wake-up, so a very short `maxIdleDurationSeconds` can cost more than it saves. [Prices](https://aws.amazon.com/lambda/pricing/). |
 
 ### If something fails
 
@@ -208,7 +207,7 @@ The build role gets `kms:Decrypt` on `code.kms_key_arn` in its own policy. The k
 It has not run in AWS yet. It needs a `.zip` with a Dockerfile in a bucket of the sandbox account:
 
 ```bash
-terraform test -test-directory=tests/sandbox -var 'sandbox_code_bucket=<bucket>' -var 'sandbox_code_key=<key>'
+terraform test -verbose -test-directory=tests/sandbox -var 'sandbox_code_bucket=<bucket>' -var 'sandbox_code_key=<key>'
 ```
 
 It runs in `us-east-1` and starts no MicroVM. Nothing stays behind.

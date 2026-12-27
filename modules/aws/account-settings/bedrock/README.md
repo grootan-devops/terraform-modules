@@ -1,7 +1,7 @@
 # AWS Bedrock Account Settings Module
 
 Amazon Bedrock settings that exist once for an account, or once for each Region of it: the form and the terms of models, logs of all model
-calls, a guardrail that nobody can skip, and the key of the AgentCore token vault.
+calls, a guardrail for every call through the `bedrock-runtime` endpoint, and the key of the AgentCore token vault.
 
 With only the required inputs it creates nothing in AWS. Each input turns on one setting.
 
@@ -19,7 +19,7 @@ With only the required inputs it creates nothing in AWS. Each input turns on one
 | --- | --- | --- |
 | `invocation_logs.large_data_bucket.name` | `storage/s3/standard` `ready` | Questions and answers that are too big for CloudWatch |
 | `invocation_logs.s3_bucket.name` | `storage/s3/standard` `ready` | All logs in a bucket |
-| `enforced_guardrail.arn` | `ai/bedrock` `arn` | A guardrail that no app can leave out |
+| `enforced_guardrail.arn` | `ai/bedrock` `arn` | A guardrail that no app can leave out on the `bedrock-runtime` endpoint |
 | `enforced_guardrail.version` | `ai/bedrock` `guardrail_version` | Its version |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the logs and the token vault |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
@@ -68,7 +68,7 @@ flowchart LR
 | Claude models older than Opus 4.7 | [`use_case`](#form-for-claude-models), or send the form by hand | None |
 | Models of other providers, without Marketplace rights for every app | [`model_agreements`](#model-terms) | You accept prices. AWS charges for each model call |
 | To see who asked which model what | [`invocation_logs`](#logs-of-model-calls) | CloudWatch Logs or S3 for each GB |
-| One guardrail for every model call | [`enforced_guardrail`](#guardrail-for-every-call) | **Charged** for each model call, by the amount of text and the filters |
+| One guardrail for every call through `bedrock-runtime` | [`enforced_guardrail`](#guardrail-for-every-call) | **Charged** for each model call, by the amount of text and the filters |
 | Your key for the access tokens of AI agents | [`manage_token_vault_key`](#token-vault) | Requests to your key |
 
 ### Where each setting counts
@@ -139,8 +139,10 @@ aws bedrock list-foundation-model-agreement-offers --model-id anthropic.claude-h
 
 - **You often do not need this input.** AWS accepts the public offer by itself at the first call of a model, if the caller has
   `aws-marketplace:Subscribe`, `aws-marketplace:Unsubscribe` and `aws-marketplace:ViewSubscriptions`. With this input only Terraform needs these rights, and no app.
-- **Leaving a model out, or removing it, does not block it.** The next caller with these rights accepts the terms again. To block a model, deny
-  `bedrock:*` on it with a policy: [Block access to a model](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html#model-access-prevent-usage).
+- **Leaving a model out, or removing it, does not block it.** The next caller with these rights accepts the terms again. To block a model, use a policy
+  with **two** statements, one for each endpoint: deny `bedrock:*` on its ARN, and deny `bedrock-mantle:CreateInference`, `bedrock-mantle:CountTokens` and
+  `bedrock-mantle:CreateFineTuningJob` with the condition `bedrock-mantle:Model`. AWS shows both:
+  [Block access to a model](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html#model-access-prevent-usage).
 - The module accepts the public offer, and only if there is exactly one. Accept a private offer in AWS Marketplace before the first call.
 - A new offer of AWS changes nothing in a running agreement, and Terraform does not show it.
 - Terraform waits up to 30 minutes for AWS.
@@ -191,8 +193,11 @@ A type is for all models that have it as input or output. Audio is off in AWS, s
 
 ### Guardrail for every call
 
-`enforced_guardrail` puts one guardrail in front of every model call of the account in this Region. It adds to the guardrail that a caller
-chooses, and to one of the organization: the strictest rule wins.
+`enforced_guardrail` puts one guardrail in front of every call of the account through the `bedrock-runtime` endpoint in this Region. It adds to the
+guardrail that a caller chooses, and to one of the organization: the strictest rule wins.
+
+**It does not check calls through the `bedrock-mantle` endpoint:** AWS [has no guardrails there](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-supported.html), and these calls are not in the
+logs either. Deny `bedrock-mantle:CreateInference` with an SCP or an IAM policy if every call must be checked.
 
 **Before you turn it on:**
 
@@ -283,7 +288,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Private offers, and a choice between offers | Accept them in AWS Marketplace |
 | The guardrail itself, and cost for each app | [`ai/bedrock`](../../ai/bedrock) |
 | A guardrail for all accounts | `BEDROCK_POLICY` in [`organization`](../../organization) |
-| Blocking a model | A policy of your own, or an SCP in [`organization`](../../organization) |
+| Blocking a model | A policy of your own, or an SCP in [`organization`](../../organization), for both endpoints. See [Model terms](#model-terms) |
 
 ### What this module cannot set
 

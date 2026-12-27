@@ -107,6 +107,11 @@ run "aws_key" {
     condition     = length(output.schedule_arns) == 1 && output.id == "ebs-sbx-dev-main"
     error_message = "The group must stay when schedules go and the key changes."
   }
+
+  assert {
+    condition     = try(length(aws_scheduler_schedule.this["queue"].kms_key_arn), 0) == 0
+    error_message = "AWS must take the old key off the schedule."
+  }
 }
 
 run "no_change" {
@@ -118,7 +123,7 @@ run "no_change" {
   }
 
   assert {
-    condition     = aws_scheduler_schedule.this["queue"].kms_key_arn == null
-    error_message = "A second plan must not find the old key."
+    condition     = output.schedule_arns == run.aws_key.schedule_arns
+    error_message = "A second plan must keep the schedule."
   }
 }

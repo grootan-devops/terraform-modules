@@ -1,3 +1,15 @@
+variable "sandbox_database" {
+  type = string
+}
+
+variable "sandbox_table" {
+  type = string
+}
+
+variable "sandbox_column" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

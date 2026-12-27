@@ -1,3 +1,11 @@
+variable "sandbox_region" {
+  type = string
+}
+
+variable "sandbox_account_id" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -16,11 +24,11 @@ run "setup_kms" {
   variables {
     deletion_window_in_days = 7
 
-    service_principals = {
+    key_policy_statements = {
       logs = {
-        service         = "logs.${var.sandbox_region}.amazonaws.com"
-        actions         = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
-        source_accounts = [var.sandbox_account_id]
+        principals = { Service = ["logs.${var.sandbox_region}.amazonaws.com"] }
+        actions    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:GenerateDataKey", "kms:DescribeKey"]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:logs:arn", values = ["arn:aws:logs:${var.sandbox_region}:${var.sandbox_account_id}:*"] }]
       }
     }
   }

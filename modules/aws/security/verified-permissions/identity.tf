@@ -62,4 +62,11 @@ resource "aws_verifiedpermissions_identity_source" "this" {
   }
 
   depends_on = [aws_verifiedpermissions_schema.this]
+
+  lifecycle {
+    precondition {
+      condition     = var.identity_source.cognito == null ? true : split(":", var.identity_source.cognito.user_pool_arn)[4] == data.aws_caller_identity.current.account_id
+      error_message = "identity_source.cognito.user_pool_arn must be a user pool of this account. For another account use oidc with the issuer of the pool."
+    }
+  }
 }

@@ -118,6 +118,11 @@ resource "aws_bedrockagentcore_agent_runtime" "this" {
       condition     = split(":", local.role_arn)[4] == local.account_id
       error_message = "role.arn must be a role of this account, ${local.account_id}. Got ${local.role_arn}."
     }
+
+    precondition {
+      condition     = sum([for name, value in merge(var.environment_variables, local.part_variables) : length(name) + length(value)]) <= 4096
+      error_message = "The runtime takes 4 KB of environment variables: names and values of environment_variables, and the AGENT_ variables of the module for ${join(", ", keys(local.part_variables))}. Use fewer or shorter environment_variables, or fewer mcp_servers, gateways and api_keys."
+    }
   }
 
   depends_on = [module.role]

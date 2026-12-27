@@ -93,7 +93,8 @@ Each rule names **one** source (inbound) or destination (outbound):
 | The other group is | Inbound rule | Outbound rule |
 | --- | --- | --- |
 | In the same VPC | Yes | Yes |
-| In a peered VPC, or in a shared VPC | Yes | Yes |
+| In a peered VPC of the same Region, or in a shared VPC | Yes | Yes |
+| In a peered VPC of another Region | No. Use ranges | No. Use ranges |
 | In a VPC on the same transit gateway | Yes, with security group referencing on the gateway and on both attachments | No. Use ranges |
 
 ### Accounts and Regions
@@ -101,7 +102,7 @@ Each rule names **one** source (inbound) or destination (outbound):
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | Shared VPC: pass `arn` to `security/ram`, only inside the organization. Peered VPC: the other account names it as `<account ID>/sg-...` |
+| Use it from another account | Shared VPC: pass `arn` to `security/ram`, only inside the organization. Peered VPC of the same Region: the other account names it as `<account ID>/sg-...` |
 | Create it in another Region | Pass a provider of that Region |
 | Copy it to other Regions | Not supported by AWS: a group belongs to a VPC. Call the module once for each Region |
 
@@ -110,8 +111,9 @@ the account owns both the group and the VPC, and the VPC is not the default VPC.
 subnet of that VPC.
 
 `vpc_associations` is something else: it lets **your** resources in more VPCs of the same Region use the group. The VPC
-is yours or has subnets shared with you, and is not a default VPC
-([Associate security groups with multiple VPCs](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-assoc.html)).
+is yours or has subnets shared with you, and is not a default VPC. AWS supports it only for
+[some services](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-assoc.html), such as EC2, EKS, EFS and load balancers.
+For others, such as a database or a Lambda function, make a group in their VPC.
 
 ### Argument coverage
 

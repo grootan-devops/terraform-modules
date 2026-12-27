@@ -61,9 +61,9 @@ locals {
       partial_failures = coalesce(source.partial_failures, contains(["sqs", "dynamodb", "kinesis"], source.type))
       start            = contains(["sqs", "mq"], source.type) ? null : coalesce(source.start, "TRIM_HORIZON")
       login            = source.type == "msk" ? coalesce(source.login, "IAM") : contains(["mq", "documentdb"], source.type) ? "BASIC_AUTH" : source.login
-      split_on_error   = contains(["dynamodb", "kinesis"], source.type) ? coalesce(source.split_on_error, true) : null
-      retries          = contains(["dynamodb", "kinesis"], source.type) ? coalesce(source.retries, source.on_failure == null ? -1 : 5) : null
-      max_age_seconds  = contains(["dynamodb", "kinesis"], source.type) ? coalesce(source.max_age_seconds, -1) : null
+      split_on_error   = contains(["dynamodb", "kinesis"], source.type) ? coalesce(source.split_on_error, true) : source.split_on_error
+      retries          = contains(["dynamodb", "kinesis"], source.type) ? coalesce(source.retries, source.on_failure == null ? -1 : 5) : contains(["msk", "kafka"], source.type) && source.pollers != null ? coalesce(source.retries, -1) : null
+      max_age_seconds  = contains(["dynamodb", "kinesis"], source.type) || (contains(["msk", "kafka"], source.type) && source.pollers != null) ? coalesce(source.max_age_seconds, -1) : null
       resource         = coalesce(source.arn, "none")
     })
   }
@@ -78,6 +78,8 @@ locals {
     )
   }
 
+  dead_letter = var.durable == null || var.async == null ? null : var.async.on_failure
+
   function_url_principals = var.function_url == null ? {} : var.function_url.principals
 
   alarm_catalog = {
@@ -85,7 +87,7 @@ locals {
     throttles             = { on = true, metric = "Throttles", statistic = "Sum", threshold = 1, text = "Calls were refused. Raise reserved_concurrency or the quota of the account." }
     duration              = { on = true, metric = "Duration", statistic = "Maximum", threshold = floor(var.timeout * 800), text = "A run comes close to the timeout. Raise timeout or memory_size, or make the code faster." }
     async_dropped         = { on = true, metric = "AsyncEventsDropped", statistic = "Sum", threshold = 1, text = "Events were given up after all retries. Look at async.on_failure." }
-    delivery_failures     = { on = try(var.async.on_failure != null || var.async.on_success != null, false), metric = "DestinationDeliveryFailures", statistic = "Sum", threshold = 1, text = "A result did not reach on_failure or on_success. Check the key and the policy of the target." }
+    delivery_failures     = { on = try(var.async.on_failure != null || var.async.on_success != null, false) || anytrue([for source in values(var.event_sources) : contains(["dynamodb", "kinesis"], source.type) && source.on_failure != null]), metric = var.durable == null ? "DestinationDeliveryFailures" : "DeadLetterErrors", statistic = "Sum", threshold = 1, text = "A result did not reach on_failure or on_success. Check the key and the policy of the target." }
     recursion_stopped     = { on = !var.allow_recursion, metric = "RecursiveInvocationsDropped", statistic = "Sum", threshold = 1, text = "Lambda stopped a loop. The function writes to the source that starts it." }
     iterator_age          = { on = length([for source in values(var.event_sources) : source if contains(["dynamodb", "kinesis", "documentdb"], source.type)]) > 0, metric = "IteratorAge", statistic = "Maximum", threshold = 300000, text = "The function is behind its stream. Look for errors, or raise parallel." }
     concurrency           = { on = coalesce(var.reserved_concurrency, 0) > 0, metric = "ConcurrentExecutions", statistic = "Maximum", threshold = ceil(coalesce(var.reserved_concurrency, 0) * 0.8), text = "Nearly all of reserved_concurrency is in use." }

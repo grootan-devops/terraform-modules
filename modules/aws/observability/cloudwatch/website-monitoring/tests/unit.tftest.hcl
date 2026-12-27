@@ -455,7 +455,7 @@ run "alarm_defaults" {
   }
 
   assert {
-    condition     = local.alarms["home_failing"].threshold == 90 && local.alarms["home_failing"].period == 300 && local.alarms["home_failing"].evaluation_periods == 2 && local.alarms["home_failing"].treat_missing_data == "breaching"
+    condition     = local.alarms["home_failing"].threshold == 90 && local.alarms["home_failing"].period == 300 && local.alarms["home_failing"].evaluation_periods == 2 && local.alarms["home_failing"].treat_missing_data == "breaching" && local.alarms["home_failing"].warm_up_period_duration_in_minutes == 15
     error_message = "A canary that no longer runs must alarm."
   }
 }
@@ -483,7 +483,7 @@ run "alarm_cron" {
   }
 
   assert {
-    condition     = local.alarms["home_failing"].period == 3600 && local.alarms["home_failing"].evaluation_periods == 1 && local.alarms["home_failing"].treat_missing_data == "notBreaching"
+    condition     = local.alarms["home_failing"].period == 3600 && local.alarms["home_failing"].evaluation_periods == 1 && local.alarms["home_failing"].treat_missing_data == "notBreaching" && local.alarms["home_failing"].warm_up_period_duration_in_minutes == null
     error_message = "One failed run alarms."
   }
 }

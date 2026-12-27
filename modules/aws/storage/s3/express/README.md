@@ -159,13 +159,13 @@ A key of `security/kms` needs nothing more in the same account. Apps need `kms:D
 | Backup | **Not supported by AWS**: no versions, and AWS Backup does not take directory buckets. Keep the original somewhere else. |
 | Encryption | Your key by default. `encryption = "aws_key"` uses keys that S3 owns. |
 | Encryption in transit | Always. AWS has no HTTP here. |
-| Logging | No access log. CloudTrail shows sessions and changes; calls for single files are data events, which cost money. |
+| Logging | No access log. CloudTrail shows changes of the bucket. Sessions and calls for files are data events of the type `AWS::S3Express::Object`: turn them on in the trail, they cost money. |
 | Alarms | Off. See [Alarms](#alarms). |
 | IAM | The module makes no role. It gives you the policies. |
 | Public access | Not possible. |
 | High availability | **One zone only.** Copy important files to `storage/s3/standard`. |
 | Secrets | None. |
-| Cost | By GB and by request: [prices](https://aws.amazon.com/s3/pricing/). Unfinished uploads go after 7 days. Files stay until you set `retention`. |
+| Cost | By stored GB, by request, and by each GB written and read: [prices](https://aws.amazon.com/s3/pricing/). Unfinished uploads go after 7 days. Files stay until you set `retention`. |
 
 ### Alarms
 
@@ -232,7 +232,7 @@ These cannot be combined: `encryption = "aws_key"` and `kms_key_arn`; a rule tha
 | What you see | Why | Do |
 | --- | --- | --- |
 | The create fails for the zone | The zone has no Express, or a Local Zone is not open for your account | [The zone](#the-zone) |
-| A destroy fails although the bucket looks empty | Unfinished uploads count too | Wait for the clean-up, or `force_destroy = true` and apply before the destroy |
+| A destroy fails although the bucket looks empty | Unfinished uploads count too | `force_destroy` deletes only files. Wait for the clean-up, or end the uploads with `aws s3api list-multipart-uploads` and `abort-multipart-upload` |
 | `aws s3 sync` fails | It does not work with directory buckets | `aws s3 cp --recursive` |
 | Access denied through an access point | Its limits, its policy or the rights of the role | Compare `prefixes`, `permissions` and `allow` |
 | Access denied right after the create | IAM needs some seconds | Try again |
@@ -243,7 +243,7 @@ Quotas: 10,000 access points in an account and Region, 256 bytes for all `prefix
 
 `tests/sandbox` makes a key and a bucket, then adds rights, an access point with limits, a rule and alarms. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- Pass `-var sandbox_zone_id=<ID of a zone with Express>` and `-var sandbox_principal_arn=<ARN of an IAM role>`.
+- Pass `-var sandbox_express_zone_id=<ID of a zone with Express>` and `-var sandbox_principal_arn=<ARN of an IAM role>`.
 - The key stays in "Pending deletion" for 7 days.
 - It writes no file, so it does not test sessions, the clean-up or a list.
 

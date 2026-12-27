@@ -29,7 +29,7 @@ key and reachable only by HTTPS. Old versions of files stay for 30 days.
 | `replication_sources[*].role_arn` | `storage/s3/standard` `replication_role_arn` | On the target of a copy: who may write |
 | `access_logs.bucket.name` | `storage/s3/standard` `ready` | A log of each request |
 | `backup.plan_id` | `storage/backup` `plan_ids` | Backups that nobody can delete |
-| `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups |
+| `backup.role_arn` | `storage/backup` `role_arn` | The role for these backups. `storage/backup` needs `include_s3 = true` |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed copy |
 
@@ -298,12 +298,14 @@ log_delivery = ["alb", "vpc_flow_logs", "s3_access_logs"]
 | `s3_access_logs` | Access logs of other buckets, same account and Region. Not with `object_lock` | **No** |
 | `cloudtrail` | A trail of one account. An organization trail needs `policy_statements` | Yes |
 | `config` | AWS Config | Yes |
-| `s3_inventory` | `inventories` of other buckets | Yes |
+| `s3_inventory` | `inventories` of other buckets in the same Region | Yes |
 | `nlb`, `vpc_flow_logs`, `waf`, `network_firewall`, `route53_resolver`, `global_accelerator`, `cloudfront` (standard logging v2) | These services. They all send with `delivery.logs.amazonaws.com`, so one of them opens the bucket for all | Yes |
 | `cloudwatch_delivery` | Every other service that sends logs through CloudWatch Logs, such as VPC Lattice | Yes |
 
 - **Give the service `module.<bucket>.ready.name` or `ready.arn`**, not `name` or `arn`. `ready` waits for the policy. Services check
   it when you turn the logs on.
+- **Turning on a VPC flow log can change the policy of the bucket.** AWS writes that it "overwrites any existing policy" when your role may write it, and on another page that it only adds what is missing. We have not
+  tried it. Plan the bucket again afterwards. If the plan shows a change of the policy, apply it.
 - Canaries, Firehose and Athena write with an IAM role and need nothing here.
 - Do not send the access logs of a log bucket to itself: each log makes a new one.
 
@@ -419,7 +421,7 @@ A locked version cannot be changed or deleted before its time is over. Three tra
 
 | You want | Use |
 | --- | --- |
-| Many targets, FIFO queues, or filters on more than the name | `notifications = { eventbridge = true }` and a rule in `integration/eventbridge/rules` |
+| Many targets, FIFO queues, or filters on more than the name | `notifications = { eventbridge = true }` and a rule in `integration/eventbridge/rules`. [Paid](https://aws.amazon.com/eventbridge/pricing/) for each event, also for deletions by `retention` |
 | One queue, topic or function, directly | `queues`, `topics`, `functions`: `arn`, `events`, `prefix`, `suffix` |
 
 - `events` is `["s3:ObjectCreated:*"]` by default.
@@ -450,7 +452,7 @@ Both are off by default. Alarms watch a number, alerts report a single file.
 | `server_errors` | More than this percent of the requests get a 5xx error, for 15 minutes | 5 | Request metrics |
 | `client_errors` | The same with 4xx errors | 25 | Request metrics |
 | `first_byte_latency` | The slowest 1% wait longer than this, in milliseconds | Only with a threshold | Request metrics |
-| `bucket_size` | The bucket is larger than this, in GiB, with old versions. Once a day | Only with a threshold | No |
+| `bucket_size` | The bucket is larger than this, in GiB, with old versions. Once a day | Only with a threshold | No metric, but it counts as 9 alarms |
 | `<label>_replication_failed` | This many files were not copied in 5 minutes | 1 | `metrics` of the replication |
 
 - Request metrics are created only while one of the first three alarms is on.
@@ -561,7 +563,7 @@ A shop with every input of the module. All buckets are created in one apply:
 
 **Before you apply it:** the VPC, the queue, the topic `deleted-files`, the function, the backup plan with its role, the two IAM policies,
 the role in the other account and the organization are placeholders. Object Lock stays on forever, and it keeps each file for 7 days.
-Request metrics, `time_control`, `metrics`, the log group and `transfer_acceleration` cost money.
+Request metrics, `time_control`, `metrics`, the log group, events to EventBridge and `transfer_acceleration` cost money.
 
 These cannot be combined in one bucket:
 
@@ -604,10 +606,10 @@ These cannot be combined in one bucket:
 | `replication_sources` | On the target: label to `{ role_arn }` of the source in another account. | `map(object({...}))` | `{}` | No |
 | `notifications` | `{ eventbridge = false, queues = {}, topics = {}, functions = {} }`, by label `{ arn, events, prefix, suffix }`. See [Notifications](#notifications). | `object({...})` | `{}` | No |
 | `access_logs` | `{ create = false, retention_in_days = 3, bucket = { name, prefix = "s3-access-logs/" } }`. See [Access logs](#access-logs). | `object({...})` | `{}` | No |
-| `inventories` | Lists of all files. Label to `{ enabled = true, prefix, frequency = "Weekly", format = "Parquet", old_versions = true, fields, bucket = { arn, account_id, prefix, kms_key = { arn } } }`. | `map(object({...}))` | `{}` | No |
+| `inventories` | Lists of all files, in a bucket of the same Region. Label to `{ enabled = true, prefix, frequency = "Weekly", format = "Parquet", old_versions = true, fields, bucket = { arn, account_id, prefix, kms_key = { arn } } }`. | `map(object({...}))` | `{}` | No |
 | `transfer_acceleration` | Faster uploads from far away, over another address. Paid for each GB. | `bool` | `false` | No |
 | `abac` | Use tags of the bucket in IAM policies. Terraform then needs `s3:TagResource`, `s3:UntagResource` and `s3:ListTagsForResource`. | `bool` | `false` | No |
-| `backup` | `{ plan_id, role_arn }` of an existing plan. Turns on EventBridge, because continuous backups stop without it. | `object({...})` | `null` | No |
+| `backup` | `{ plan_id, role_arn }` of an existing plan. Turns on EventBridge, because continuous backups stop without it. It is [paid](https://aws.amazon.com/eventbridge/pricing/) for each event. | `object({...})` | `null` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. See [Alarms and alerts](#alarms-and-alerts). | `object({...})` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events = ["replication_failed"], enabled = true }`. | `map(object({...}))` | `{}` | No |
 

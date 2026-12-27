@@ -13,7 +13,7 @@ it. No other account can.
 | --- | --- |
 | Layer | `app` |
 | Create it | One for the tools that several agents of an environment share |
-| Price while idle | None. You pay for each call |
+| Price while idle | None. You pay for each call. Only `resource_configuration_arn` and the tool index of `mcp.tool_search` cost money all the time |
 
 ## Connects to
 
@@ -113,7 +113,7 @@ tool name, so keep labels short. Each target has exactly one of these:
 | --- | --- | --- |
 | `lambda` | `arn`, and `tools` or `s3` | `role` |
 | `openapi` | `schema` or `s3` | `role`, `api_key`, `oauth`, `none` |
-| `smithy`, for AWS services | `schema` or `s3`, and `actions` with `resources`: what the role may do | `role`, `oauth` |
+| `smithy`, for AWS services with the protocol REST-JSON | `schema` or `s3`, and `actions` with `resources`: what the role may do | `role`, `oauth` |
 | `api_gateway`, a REST API of this account and Region with a public endpoint | `rest_api_id`, `stage`, `methods` (path to methods, `/items/*` is allowed), `tool_names` for methods without an `operationId` | `role`, `api_key`, `none` |
 | `mcp_server` | `url`, `live_list`, `tool_schema` or `s3` | `role`, `api_key`, `oauth`, `none` |
 | `knowledge_base`, only the type `managed` of [`ai/knowledge-base`](../../knowledge-base/README.md) | `arn`, `description`, `results`, `rerank`, `user_context`, `agentic` | `role` |
@@ -125,6 +125,10 @@ tool name, so keep labels short. Each target has exactly one of these:
   `description`, `properties`, `required` and `items`. Others, such as `enum`, are refused at plan: write them into the description.
   How the function gets the name of the tool:
   [Lambda targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-lambda.html).
+- `smithy`: AWS has the [models](https://github.com/aws/api-models-aws) of its services. AWS supports only `restJson1`, such as EventBridge Scheduler or
+  Lambda, and not JSON-RPC, Query or XML, such as SQS, EC2 or S3. **Each tool also gets the input `Endpoint`: a caller can send the request,
+  signed with the role of the gateway, to any address.** Forbid it with a policy, as `no_other_address` in the complete example. It works only
+  with `policy_mode = "ENFORCE"`.
 - `knowledge_base.agentic = {}` adds a second tool that searches in several steps and writes an answer. **It uses a model and costs money
   for each call.** `user_context = true` lets the app say who the user is, for documents with access rules. Your app must send it, not
   the model. AWS shows this only for the simple search; for `agentic` it is not confirmed.
@@ -134,7 +138,8 @@ tool name, so keep labels short. Each target has exactly one of these:
 - `forward` passes on headers and query parameters, at most 10 of each. Pass on only what the target needs.
 - `private_network` reaches an `openapi` or `mcp_server` target in your VPC, over VPC Lattice: `vpc_id`, `subnet_ids`,
   `security_group_ids`, or `resource_configuration_arn` of your own Lattice resource. AWS makes network interfaces, and you pay for
-  the data. The certificate must be a public one.
+  the data. With `resource_configuration_arn` you also pay for each hour, also without calls
+  ([prices](https://aws.amazon.com/vpc/lattice/pricing/)). The certificate must be a public one.
 
 ### Logins
 
@@ -149,6 +154,7 @@ tool name, so keep labels short. Each target has exactly one of these:
 
 `grant` is `client_credentials` (the gateway itself), `authorization_code` (each user agrees in the browser, with `return_url`) or
 `token_exchange` (a new token for the user who called; it needs `token_exchange` in `oauth_clients` and `authorizer = "jwt"`).
+For the list of tools of an `mcp_server` AWS then uses a token of the client itself. If your identity provider gives none, set `live_list = true`.
 
 **Secrets.** `api_keys` and `oauth_clients` take only the ARN of a secret in Secrets Manager. The value never goes through Terraform.
 
@@ -188,7 +194,8 @@ A gateway with `protocol = "http"` is something else: apps call the agents by it
 ### Policies
 
 A policy is a text in [Cedar](https://docs.cedarpolicy.com). Write one `permit` or `forbid` in each entry. `{gateway_arn}` in the text
-becomes the ARN of this gateway. Do not use the output `arn` of the module for this.
+becomes the ARN of this gateway. Do not use the output `arn` of the module for this. AWS wants each name once in an account, so the
+name in AWS is `<gateway>_<label>` with every `-` as `_`, or `<label>_<hash>` when that is longer than 48 characters.
 
 | Part | Write |
 | --- | --- |
@@ -196,7 +203,7 @@ becomes the ARN of this gateway. Do not use the output `arn` of the module for t
 | Only one role | `principal == AgentCore::IamEntity::"arn:aws:sts::111122223333:assumed-role/<role name>"`. **Not the ARN of the role itself**: that never fits |
 | Which tool | `action == AgentCore::Action::"orders___get_order"`, or all tools of a target with `action in AgentCore::Action::"orders"`. With `protocol = "http"`: `"<target>___POST:/invocations"` |
 | Where | `resource == AgentCore::Gateway::"{gateway_arn}"`. AWS wants it for a single tool or target |
-| Values | `when { context.input.amount <= 100 }` |
+| Values | `when { context.input.amount <= 100 }` for the type `integer`. For `number`: `when { context.input.amount.lessThanOrEqual(decimal("100.0")) }` |
 
 **First look, then enforce.** With `ENFORCE` everything is blocked that no policy permits. A `forbid` always wins.
 
@@ -273,12 +280,13 @@ For an own `role`. The trust policy allows `bedrock-agentcore.amazonaws.com`, wi
 | Runtimes | `bedrock-agentcore:InvokeAgentRuntime` on the runtime and its endpoint |
 | Knowledge bases | `bedrock:GetKnowledgeBase`, `bedrock:Retrieve`; `bedrock:AgenticRetrieveStream` on `*` with `agentic` |
 | Web search | `bedrock-agentcore:InvokeWebSearch` on `arn:aws:bedrock-agentcore:<region>:aws:tool/web-search.v1`, and `InvokeGateway` on the gateway |
-| Logins | `bedrock-agentcore:GetWorkloadAccessToken`, `GetResourceApiKey` or `GetResourceOauth2Token`, `secretsmanager:GetSecretValue`, and `kms:Decrypt` on the key of the secret |
+| Logins | `bedrock-agentcore:GetWorkloadAccessToken`, `GetResourceApiKey` or `GetResourceOauth2Token`, `secretsmanager:GetSecretValue`, and `kms:Decrypt` on the key of the secret. With `actor_token = "AWS_IAM_ID_TOKEN_JWT"` also `sts:GetWebIdentityToken` on `*` |
 | Files in S3 | `s3:GetObject`, and `kms:Decrypt` on the key of the bucket |
 
 The role of the module has exactly these, only for what you use. The right on its own policy engine is always there: added together with
-the first policy, it would come too late and AWS would refuse the engine. `bedrock:AgenticRetrieveStream` needs `*`, because AWS has no
-resource for it.
+the first policy, it would come too late and AWS would refuse the engine. `bedrock:AgenticRetrieveStream` and `sts:GetWebIdentityToken` need `*`,
+because AWS has no resource for them. The second works only when the account allows signed tokens for other systems:
+`outbound_federation_enabled` in [`account-settings/iam`](../../../account-settings/iam/README.md).
 
 ### Accounts and Regions
 
@@ -291,7 +299,8 @@ resource for it.
 
 - Agents can call a gateway in another Region.
 - `web_search` exists in Tokyo, Singapore, Sydney, Frankfurt, Ireland, Northern Virginia, Ohio, Oregon and GovCloud West (2026-12-25).
-  Elsewhere the plan fails.
+  `mcp.tool_search` exists in every Region with gateways, but not in Northern California, Malaysia, Thailand, GovCloud West and China
+  (2026-12-27). In another Region the plan fails.
 - API Gateway, knowledge base and saved logins must be in the account and Region of the gateway.
 
 ### Argument coverage
@@ -388,7 +397,7 @@ The Terraform provider has no argument for these (checked with 6.75.0 on 2026-12
 | Public access | Never without a login. No other account by default |
 | High availability | A Regional service, managed by AWS |
 | Secrets | Only ARNs of your secrets |
-| Cost | You pay for calls, also for tool lists. Extra: `mcp.tool_search` for each tool and search, `web_search`, `agentic`, the policy checks, logs and traces. No fixed price. See [prices](https://aws.amazon.com/bedrock/agentcore/pricing/) |
+| Cost | You pay for calls, also for tool lists. Extra: `mcp.tool_search` for each tool and search, `web_search`, `agentic`, the policy checks, logs and traces. A fixed price only for `mcp.tool_search`, by month and tool, and for `resource_configuration_arn`, by hour. See [prices](https://aws.amazon.com/bedrock/agentcore/pricing/) |
 
 ### Alarms
 
@@ -403,8 +412,9 @@ Off by default. With `create = true` the first two exist.
 | `denied` | Calls that no policy permits, also in `LOG_ONLY`. Needs `policies` | Only with a value in `thresholds` |
 
 AWS does not say which dimensions come together, so the alarms ask with Metrics Insights for the ARN of the gateway or the ID of the
-policy engine. AWS shows the ARN in an example. The ID of the policy engine is not confirmed, and also not if `denied` counts tools that
-a policy only hides from a list: look at this alarm once after the first calls.
+policy engine. If one metric comes with several sets of dimensions, a request counts more than once. AWS shows the ARN in an example. For
+`denied` it documents the dimension `PolicyEngine`, but not if the value is the ID. It lists calls and lists of tools for it, so tools
+that a policy only hides from a list probably count too. Look at the alarms once after the first calls.
 
 ## Requirements & Providers
 
@@ -444,7 +454,7 @@ The role that runs Terraform needs the `bedrock-agentcore:` actions for gateways
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-1. `tools` is an MCP gateway with every kind of target, both kinds of saved login, two policies in `LOG_ONLY`, limits, interceptors, a
+1. `tools` is an MCP gateway with every kind of target, both kinds of saved login, three policies in `LOG_ONLY`, limits, interceptors, a
    log, traces and alarms.
 2. `support_agent_role` and `partner_agent_role` may call it, from this and from another account.
 3. `agents` is a second gateway with `protocol = "http"`. Users log in with a token, and one request in ten goes to the new agent.
@@ -543,8 +553,8 @@ policy of a role has at most 10,240 characters: with very many targets use an ow
 ### Sandbox test
 
 `tests/sandbox` creates a gateway with the key of AWS, then one with your key, a web search, an API with a saved key, an OAuth client, a
-policy, a rate limit, sharing, a log and alarms. It then enforces another policy and takes away the rest. A third gateway is replaced
-together with its rate limit. How to run it:
+policy, a rate limit, sharing, a log and alarms. It then enforces another policy, makes another gateway with a policy of the same
+label, and takes away the rest. The last gateway is replaced together with its rate limit. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It uses `us-east-1`. A helper makes a KMS key, two secrets with a value that opens nothing, and a role.

@@ -59,6 +59,14 @@ locals {
   bucket_name_arns = { for region in local.all_regions : region => "arn:${data.aws_partition.current.partition}:s3:::aws-security-data-lake-${region}-*" }
   own_account      = [{ test = "StringEquals", variable = "s3:ResourceAccount", values = [data.aws_caller_identity.current.account_id] }]
 
+  metastore_statements = {
+    UseKeys = {
+      actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources  = values(local.customer_keys)
+      conditions = [{ test = "StringLike", variable = "kms:ViaService", values = [for service in ["s3", "sqs"] : "${service}.*.${data.aws_partition.current.dns_suffix}"] }]
+    }
+  }
+
   replication_statements = merge(
     {
       ReadSource = {

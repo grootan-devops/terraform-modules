@@ -1,5 +1,6 @@
 locals {
   rendered_name = "${var.application}-${var.environment}-${var.name}"
+  detector_name = "${local.rendered_name}-anomaly"
 
   governance_tags = {
     Application = var.application
@@ -79,7 +80,9 @@ locals {
     {
       for key, filter in var.metric_filters : "${key}_count" => {
         problem    = "Metric filter ${key} of ${var.log_group_name} counted too much in 5 minutes. Search the log group with the pattern of the filter."
-        query      = "SELECT SUM(\"${filter.metric_name}\") FROM \"${coalesce(filter.metric_namespace, local.rendered_name)}\""
+        namespace  = coalesce(filter.metric_namespace, local.rendered_name)
+        metric     = filter.metric_name
+        dimensions = {}
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = null
         period     = 300
@@ -103,7 +106,9 @@ locals {
     {
       for key in var.anomaly_detector.create ? ["anomalies"] : [] : key => {
         problem    = "The anomaly detector found unusual lines of high priority in ${var.log_group_name}. Open Log Anomalies in CloudWatch."
-        query      = "SELECT SUM(AnomalyCount) FROM \"AWS/Logs\" WHERE LogAnomalyDetector = '${local.rendered_name}-anomaly' AND LogAnomalyPriority = 'HIGH'"
+        namespace  = "AWS/Logs"
+        metric     = "AnomalyCount"
+        dimensions = { LogAnomalyDetector = local.detector_name, LogAnomalyPriority = "HIGH" }
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = 1
         period     = 300
@@ -115,7 +120,9 @@ locals {
     {
       incoming_bytes = {
         problem    = "${var.log_group_name} gets more bytes in an hour than expected, and AWS charges for each GB. Look for a debug setting or a loop."
-        query      = "SELECT SUM(IncomingBytes) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        namespace  = "AWS/Logs"
+        metric     = "IncomingBytes"
+        dimensions = { LogGroupName = var.log_group_name }
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = null
         period     = 3600
@@ -125,7 +132,9 @@ locals {
       }
       emf_parsing_errors = {
         problem    = "${var.log_group_name} gets metrics inside log lines that CloudWatch cannot read, so these metrics are missing. Compare a line with the embedded metric format."
-        query      = "SELECT SUM(EMFParsingErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        namespace  = "AWS/Logs"
+        metric     = "EMFParsingErrors"
+        dimensions = { LogGroupName = var.log_group_name }
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = null
         period     = 300
@@ -135,7 +144,9 @@ locals {
       }
       emf_validation_errors = {
         problem    = "${var.log_group_name} gets metrics inside log lines with wrong names, units or too many dimensions, so these metrics are missing. Compare a line with the embedded metric format."
-        query      = "SELECT SUM(EMFValidationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        namespace  = "AWS/Logs"
+        metric     = "EMFValidationErrors"
+        dimensions = { LogGroupName = var.log_group_name }
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = null
         period     = 300
@@ -145,7 +156,9 @@ locals {
       }
       incoming_events = {
         problem    = "${var.log_group_name} gets fewer log lines in an hour than expected. Check that the app runs and may write logs."
-        query      = "SELECT SUM(IncomingLogEvents) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        namespace  = "AWS/Logs"
+        metric     = "IncomingLogEvents"
+        dimensions = { LogGroupName = var.log_group_name }
         operator   = "LessThanThreshold"
         threshold  = null
         period     = 3600
@@ -164,7 +177,12 @@ locals {
       evaluation_periods  = alarm.periods
       datapoints_to_alarm = alarm.datapoints
       treat_missing_data  = alarm.missing
-      metric_queries      = { q1 = { expression = alarm.query, period = alarm.period, return_data = true } }
+      namespace           = lookup(alarm, "namespace", null)
+      metric_name         = lookup(alarm, "metric", null)
+      dimensions          = lookup(alarm, "dimensions", {})
+      statistic           = contains(keys(alarm), "query") ? null : "Sum"
+      period              = contains(keys(alarm), "query") ? null : alarm.period
+      metric_queries      = { for id in contains(keys(alarm), "query") ? ["q1"] : [] : id => { expression = alarm.query, period = alarm.period, return_data = true } }
     } if var.alarms.create && !contains(var.alarms.disabled, key) && (alarm.threshold != null || contains(keys(var.alarms.thresholds), key))
   }
 }

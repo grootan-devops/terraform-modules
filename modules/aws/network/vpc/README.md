@@ -13,7 +13,7 @@ of a private tier until you turn on [NAT](#nat-and-fixed-addresses).
 | --- | --- |
 | Layer | `network` |
 | Create it | Once for each environment. Lower environments may share one, and preprod and prod may share another. Never lower with higher |
-| Price while idle | `nat`, for each zone and address. All else is free |
+| Price while idle | `nat`, for each zone and address, and `encryption_control`. All else is free |
 
 ## Connects to
 
@@ -429,7 +429,7 @@ These cannot be combined, so the example shows only one of them:
 | `kms_key_arn` | Key for the flow log group. Needed unless `encryption = "aws_key"` or `flow_logs.cloudwatch.enabled = false`. | `string` | `null` | No |
 | `encryption` | `customer_key` uses `kms_key_arn`, `aws_key` uses a key that AWS owns. There is no `off`: CloudWatch Logs always encrypts. | `string` | `"customer_key"` | No |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
-| `secondary_cidr_blocks` | More IPv4 ranges, /16 to /28. | `list(string)` | `[]` | No |
+| `secondary_cidr_blocks` | More IPv4 ranges, /16 to /28. AWS refuses `172.31.0.0/16`, and `10.0.0.0/16` next to a `cidr_block` in `10.0.0.0/15`. | `list(string)` | `[]` | No |
 | `ipam` | `pool_id` for `cidr_block`, `secondary_pool_id` for the extra ranges. | `object({...})` | `null` | No |
 | `ipv6` | `enabled` (`false`), `ipam_pool_id` and `cidr_block` for an own range, `egress_only_gateway` (`true`). | `object({...})` | `{}` | No |
 | `nat` | `mode` (`none`), `elastic_ips_per_zone` (`1`), `allocation_ids`, `zone`, `public_tier`. See [NAT](#nat-and-fixed-addresses). | `object({...})` | `{}` | No |
@@ -472,7 +472,7 @@ routes, network ACLs and endpoints exist, so that a server does not start withou
 | `nat` | Each hour **for each zone**, also without traffic, and each GB. Three zones cost three times as much as `single_zone` |
 | Elastic IPs | Each hour for each address, in use or not |
 | Flow logs | Each GB that is written, and its storage. `REJECT` only, or S3, costs less |
-| `encryption_control` | Each hour for the VPC, also in `monitor` |
+| `encryption_control` | Each hour for a VPC with network interfaces, also in `monitor` |
 | `alarms` | Each alarm. `nat_packet_drops` counts as three |
 
 Prices: [VPC](https://aws.amazon.com/vpc/pricing/), [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/).
@@ -519,7 +519,8 @@ one zone. It checks that the VPC, the first subnet and the address stay. How to 
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Give two zones of your Region: `-var sandbox_zone_a=us-east-1a -var sandbox_zone_b=us-east-1b`. Both must support a
-  regional NAT gateway.
+  regional NAT gateway, and the Region must have S3 Express One Zone.
+- It costs money while it runs: NAT gateways, public addresses and encryption controls.
 - It works only in the normal `aws` partition, not in China or GovCloud.
 - Not covered: IPAM, S3 and Firehose destinations, own addresses and `enforce`.
 - The KMS key stays in "Pending deletion" for 7 days.

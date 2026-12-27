@@ -223,6 +223,19 @@ run "link_every_field" {
   }
 }
 
+run "link_filters_for_all" {
+  command = plan
+
+  variables {
+    links = { m = { sink_arn = "arn:aws:oam:eu-west-1:999988887777:sink/0123abcd-1234-5678-90ab-cdef01234567", log_group_filter = "*", metric_filter = "*" } }
+  }
+
+  assert {
+    condition     = aws_oam_link.this["m"].link_configuration[0].log_group_configuration[0].filter == "*" && aws_oam_link.this["m"].link_configuration[0].metric_configuration[0].filter == "*"
+    error_message = "AWS removes a filter only with *, so * must reach the link."
+  }
+}
+
 run "link_only_metric_filter" {
   command = plan
 
@@ -338,7 +351,7 @@ run "rejects_tag_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]

@@ -32,7 +32,7 @@ With only the required inputs you get a private cluster with deletion protection
 | `apps[*].target_role_arn` | `security/iam/role` `arn` | A role of another account |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts secrets, logs and the disks of nodes |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
-| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a problem with nodes or versions |
+| `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed update of the cluster |
 
 ## Used by
 
@@ -126,7 +126,7 @@ This module makes AWS resources and nothing inside Kubernetes. Install these you
 | `efs` | Off | Only `file_system_arns` |
 | `fsx` | Off | Only `file_system_arns`: find and grow. To let pods make new ones add `AmazonFSxFullAccess` with `managed_policy_arns` |
 | `private_ca` | Off | Only `certificate_authority_arns`. Needs `cert_manager` |
-| `cloudwatch` | Off | Sends metrics, logs and traces. **Costs by data** |
+| `cloudwatch` | Off | Sends metrics, logs and traces. **Costs by data**, and its log groups have no end date: set one by hand |
 | `network_flow_monitor` | Off | Sends its data |
 | `secrets_store` | Off | None. Each app reads only its `secret_arns` and `parameter_arns` |
 | `adot` | Off | Only what you give it with `service_accounts` and `managed_policy_arns`. Needs `cert_manager` |
@@ -182,7 +182,10 @@ Pods with this service account get the role, and no other pod does. Pod Identity
 | Another size of server later | One entry in `instance_types`: the nodes change step by step |
 | Cheap nodes | `spot = true` with several types of the same size |
 | GPU nodes | `ami_type = "AL2023_x86_64_NVIDIA"` and a GPU type |
-| Bottlerocket or Windows | `ami_type`, such as `BOTTLEROCKET_ARM_64` or `WINDOWS_CORE_2025_x86_64` |
+| Bottlerocket | `ami_type`, such as `BOTTLEROCKET_ARM_64` |
+| Windows | `ami_type`, such as `WINDOWS_CORE_2025_x86_64`, one more group with Linux, and `addons = { vpc_cni = { configuration = jsonencode({ enableWindowsIpam = "true" }) } }`, or the pods get no address |
+| A script on each node | `user_data`: MIME multi-part text for Amazon Linux, TOML for Bottlerocket. EKS refuses a plain script |
+| New nodes that start faster | `warm_pool`, not with `spot` or `image_id`. With Bottlerocket no `HIBERNATED` and no `reuse`. Not confirmed: that `HIBERNATED` really keeps the memory, because the template has no setting for it |
 | Always the newest patches | `newest_image = true`. Each new image replaces the nodes step by step at the next apply |
 | Only some pods on them | `labels` and `taints` |
 | Apps with disks | One group for each zone, with one subnet each, because a disk cannot change its zone |
@@ -284,11 +287,14 @@ Without `events` you get the two that failed.
 | Taking away `event_ttl`, `node_ports`, `finished_pods` or `pack_nodes` of `control_plane` | **Nothing changes in AWS.** Write the value that you want in its place |
 | `kubernetes_version` | The control plane first, then the network add-ons, the nodes and the other add-ons. One version at a time |
 | One entry in `instance_types`, `disk`, `metadata`, `user_data` | New nodes step by step |
+| Setting or taking away `image_id` of a group | The update fails. **Add a new group first, move the pods, then remove the old one** |
 | `ami_type`, `spot`, `subnet_ids`, or a change of several `instance_types` of a group | AWS deletes the group and makes it again. **Add a new group first, move the pods, then remove the old one** |
 | Removing a group | Its pods move to other nodes if there is room |
 | Removing an add-on | Its software and its role go. Pods that use it stop working |
 
-- `desired_size` counts only at the start, because the autoscaler changes it.
+- `desired_size` counts only at the start, because the autoscaler changes it. So a `min_size` above the number of nodes that run now fails, see
+  [below](#if-something-fails).
+- To go back from a higher `control_plane.tier` to `standard`, first apply `finished_pods = 12500`, if you had changed it.
 - **At the end of the standard support** AWS upgrades the cluster by itself, and then the plan stops until you raise `kubernetes_version` too. Look at the [calendar](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html).
 - Before an upgrade look at the upgrade insights of the cluster in the EKS console.
 - **Do not set `depends_on` on the module.** Terraform would read versions and zones only during the apply.
@@ -299,6 +305,7 @@ Without `events` you get the two that failed.
 | You see | Reason | Do |
 | --- | --- | --- |
 | `NodeCreationFailure: Instances failed to join` | The nodes cannot reach the API or the images | A NAT gateway, or the endpoints `ec2`, `ecr.api`, `ecr.dkr`, `s3`, `sts`, `eks`, `eks-auth` |
+| `Minimum capacity 3 can't be greater than desired size 2` | `min_size` is above the number of nodes that run now | First `aws eks update-nodegroup-config --cluster-name <id> --nodegroup-name <name> --scaling-config desiredSize=3`, then apply |
 | Nodes end at once with `Client.InternalError` | The key does not allow the Auto Scaling role | [Key policy](#key-policy) |
 | An add-on stays `DEGRADED` | No node has room for it, or a taint keeps it away | One group without taints |
 | `kubectl` times out | You are not in the network | `api.from_cidrs` |

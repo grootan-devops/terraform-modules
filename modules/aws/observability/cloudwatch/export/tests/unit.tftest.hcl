@@ -111,8 +111,8 @@ run "everything" {
   }
 
   assert {
-    condition     = length(aws_cloudwatch_log_delivery.this) == 4 && aws_cloudwatch_log_delivery.this["cdn-search"].delivery_source_name == "shop-dev-web-cdn" && aws_cloudwatch_log_delivery.this["kb-traces"].delivery_source_name == "shop-dev-web-kb-traces"
-    error_message = "Each delivery must read its source."
+    condition     = length(aws_cloudwatch_log_delivery.this) == 4
+    error_message = "Each entry must make a delivery."
   }
 
   assert {
@@ -188,6 +188,33 @@ run "applied" {
   assert {
     condition     = length(output.log_source_arns) == 2 && output.log_source_names["cdn"] == "shop-dev-web-cdn" && output.log_delivery_ids["cdn-search"] == "mocked" && output.log_delivery_arns["cdn-search"] == "arn:aws:logs:us-east-1:111122223333:delivery:mocked" && output.log_source_arns["cdn"] == "arn:aws:logs:us-east-1:111122223333:delivery-source:mocked"
     error_message = "Outputs must describe what exists."
+  }
+}
+
+run "new_source_makes_new_delivery" {
+  state_key = "new_source"
+  command   = apply
+
+  variables {
+    log_sources = {
+      cdn = { resource_arn = "arn:aws:cloudfront::111122223333:distribution/E1A2B3C4D5E6F7", log_type = "ACCESS_LOGS" }
+      kb  = { resource_arn = "arn:aws:bedrock:us-east-1:111122223333:knowledge-base/KB12345678", log_type = "APPLICATION_LOGS" }
+    }
+    log_destinations = { search = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/shop/cdn" } }
+    log_deliveries = {
+      one = { source = "cdn", destination = "search" }
+      two = { source = "kb", destination = "search" }
+    }
+  }
+
+  override_resource {
+    target = aws_cloudwatch_log_delivery_source.this["cdn"]
+    values = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-source:from-the-arn" }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_delivery.this["one"].delivery_source_name == "from-the-arn" && aws_cloudwatch_log_delivery.this["two"].delivery_source_name == "mocked"
+    error_message = "The name must come from the ARN, which is new when AWS makes a new source, or AWS refuses to delete the old one."
   }
 }
 
@@ -438,6 +465,26 @@ run "rejects_output_format" {
 
   variables {
     log_destinations = { "a" = { arn = "arn:aws:s3:::shop-logs", output_format = "csv" } }
+  }
+
+  expect_failures = [var.log_destinations]
+}
+
+run "rejects_parquet_for_log_group" {
+  command = plan
+
+  variables {
+    log_destinations = { "a" = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/shop/cdn", output_format = "parquet" } }
+  }
+
+  expect_failures = [var.log_destinations]
+}
+
+run "rejects_parquet_for_firehose" {
+  command = plan
+
+  variables {
+    log_destinations = { "a" = { arn = "arn:aws:firehose:us-east-1:111122223333:deliverystream/shop-logs", output_format = "parquet" } }
   }
 
   expect_failures = [var.log_destinations]

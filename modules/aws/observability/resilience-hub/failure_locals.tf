@@ -51,6 +51,7 @@ locals {
       }
       cut-endpoints = {
         id         = "aws:network:disrupt-vpc-endpoint"
+        filters    = { "ServiceRegion" = [item.ready_made.region] }
         parameters = { duration = "PT${item.ready_made.minutes}M" }
       }
       pause-bucket-replication = {

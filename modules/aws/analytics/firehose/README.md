@@ -130,7 +130,7 @@ flowchart LR
 | `splunk` | 60 s, 5 MB | 0 to 60 s, 1 to 5 MB |
 
 - `partition_by` and `format` need 64 MB or more, and `partition_by` 60 s or more.
-- **AWS counts each record of an app as at least 5 KB.** Many tiny records cost much more than their size: put several into one record where the destination allows it.
+- **AWS counts each record of an app as at least 5 KB**, for all destinations but `iceberg`. Many tiny records cost much more than their size: put several into one record where the destination allows it.
 - No fixed price, except the network interfaces of `vpc`, which cost money per hour and zone.
 
 ### After the first apply
@@ -138,6 +138,8 @@ flowchart LR
 - **OpenSearch domain with fine-grained access:** map `role_arn` to a role of OpenSearch that may write the index. Until then `opensearch_refused` fires.
 - **OpenSearch Serverless:** add `role_arn` to the data access policy of the collection.
 - **Private MSK cluster:** turn on multi-VPC connectivity with IAM, and let `firehose.amazonaws.com` call `kafka:CreateVpcConnection` in the policy of the cluster.
+- **MSK cluster of another account:** its policy must also allow `role_arn`: `kafka:GetBootstrapBrokers`, `kafka:DescribeCluster`, `kafka:DescribeClusterV2` and `kafka-cluster:Connect` on the cluster,
+  `kafka-cluster:DescribeTopic`, `kafka-cluster:DescribeTopicDynamicConfiguration` and `kafka-cluster:ReadData` on the topic, and `kafka-cluster:DescribeGroup` on the groups. AWS supports it only for provisioned clusters.
 
 ### Accounts and Regions
 
@@ -205,7 +207,7 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Public access | None: every sender needs IAM rights. |
 | High availability | Managed by AWS over several zones. For `vpc` give a subnet in more than one zone. |
 | Secrets | Only the ARN. |
-| Cost | By GB, with at least 5 KB for each record, more for `format`, `partition_by`, `unzip_logs` and `vpc`: [prices](https://aws.amazon.com/firehose/pricing/). Give the bucket `retention`. |
+| Cost | By GB. Records of apps and Kinesis count as at least 5 KB, except for `iceberg`. `iceberg`, `msk` and logs of AWS services have a higher price for each GB. More for `format`, `partition_by`, `unzip_logs` and `vpc`: [prices](https://aws.amazon.com/firehose/pricing/). Give the bucket `retention`. |
 
 ### Alarms
 

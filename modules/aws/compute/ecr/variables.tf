@@ -251,7 +251,7 @@ variable "public_repositories" {
 }
 
 variable "pull_through_cache" {
-  description = "Copies of images of other registries, by the prefix that you pull with, such as docker-hub. upstream is docker-hub, ecr-public, github, gitlab, kubernetes, quay or chainguard, or the address of a registry (*.azurecr.io, *.dkr.ecr.*.amazonaws.com). secret_arn is a secret with a name that starts with ecr-pullthroughcache/, needed by docker-hub, github, gitlab, chainguard and Azure. role_arn is for the registry of another account. upstream_prefix limits it to a part of the other registry."
+  description = "Copies of images of other registries, by the prefix that you pull with, such as docker-hub. upstream is docker-hub, ecr-public, github, gitlab, kubernetes, quay or chainguard, or the address of a registry (*.azurecr.io, *.dkr.ecr.*.amazonaws.com). secret_arn is a secret with a name that starts with ecr-pullthroughcache/ and with the key of AWS (encryption = aws_key), because ECR cannot read a secret with your own key. docker-hub, github, gitlab, chainguard and Azure need it. role_arn is for the registry of another account. upstream_prefix limits it to a part of the other registry."
   type = map(object({
     upstream        = string
     secret_arn      = optional(string, null)
@@ -267,8 +267,8 @@ variable "pull_through_cache" {
   }
 
   validation {
-    condition     = length([for key, value in var.pull_through_cache : key if !contains(["docker-hub", "ecr-public", "github", "gitlab", "kubernetes", "quay", "chainguard"], value.upstream) && !can(regex("^([a-z0-9]+[.]azurecr[.]io|[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com([.]cn)?)$", value.upstream))]) == 0
-    error_message = "pull_through_cache[*].upstream must be docker-hub, ecr-public, github, gitlab, kubernetes, quay or chainguard, or the address of an Azure or ECR registry. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if !contains(["docker-hub", "ecr-public", "github", "gitlab", "kubernetes", "quay", "chainguard"], value.upstream) && !can(regex("^([a-z0-9]+[.]azurecr[.]io|[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com([.]cn)?)$", value.upstream))])}."
+    condition     = length([for key, value in var.pull_through_cache : key if !contains(["docker-hub", "ecr-public", "github", "gitlab", "kubernetes", "quay", "chainguard"], value.upstream) && !can(regex("^([a-z0-9]+(-[a-z0-9]+)*[.]azurecr[.]io|[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com([.]cn)?)$", value.upstream))]) == 0
+    error_message = "pull_through_cache[*].upstream must be docker-hub, ecr-public, github, gitlab, kubernetes, quay or chainguard, or the address of an Azure or ECR registry. Invalid keys: ${join(", ", [for key, value in var.pull_through_cache : key if !contains(["docker-hub", "ecr-public", "github", "gitlab", "kubernetes", "quay", "chainguard"], value.upstream) && !can(regex("^([a-z0-9]+(-[a-z0-9]+)*[.]azurecr[.]io|[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com([.]cn)?)$", value.upstream))])}."
   }
 
   validation {

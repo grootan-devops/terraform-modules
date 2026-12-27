@@ -135,7 +135,7 @@ variable "documents" {
 }
 
 variable "associations" {
-  description = "State Manager: keeps something in place on the nodes, also on new ones, and reports compliance. By label: document (Command or Policy) or runbook (Automation), as a key of documents, a name such as AWS-UpdateSSMAgent, or an ARN. targets is one of all_nodes, node_ids, tags and resource_group. schedule is in UTC: rate(30 minutes) or longer, cron without months, or at(). run_now = false waits for the schedule, also after a change. calendars are Change Calendars that must be open: keys of documents, or ARNs. A runbook needs roles.automation, and with targets also target_parameter."
+  description = "State Manager: keeps something in place on the nodes, a document also on new ones, and reports compliance. By label: document (Command or Policy) or runbook (Automation), as a key of documents, a name such as AWS-UpdateSSMAgent, or an ARN. targets is one of all_nodes, node_ids, tags and resource_group. schedule is in UTC: rate(30 minutes) or longer, cron without months, or at(). run_now = false waits for the schedule, also after a change. calendars are Change Calendars that must be open: keys of documents, or ARNs. A runbook needs roles.automation, and with targets also target_parameter."
   type = map(object({
     document         = optional(string, null)
     runbook          = optional(string, null)
@@ -438,7 +438,7 @@ variable "task_logs" {
 }
 
 variable "data_syncs" {
-  description = "Resource data syncs: copy the inventory and the patch state of all nodes of this account and Region to an S3 bucket, by label. Off by default. region is the Region of the bucket (default this one), kms_key_arn the key of the bucket. share_with_organization = true lets the bucket take data of all accounts of the organization. The policies of the bucket and of its key must allow ssm.amazonaws.com. A change replaces the sync."
+  description = "Resource data syncs: copy the inventory and the patch state of all nodes of this account and Region to an S3 bucket, by label. Off by default. region is the Region of the bucket (default this one), kms_key_arn the key of the bucket. share_with_organization = true is for a bucket of the whole organization: call the module in each account and Region, see the README for the bucket policy. The policies of the bucket and of its key must allow ssm.amazonaws.com. A change replaces the sync."
   type = map(object({
     bucket_name             = string
     region                  = optional(string, null)

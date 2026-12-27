@@ -1,3 +1,11 @@
+variable "sandbox_domain" {
+  type = string
+}
+
+variable "sandbox_zone_id" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -20,7 +28,7 @@ run "issued_by_dns" {
   }
 }
 
-run "second_plan_is_empty" {
+run "no_change" {
   command = plan
 
   variables {

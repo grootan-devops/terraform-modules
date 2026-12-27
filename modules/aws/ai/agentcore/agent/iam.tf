@@ -40,7 +40,6 @@ locals {
       Resource = [local.log_group_arn, "${local.log_group_arn}:log-stream:*"]
     },
     {
-      # AgentCore lets X-Ray write the traces into the log group with this. The guide of AWS names no log group for a harness, and one for a runtime.
       Sid      = "LetTracesIn"
       Effect   = "Allow"
       Action   = ["logs:PutResourcePolicy"]

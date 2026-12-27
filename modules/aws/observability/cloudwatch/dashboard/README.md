@@ -17,7 +17,7 @@ With only the required inputs it creates nothing.
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each app and environment |
-| Price while idle | Each dashboard by the month, after some free ones |
+| Price while idle | Each dashboard and each enabled rule by the month, after some free ones. Managed rules are never free |
 
 ## Connects to
 
@@ -105,6 +105,7 @@ Each filter has a `field` and exactly one of `in`, `not_in`, `starts_with` (list
 `VpcEndpointService-ActiveConnectionsByEndpointId-v1`,
 and the same with `Bytes`, `NewConnections` or `RstPackets`.
 `aws cloudwatch list-managed-insight-rules --resource-arn <arn>` lists them.
+**Each template of each service is a rule with an own price, many times higher than that of a rule on your logs, and none is free.**
 DynamoDB has its own switch on the table and does not use this module.
 
 **An alarm** on a rule uses the same `INSIGHT_RULE_METRIC`, see the complete example.
@@ -188,9 +189,9 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 the
 provider marked none of the resources or arguments as deprecated.
 
-AWS charges for each dashboard above a free number, for the data that log queries read each time a widget loads, for
-each rule
-above the free one, and for each log line that matches a rule. The default quota is 100 rules in a Region.
+[AWS charges](https://aws.amazon.com/cloudwatch/pricing/) for each dashboard above a free number, for the data that log queries read
+each time a widget loads, for each rule on your logs above the free one, for each log line that matches a rule, and for each managed rule.
+The default quota is 100 rules in a Region.
 
 ## Usage Example
 

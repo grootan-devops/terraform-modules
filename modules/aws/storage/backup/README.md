@@ -75,7 +75,7 @@ flowchart LR
 | `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | One per entry | `alerts` |
 
 **Before you start:** each service, such as RDS or S3, must be turned on for AWS Backup once for each Region. [`account-settings/backup`](../../account-settings/backup/README.md) does that. A
-service that is off is skipped **without an error** when you select by tag.
+service that is off is skipped **without an error** when you select by tag. Aurora, Neptune and DocumentDB are skipped also when you give their ARN.
 
 ### Schedules
 
@@ -89,11 +89,16 @@ Each plan has one schedule named `daily` until you write your own. All fields ar
 | `cron` | - | Your own `cron(...)`, in place of the fields above |
 | `keep_days` | `35` | Then AWS deletes the backup |
 | `cold_after_days` | - | Move to cheaper storage. `keep_days` must be at least 90 more. Only some services can do this |
-| `continuous` | `false` | Go back to any second (RDS, Aurora, S3, SAP HANA). At most 35 days |
+| `continuous` | `false` | Go back to any second (RDS, Aurora, S3, SAP HANA). At most 35 days. See below for RDS and Aurora |
 | `copy_to` | `{}` | Label to `{ vault_arn, keep_days, cold_after_days }`. `keep_days` is that of the schedule if you leave it out |
-| `air_gapped` | `false` | A second backup in the vault of `air_gapped_vault`, as long as `keep_days`. AWS copies nothing there that is encrypted with a key of AWS, such as `aws/ebs` or `aws/rds` |
+| `air_gapped` | `false` | A second backup in the vault of `air_gapped_vault`, as long as `keep_days`. AWS copies nothing there that is encrypted with a key of AWS, such as `aws/ebs` or `aws/rds`, and no `continuous` backup of Aurora: give Aurora a schedule without it |
 | `start_within_minutes`, `finish_within_minutes` | `480`, `10080` | The job fails when it is later |
-| `tags` | `{}` | Extra tags of the backups |
+| `tags` | `{}` | Extra tags of the backups, at most 6. AWS allows 10 tags for a backup, so `tags` of the module are not on it |
+
+- **Two schedules of a plan must not overlap.** Between `at` and `at` + `start_within_minutes` AWS makes only the backup of the schedule with the longer `keep_days`, with only the copies of that schedule. Give them
+  other times. Next to an hourly schedule set `start_within_minutes = 60`, or there is no hourly backup for 8 hours.
+- **`continuous` of RDS and Aurora:** AWS Backup then owns the automatic backups of the database. Set `backup_retention_days` of `database/rds/instance` or `database/rds/aurora` to the same number as `keep_days`, and leave out
+  `backup_window`. Otherwise each apply of the database tries to change them back, and AWS refuses that.
 
 ### What is backed up
 
@@ -102,6 +107,7 @@ Each plan has one schedule named `daily` until you write your own. All fields ar
 - With both, everything from `tags` and everything from `arns` is backed up. `except` leaves out some of them.
 
 Modules such as `database/dsql` and `storage/s3/standard` can also add themselves: `backup = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }`.
+**Buckets need `include_s3 = true` here**, also those that a tag selects, that join this way or that an EKS cluster uses. Without it each of their backups fails.
 Do not select the same resource in both ways, or you pay for two backups.
 
 ### Protection against deletion
@@ -134,7 +140,8 @@ The output waits for the report plan, so the first apply works. With a key of yo
 
 ### Restore tests
 
-A backup that nobody has restored may not work. `restore_tests` restores the newest one, waits `keep_hours`, and deletes the copy. You pay for the copy while it runs.
+A backup that nobody has restored may not work. `restore_tests` restores the newest one, waits `keep_hours`, and deletes the copy.
+**You pay a [fixed price](https://aws.amazon.com/backup/pricing/) for each resource in each test**, the restored GB, and the copy while it runs. By default a test takes every resource of its type: name a few in `arns`.
 A restored database or server needs a network: give it in `settings`, such as `{ dbSubnetGroupName = "..." }`. The names are in the
 [AWS list](https://docs.aws.amazon.com/aws-backup/latest/devguide/restore-testing-inferred-metadata.html).
 
@@ -161,7 +168,7 @@ Checked with provider 6.75.0 on 2026-12-24.
 
 ## Security & Compliance Guardrails
 
-- The role trusts only AWS Backup, and gets the restore and S3 policies only when you use them.
+- The role trusts only AWS Backup, and gets the restore policy only with `restore_tests` and the S3 policies only with `include_s3`.
 - The policies of AWS for this role reach all resources of the account. AWS has no smaller ones; `permissions_boundary_arn` can limit them.
 - A schedule that does not fit `lock` fails at plan. In AWS each backup would fail.
 
@@ -170,7 +177,8 @@ Checked with provider 6.75.0 on 2026-12-24.
 The key must let the role use it. A key of `security/kms` does: it leaves the decision to IAM. For copies from another account, that account needs `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:ReEncrypt*` and
 `kms:CreateGrant` on the key of the vault that gets them.
 
-Some services, such as EBS and RDS, keep the key of the resource for the backup. For a copy to another account that must be your own key too, because a key of AWS cannot be shared.
+Some services, such as EBS and RDS, keep the key of the resource for the backup. For a copy to another account this must be a key of yours, **and its key policy must allow the account that gets the copy**: `kms:DescribeKey`, `kms:Encrypt`,
+`kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, and `kms:CreateGrant` with `kms:GrantIsForAWSResource`.
 
 ### Baseline features
 
@@ -178,7 +186,7 @@ Some services, such as EBS and RDS, keep the key of the resource for the backup.
 | --- | --- |
 | Deletion protection | `stop_manual_deletion` is on and `force_delete` is `false`: AWS refuses to delete a vault with backups. `lock` is off. |
 | Backup | This is the backup. `copy_to` keeps a second one elsewhere. |
-| Encryption | Your key by default. `encryption = "aws_key"` uses `aws/backup`, and cannot be copied to other accounts. |
+| Encryption | Your key by default. `encryption = "aws_key"` uses `aws/backup`. Copies to other accounts then work only for services that AWS Backup [manages fully](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html#features-by-resource), such as S3, EFS and DSQL, not for RDS, Aurora, EBS and EC2. |
 | Encryption in transit | AWS Backup uses only TLS. |
 | Logging | Not offered by AWS Backup. Calls are in CloudTrail; `reports` write a list to a bucket. |
 | Alarms | Off. See [Alarms and alerts](#alarms-and-alerts). |
@@ -226,7 +234,7 @@ Checked on 2026-12-24: no resource is deprecated in provider 6.75.0. The sandbox
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Databases every day with a copy in another Region and one a month for a year, files every week, a lock that can be removed, a restore test, alarms and alerts.
+Databases every day with a copy in another Region, a second backup each day for the air-gapped vault and one a month for a year, files every week, a lock that can be removed, a restore test, alarms and alerts.
 
 These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or `force_delete`; `lock` with `force_delete`; `role` with `managed_policy_arns`, `permissions_boundary_arn` or `include_s3`; `continuous` with more than 35 days.
 
@@ -252,10 +260,10 @@ These cannot be combined: `existing_vault` with `lock`, `accept_copies_from` or 
 | `reports` | `{ bucket_name, prefix, formats = ["CSV"], about = ["backups", "copies", "restores"] }`. | `object({...})` | `null` | No |
 | `audit` | `{ keep_days = 35, last_backup_hours = 24, in_a_plan = true, encrypted = true, no_manual_deletion = true, locked = false, other_region = false, other_account = false }`. **Paid**, needs AWS Config. | `object({...})` | `null` | No |
 | `role` | `{ arn }` of your own role. | `object({...})` | `null` | No |
-| `include_s3` | The role may back up S3 buckets. | `bool` | `false` | No |
+| `include_s3` | The role may back up S3 buckets. Needed for each plan with a bucket. | `bool` | `false` | No |
 | `managed_policy_arns` | More policies for the role of the module. | `list(string)` | `[]` | No |
 | `permissions_boundary_arn` | Limits the role of the module. | `string` | `null` | No |
-| `windows_vss` | Consistent backups of Windows servers. | `bool` | `false` | No |
+| `windows_vss` | Consistent backups of Windows servers. Each server needs [the VSS parts and a right](https://docs.aws.amazon.com/aws-backup/latest/devguide/windows-backups.html), or AWS makes a normal backup without an error. | `bool` | `false` | No |
 | `malware_scan` | `{ scanner_role_arn, resource_types = ["ALL"], full = false }`. **Paid.** The role needs `AWSBackupGuardDutyRolePolicyForScans` and must trust `malware-protection.guardduty.amazonaws.com`. | `object({...})` | `null` | No |
 | `force_delete` | Delete the vault also with backups. | `bool` | `false` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |

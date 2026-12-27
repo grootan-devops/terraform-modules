@@ -164,7 +164,7 @@ variable "log_storage_tier" {
 }
 
 variable "transaction_search" {
-  description = "Traces of the whole account in CloudWatch, needed to see the traces of AgentCore agents. enabled = true sends them to the log group aws/spans, false sends them to X-Ray again. indexed_percent of them also get a summary in X-Ray. Null (default) leaves the account as it is."
+  description = "Traces of the whole account in CloudWatch, needed to see the traces of AgentCore agents. enabled = true sends them to the log group aws/spans, false sends them to X-Ray again. indexed_percent of them also get a summary in X-Ray: 1 percent is free, above it AWS charges for each span. Null (default) leaves the account as it is."
   type = object({
     enabled         = bool
     indexed_percent = optional(number)
@@ -241,7 +241,7 @@ variable "resource_metrics" {
 }
 
 variable "pipelines" {
-  description = "Telemetry pipelines, by name. A pipeline changes logs while they arrive. Set data_source for logs in CloudWatch Logs, and the module writes the configuration and its role. Set body for any other source: the whole configuration as YAML or JSON, with your own role in it."
+  description = "Telemetry pipelines, by name. A pipeline changes logs while they arrive. Set data_source for logs in CloudWatch Logs, and the module writes the configuration and its role. Set body for any other source: the whole configuration as YAML or JSON, with your own role in it. If it reads from S3 or another company, its log group must exist and allow it first, see the README."
   type = map(object({
     data_source = optional(object({
       name = string
@@ -274,8 +274,8 @@ variable "pipelines" {
   }
 
   validation {
-    condition     = alltrue([for key, pipeline in var.pipelines : try(startswith(trimspace(pipeline.processors), "[") && length([for step in jsondecode(pipeline.processors) : keys(step)]) <= 20 && (pipeline.data_source != null || pipeline.processors == "[]"), false)])
-    error_message = "pipelines processors must be a JSON list of at most 20 steps, from jsonencode, and goes only with data_source. Invalid keys: ${join(", ", [for key, pipeline in var.pipelines : key if !try(startswith(trimspace(pipeline.processors), "[") && length([for step in jsondecode(pipeline.processors) : keys(step)]) <= 20 && (pipeline.data_source != null || pipeline.processors == "[]"), false)])}."
+    condition     = alltrue([for key, pipeline in var.pipelines : try(startswith(trimspace(pipeline.processors), "[") && length([for step in jsondecode(pipeline.processors) : keys(step)]) <= 100 && (pipeline.data_source != null || pipeline.processors == "[]"), false)])
+    error_message = "pipelines processors must be a JSON list of at most 100 steps, from jsonencode, and goes only with data_source. Invalid keys: ${join(", ", [for key, pipeline in var.pipelines : key if !try(startswith(trimspace(pipeline.processors), "[") && length([for step in jsondecode(pipeline.processors) : keys(step)]) <= 100 && (pipeline.data_source != null || pipeline.processors == "[]"), false)])}."
   }
 
   validation {
@@ -305,7 +305,7 @@ variable "pipelines" {
 }
 
 variable "s3_tables" {
-  description = "Copy new logs to a managed S3 table bucket for Athena and Redshift. sources are data source names and types; the default * and * means all logs. Encrypted with encryption and kms_key_arn."
+  description = "Copy new logs to a managed S3 table bucket for Athena and Redshift. sources are data source names and types; the default * and * means all logs. The tables keep a log only as long as its log group does. Encrypted with encryption and kms_key_arn."
   type = object({
     create = optional(bool, false)
     sources = optional(set(object({

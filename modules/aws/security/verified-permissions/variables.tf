@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -98,18 +98,13 @@ variable "kms_key_arn" {
 }
 
 variable "schema_json" {
-  description = "Cedar schema as JSON: the types of users and resources of your app, and what can be done with them. Needed for policies unless validate_policies is false."
+  description = "Cedar schema as JSON: the types of users and resources of your app, and what can be done with them. Needed for policies unless validate_policies is false. AWS allows 100,000 bytes by default, and more on request."
   type        = string
   default     = null
 
   validation {
     condition     = var.schema_json == null || can(keys(jsondecode(var.schema_json)))
     error_message = "schema_json must be a JSON object. Use jsonencode."
-  }
-
-  validation {
-    condition     = var.schema_json == null || try(length(var.schema_json) <= 100000, false)
-    error_message = "schema_json allows at most 100,000 characters. Got ${try(length(var.schema_json), 0)}."
   }
 }
 
@@ -133,7 +128,7 @@ variable "deletion_protection" {
 }
 
 variable "policies" {
-  description = "Fixed rules of the app, in Cedar. Per label: statement and description."
+  description = "Fixed rules of the app, in Cedar. Per label: statement and description. AWS allows 10,000 bytes for each statement by default, and more on request."
   type = map(object({
     statement   = string
     description = optional(string, null)
@@ -152,8 +147,8 @@ variable "policies" {
   }
 
   validation {
-    condition     = alltrue([for key, policy in var.policies : policy == null || try(can(regex("(permit|forbid)\\s*\\(", policy.statement)) && length(policy.statement) <= 10000, false)])
-    error_message = "policies[*].statement must be one Cedar policy with permit(...) or forbid(...), at most 10,000 characters. Invalid keys: ${join(", ", [for key, policy in var.policies : key if !(policy == null || try(can(regex("(permit|forbid)\\s*\\(", policy.statement)) && length(policy.statement) <= 10000, false))])}."
+    condition     = alltrue([for key, policy in var.policies : policy == null || try(can(regex("(permit|forbid)\\s*\\(", policy.statement)), false)])
+    error_message = "policies[*].statement must be one Cedar policy with permit(...) or forbid(...). Invalid keys: ${join(", ", [for key, policy in var.policies : key if !(policy == null || try(can(regex("(permit|forbid)\\s*\\(", policy.statement)), false))])}."
   }
 
   validation {
@@ -168,7 +163,7 @@ variable "policies" {
 }
 
 variable "policy_templates" {
-  description = "Rules with blanks, ?principal and ?resource. Per label: statement, description and grants. Each grant fills in the blanks for one user and one resource. An app can also add grants while it runs."
+  description = "Rules with blanks, ?principal and ?resource. Per label: statement, description and grants. Each grant fills in the blanks for one user and one resource. An app can also add grants while it runs. AWS allows 40 templates by default, and more on request."
   type = map(object({
     statement   = string
     description = optional(string, null)
@@ -191,8 +186,8 @@ variable "policy_templates" {
   }
 
   validation {
-    condition     = alltrue([for key, template in var.policy_templates : template == null || try(can(regex("(permit|forbid)\\s*\\(", template.statement)) && length(template.statement) <= 10000, false)])
-    error_message = "policy_templates[*].statement must be one Cedar policy with permit(...) or forbid(...), at most 10,000 characters. Invalid keys: ${join(", ", [for key, template in var.policy_templates : key if !(template == null || try(can(regex("(permit|forbid)\\s*\\(", template.statement)) && length(template.statement) <= 10000, false))])}."
+    condition     = alltrue([for key, template in var.policy_templates : template == null || try(can(regex("(permit|forbid)\\s*\\(", template.statement)), false)])
+    error_message = "policy_templates[*].statement must be one Cedar policy with permit(...) or forbid(...). Invalid keys: ${join(", ", [for key, template in var.policy_templates : key if !(template == null || try(can(regex("(permit|forbid)\\s*\\(", template.statement)), false))])}."
   }
 
   validation {
@@ -218,11 +213,6 @@ variable "policy_templates" {
   validation {
     condition     = alltrue([for key, template in var.policy_templates : template == null || try(alltrue([for grant in values(template.grants) : alltrue([for entity in [try(grant.principal, null), try(grant.resource, null)] : entity == null || try(can(regex("^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$", entity.type)) && length(entity.type) <= 200 && length(entity.id) >= 1 && length(entity.id) <= 200, false)])]), false)])
     error_message = "policy_templates[*].grants[*] principal and resource need type, such as Shop::User, and id, 1 to 200 characters. Invalid keys: ${join(", ", [for key, template in var.policy_templates : key if !(template == null || try(alltrue([for grant in values(template.grants) : alltrue([for entity in [try(grant.principal, null), try(grant.resource, null)] : entity == null || try(can(regex("^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$", entity.type)) && length(entity.type) <= 200 && length(entity.id) >= 1 && length(entity.id) <= 200, false)])]), false))])}."
-  }
-
-  validation {
-    condition     = length(var.policy_templates) <= 40
-    error_message = "policy_templates allows at most 40 entries. Got ${length(var.policy_templates)}."
   }
 }
 

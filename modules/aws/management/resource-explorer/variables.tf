@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -82,7 +82,7 @@ variable "other_regions" {
 }
 
 variable "views" {
-  description = "Saved searches, by label. filter limits what the view finds, such as service:ec2 tag:Environment=prod. include_tags allows searching by tags. scope is the ARN of the organization, an OU or an account, only in the management account or delegated administrator; null is this account. default = true makes it the default view of the Region."
+  description = "Saved searches, by label. filter limits what the view finds, such as service:ec2 tag:Environment=prod. include_tags allows searching by tags, and a filter by tags needs it. scope is the ARN of the organization, an OU or an account, only in the management account or delegated administrator; null is this account. A change of scope makes a new view. default = true makes it the default view of the Region."
   type = map(object({
     filter       = optional(string, null)
     include_tags = optional(bool, true)
@@ -110,6 +110,11 @@ variable "views" {
   validation {
     condition     = alltrue([for key, item in var.views : item == null || try(item.filter == null || (length(trimspace(item.filter)) > 0 && length(item.filter) <= 2048), false)])
     error_message = "views filter must have 1 to 2,048 characters. Leave it out to find everything. Invalid keys: ${join(", ", [for key, item in var.views : key if !(item == null || try(item.filter == null || (length(trimspace(item.filter)) > 0 && length(item.filter) <= 2048), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, item in var.views : item == null || try(item.include_tags || item.filter == null || !can(regex("(^|\\s)-?tag(\\.key|\\.value)?:", item.filter)), false)])
+    error_message = "views filter with tag:, tag.key: or tag.value: needs include_tags = true. Invalid keys: ${join(", ", [for key, item in var.views : key if !(item == null || try(item.include_tags || item.filter == null || !can(regex("(^|\\s)-?tag(\\.key|\\.value)?:", item.filter)), false))])}."
   }
 
   validation {

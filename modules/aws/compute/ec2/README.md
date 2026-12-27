@@ -129,8 +129,8 @@ People log in with Session Manager: no key and no open port. The module only giv
 
 | Type | Size in GiB | `iops` | `throughput` in MiB/s |
 | --- | --- | --- | --- |
-| `gp3` (default) | 1 to 65536 | 3000 to 80000, 3000 when left out | 125 to 2000, 125 when left out |
-| `io2` | 4 to 65536 | 100 to 256000, required | - |
+| `gp3` (default) | 1 to 65536 | 3000 to 80000, 3000 when left out. Above 3000 at most 500 for each GiB | 125 to 2000, 125 when left out. At most a quarter of `iops` |
+| `io2` | 4 to 65536 | 100 to 256000, required. At most 1,000 for each GiB | - |
 | `st1`, `sc1`, only `data_disks` | 125 to 16384 | - | - |
 
 AWS shows the disk under another name on newer types, such as `/dev/nvme1n1`. A new disk is empty: make a file system on it and mount it in `user_data`.
@@ -158,11 +158,12 @@ Each change of the template starts a rolling update: a new server first, then an
 A hook stops a server for a while before it gets traffic (`launch`) or before it is deleted (`terminate`). EventBridge gets an event, and your function does its work and then calls `CompleteLifecycleAction`.
 
 - **Without that call the server waits for all of `wait_seconds`**, and then `if_no_answer` counts. A `launch` hook with `ABANDON` that nobody answers deletes every new server, again and again.
-- The hooks are in the group from its first server on.
+- The hooks are in the group from its first server on. A later change of a hook does not touch the running servers: the group ignores its first list
+  (`initial_lifecycle_hook`), and each hook is changed by itself.
 
 ### Servers for ECS
 
-Pass `arn` to a capacity provider of ECS. Set `scaling = { cpu = 0 }`, because only ECS may scale the group. Set `scale_in_protection = true` and `rolling_update = { protected_servers = "Refresh" }` when ECS protects busy servers, `metadata.hop_limit = 2` when containers read the metadata, and an ECS image in `image.ssm_parameter_name`.
+Pass `arn` to a capacity provider of ECS. Set `scaling = { cpu = 0 }`, because only ECS may scale the group. Set `scale_in_protection = true` and `rolling_update = { protected_servers = "Refresh" }` when ECS protects busy servers, `metadata.hop_limit = 2` when containers read the metadata, and an ECS image in `image.ssm_parameter_name`. **Set `tags = { AmazonECSManaged = "true" }` too:** ECS adds this tag to the group, without it here Terraform takes it away, and ECS cannot scale the group any more.
 
 ### Accounts and Regions
 
@@ -260,16 +261,19 @@ The topic must allow `events.amazonaws.com`, see the complete example.
 | Change | What happens |
 | --- | --- |
 | `application`, `environment`, `name` | New servers |
-| Taking away `capacity_reservation`, or the last entry of `target_group_arns` of a group | **Nothing changes in AWS.** Change it there by hand first |
+| Taking away `capacity_reservation`, `cpu_credits` of a single server, or the last entry of `target_group_arns` of a group | **Nothing changes in AWS.** Change it there by hand first |
+| Taking away an entry of `data_disks` with `single`, or changing its `device_name` | **The server is stopped and stays stopped**, and no plan shows it. Start it by hand: `aws ec2 start-instances --instance-ids <id>` |
 | `single` to `group` or back | New servers. Data disks of the single server are deleted, after a last snapshot |
 | `image`, `key_name`, `encryption`, `kms_key_arn` with `single` | **A new server. Everything on its system disk is gone.** Its address and data disks stay |
 | `user_data` with `single` | A restart. The script does not run again, unless `replace_on_user_data = true` |
-| `instance_type`, `cpu_credits`, `placement` with `single` | A restart, or a new server when AWS cannot change it |
+| `instance_type`, `placement` with `single` | A restart, or a new server when AWS cannot change it |
+| `placement.strategy`, `placement.partitions` | **The apply fails while servers are in the placement group.** End them first, or make new servers with another `name` |
+| `placement.strategy = "cluster"` for a `capacity_reservation.create` that exists | The reservation stays outside of the placement group, and each plan shows it. Make it again with `terraform apply -replace=<address>` |
 | `single.subnet_id` | A new server with a new address. With data disks only in the same zone |
 | Anything of the template with `group` | A rolling update |
 
 - **Turn off the protection first.** Before a change that replaces or destroys a single server, apply `termination_protection = false` alone. Otherwise the apply stops half way: the data disks are off, but the old server is still there. Then set it to `false` and apply again.
-- **The key and the zone of data disks cannot change.** The plan stops, because AWS would make empty disks. To move them: make a snapshot of each disk, remove `data_disks` and apply, and add them again with `snapshot_id` and the new key or subnet.
+- **The key and the zone of data disks cannot change.** The plan stops, because AWS would make empty disks. To move them: make a snapshot of each disk, remove `data_disks` and apply, which stops the server, add them again with `snapshot_id` and the new key or subnet, and start the server by hand.
 - **Do not set `depends_on` on the module.** Terraform would read the image and the zone only during the apply, and could plan changes that are not needed.
 - Coming from an older version of this module: the inputs are new, and AWS makes the servers again. This way has not been tested.
 

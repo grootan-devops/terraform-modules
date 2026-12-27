@@ -386,8 +386,8 @@ variable "daemons" {
   }
 
   validation {
-    condition     = length([for label, item in var.daemons : label if !(alltrue([for name in concat(keys(item.environment_variables), keys(item.secrets)) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))]) && length(setintersection(keys(item.environment_variables), keys(item.secrets))) == 0)]) == 0
-    error_message = "daemons environment_variables and secrets need names with letters, digits and _, and no name in both. Invalid: ${join(", ", [for label, item in var.daemons : label if !(alltrue([for name in concat(keys(item.environment_variables), keys(item.secrets)) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))]) && length(setintersection(keys(item.environment_variables), keys(item.secrets))) == 0)])}."
+    condition     = length([for label, item in var.daemons : label if !(alltrue([for name in concat(keys(item.environment_variables), keys(item.secrets)) : can(regex("^[^=[:space:]]+$", name))]) && length(setintersection(keys(item.environment_variables), keys(item.secrets))) == 0)]) == 0
+    error_message = "daemons environment_variables and secrets need names without = and spaces, and no name in both. Invalid: ${join(", ", [for label, item in var.daemons : label if !(alltrue([for name in concat(keys(item.environment_variables), keys(item.secrets)) : can(regex("^[^=[:space:]]+$", name))]) && length(setintersection(keys(item.environment_variables), keys(item.secrets))) == 0)])}."
   }
 
   validation {
@@ -661,8 +661,8 @@ variable "services" {
   }
 
   validation {
-    condition     = length([for label, item in var.services : label if !(alltrue(flatten([for container in concat([item], values(item.sidecars)) : [for name in concat(keys(container.environment_variables), keys(container.secrets)) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))]])) && alltrue([for container in concat([item], values(item.sidecars)) : length(setintersection(keys(container.environment_variables), keys(container.secrets))) == 0]))]) == 0
-    error_message = "services names in environment_variables and secrets take letters, digits and _, and a name must not be in both. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue(flatten([for container in concat([item], values(item.sidecars)) : [for name in concat(keys(container.environment_variables), keys(container.secrets)) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))]])) && alltrue([for container in concat([item], values(item.sidecars)) : length(setintersection(keys(container.environment_variables), keys(container.secrets))) == 0]))])}."
+    condition     = length([for label, item in var.services : label if !(alltrue(flatten([for container in concat([item], values(item.sidecars)) : [for name in concat(keys(container.environment_variables), keys(container.secrets)) : can(regex("^[^=[:space:]]+$", name))]])) && alltrue([for container in concat([item], values(item.sidecars)) : length(setintersection(keys(container.environment_variables), keys(container.secrets))) == 0]))]) == 0
+    error_message = "services names in environment_variables and secrets take any name without = and spaces, and a name must not be in both. Invalid: ${join(", ", [for label, item in var.services : label if !(alltrue(flatten([for container in concat([item], values(item.sidecars)) : [for name in concat(keys(container.environment_variables), keys(container.secrets)) : can(regex("^[^=[:space:]]+$", name))]])) && alltrue([for container in concat([item], values(item.sidecars)) : length(setintersection(keys(container.environment_variables), keys(container.secrets))) == 0]))])}."
   }
 
   validation {
@@ -803,6 +803,11 @@ variable "services" {
   validation {
     condition     = length([for label, item in var.services : label if !(item.release.type == "rolling" || alltrue([for balancer in values(item.load_balancers) : balancer.release != null]))]) == 0
     error_message = "services with release.type blue_green, canary or linear need release = { other_target_group_arn, listener_rule_arn } in every entry of load_balancers. Invalid: ${join(", ", [for label, item in var.services : label if !(item.release.type == "rolling" || alltrue([for balancer in values(item.load_balancers) : balancer.release != null]))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !(item.service_connect == null ? true : item.service_connect.namespace_arn != null || var.cluster.namespace != null || var.existing_cluster != null)]) == 0
+    error_message = "services service_connect needs a namespace: set cluster.namespace, or service_connect.namespace_arn. Invalid: ${join(", ", [for label, item in var.services : label if !(item.service_connect == null ? true : item.service_connect.namespace_arn != null || var.cluster.namespace != null || var.existing_cluster != null)])}."
   }
 
   validation {

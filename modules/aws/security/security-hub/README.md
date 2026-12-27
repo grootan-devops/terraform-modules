@@ -15,7 +15,7 @@ Security Hub CSPM, the service that checks settings against standards such as CI
 | --- | --- |
 | Layer | `account` |
 | Create it | Once for each account and Region, with `aggregation` in one Region |
-| Price while idle | None on the plan `free`. `essentials` is paid for each server, image and function |
+| Price while idle | None on the plan `free`. `essentials` is paid for each server, image, function, and IAM user and role |
 
 ## Connects to
 

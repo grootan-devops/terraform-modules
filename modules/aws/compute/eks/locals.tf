@@ -50,6 +50,11 @@ locals {
     )
   }
 
+  cluster_policies = concat(
+    ["${local.aws_policy}/AmazonEKSClusterPolicy"],
+    anytrue([for group in values(local.node_groups) : group.windows]) ? ["${local.aws_policy}/AmazonEKSVPCResourceController"] : [],
+  )
+
   own_node_role = var.node_role == null ? false : length(var.node_role.managed_policy_arns) == 0
   node_role_arn = local.own_node_role ? var.node_role.arn : one(module.node_role[*].arn)
 
@@ -113,14 +118,23 @@ locals {
       },
     ]
 
-    ebs = [
-      for arns in [local.ebs_key_arns] : {
-        Sid      = "UseDiskKeys"
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:CreateGrant"]
-        Resource = arns
-      } if length(arns) > 0
-    ]
+    ebs = flatten([
+      for arns in [local.ebs_key_arns] : [
+        {
+          Sid      = "UseDiskKeys"
+          Effect   = "Allow"
+          Action   = ["kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"]
+          Resource = arns
+        },
+        {
+          Sid       = "LetDisksUseKeys"
+          Effect    = "Allow"
+          Action    = ["kms:CreateGrant"]
+          Resource  = arns
+          Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
+        },
+      ] if length(arns) > 0
+    ])
 
     s3 = flatten([
       for label, bucket in try(var.addons["s3"].buckets, {}) : [
@@ -293,7 +307,8 @@ locals {
     aws_update_failed    = "EKS Managed Update Failed"
   }
 
-  database_limits = { standard = 8, tier-xl = 16, tier-2xl = 16, tier-4xl = 16, tier-8xl = 16 }
+  large_database  = tonumber(split(".", var.kubernetes_version)[1]) >= 34
+  database_limits = { standard = 8, tier-xl = 16, tier-2xl = 16, tier-4xl = local.large_database ? 24 : 16, tier-8xl = local.large_database ? 24 : 16 }
 
   alarm_catalog = {
     api_errors       = { metric = "apiserver_request_total_5XX", statistic = "Sum", threshold = 1, periods = 5, points = 3, text = "The Kubernetes API of ${local.rendered_name} answers with errors. Look at the health of the cluster in EKS and at the logs api and audit, often a webhook is the reason." }

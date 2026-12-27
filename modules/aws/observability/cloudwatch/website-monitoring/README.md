@@ -338,6 +338,7 @@ alarm topic, the identity pool and the role of the visitors. All names and IDs a
 | `application`, `environment` or `name` | **Replaces all canaries and app monitors**, as in the next two rows |
 | A canary key | **Replaces the canary.** The history of its runs is lost, the files in S3 stay |
 | An app monitor key | **Replaces the app monitor.** Its data is lost, and the pages need the new ID |
+| `vpc` of a canary removed | **Does not work.** The provider does not tell AWS: the canary stays in the VPC, and each plan shows the change again. Give the canary a new key, which replaces it. Other subnets or security groups are changed in place |
 | Any other field of a canary | In place. The canary stops, changes and starts again, so it runs at once |
 | Any other field of an app monitor | In place |
 | `kms_key_arn` | In place. Old results keep the old key, so do not delete it |
@@ -361,7 +362,8 @@ alarm topic, the identity pool and the role of the visitors. All names and IDs a
 | `<app monitor>_js_errors` | That many JavaScript errors in 5 minutes | 10 |
 | `<app monitor>_http_5xx` | That many failed requests (5xx) in 5 minutes | 10 |
 
-A canary on a `rate()` without an end also alarms when it stops sending data. Alarms of app monitors count only the
+A canary on a `rate()` without an end also alarms when it stops sending data. A new alarm of this kind waits up to 15 minutes for the
+first run (not confirmed in AWS that this is enough). Alarms of app monitors count only the
 recorded visits: with a sample rate of 0.1, 10 errors stand for about 100. An app monitor without `errors`, `http` or
 `performance` in `telemetries` has no alarm for it.
 

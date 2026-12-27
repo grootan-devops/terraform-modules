@@ -124,8 +124,8 @@ variable "users" {
   nullable = false
 
   validation {
-    condition     = alltrue([for key in keys(var.users) : can(regex("^[!-.0-~]{1,100}$", key))])
-    error_message = "users keys are user names of 1 to 100 characters without spaces and /. Invalid keys: ${join(", ", [for key in keys(var.users) : key if !can(regex("^[!-.0-~]{1,100}$", key))])}."
+    condition     = alltrue([for key in keys(var.users) : can(regex("^[\\p{L}\\p{M}\\p{S}\\p{N}\\p{P}]{1,128}$", key)) && !strcontains(key, "/")])
+    error_message = "users keys are user names of 1 to 128 characters without spaces and /. Invalid keys: ${join(", ", [for key in keys(var.users) : key if !can(regex("^[\\p{L}\\p{M}\\p{S}\\p{N}\\p{P}]{1,128}$", key)) || strcontains(key, "/")])}."
   }
 
   validation {
@@ -290,7 +290,7 @@ variable "permission_sets" {
 }
 
 variable "accounts" {
-  description = "Labels for account IDs, so that account_access is readable. Pass account_ids of the organization module."
+  description = "Labels for account IDs, one for each ID, so that account_access is readable. Pass account_ids of the organization module. A new label for an account can take the access away until a second apply, see the README."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -298,6 +298,11 @@ variable "accounts" {
   validation {
     condition     = alltrue([for id in values(var.accounts) : can(regex("^[0-9]{12}$", id))])
     error_message = "accounts values must be 12-digit account IDs. Invalid keys: ${join(", ", [for key, id in var.accounts : key if !can(regex("^[0-9]{12}$", id))])}."
+  }
+
+  validation {
+    condition     = length(distinct(values(var.accounts))) == length(var.accounts)
+    error_message = "accounts must have one label for each account ID, or the same access would be created twice. Got: ${join(", ", [for key, id in var.accounts : "${key} = ${coalesce(id, "null")}"])}."
   }
 }
 
@@ -390,14 +395,14 @@ variable "applications" {
 }
 
 variable "access_control_attributes" {
-  description = "User attributes that become session tags, so that policies can use aws:PrincipalTag. Tag name to attribute path, for example Department to enterprise.department."
+  description = "User attributes that become session tags, so that policies can use aws:PrincipalTag. Tag name to attribute path, for example Department to enterprise.department, or Email to emails[primary eq true].value."
   type        = map(string)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length(var.access_control_attributes) <= 50 && alltrue([for key, path in var.access_control_attributes : can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[A-Za-z][A-Za-z0-9_.:-]{0,248}$", path))])
-    error_message = "access_control_attributes allow at most 50 entries of a tag name to an attribute path such as enterprise.department, without $ and braces. Invalid keys: ${join(", ", [for key, path in var.access_control_attributes : key if !(can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[A-Za-z][A-Za-z0-9_.:-]{0,248}$", path)))])}."
+    condition     = length(var.access_control_attributes) <= 50 && alltrue([for key, path in var.access_control_attributes : can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[A-Za-z][A-Za-z0-9_.:= \"\\[\\]-]{0,248}$", path))])
+    error_message = "access_control_attributes allow at most 50 entries of a tag name to an attribute path such as enterprise.department or emails[primary eq true].value, without $ and braces. Invalid keys: ${join(", ", [for key, path in var.access_control_attributes : key if !(can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=+@-]{1,128}$", key)) && can(regex("^[A-Za-z][A-Za-z0-9_.:= \"\\[\\]-]{0,248}$", path)))])}."
   }
 }
 
@@ -438,14 +443,14 @@ variable "trusted_token_issuers" {
 }
 
 variable "additional_regions" {
-  description = "More Regions for Identity Center, besides its own. Needs an organization instance encrypted with a multi-Region KMS key. AWS adds one at a time: with two or more new ones, apply with -parallelism=1."
+  description = "More Regions for Identity Center, besides its own. AWS allows 5 until you raise the quota. Needs an organization instance encrypted with a multi-Region KMS key. AWS adds one at a time: with two or more new ones, apply with -parallelism=1."
   type        = set(string)
   default     = []
   nullable    = false
 
   validation {
-    condition     = length(var.additional_regions) <= 5 && alltrue([for region in var.additional_regions : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", region))])
-    error_message = "additional_regions allow at most 5 Region names such as eu-west-1. Got: ${join(", ", [for region in var.additional_regions : coalesce(region, "null")])}."
+    condition     = alltrue([for region in var.additional_regions : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", region))])
+    error_message = "additional_regions takes Region names such as eu-west-1. Got: ${join(", ", [for region in var.additional_regions : coalesce(region, "null")])}."
   }
 }
 

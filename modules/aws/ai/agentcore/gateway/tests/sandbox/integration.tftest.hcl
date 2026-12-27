@@ -89,6 +89,22 @@ run "enforce" {
   }
 }
 
+run "same_policy_label_in_another_gateway" {
+  state_key = "second"
+
+  variables {
+    name       = "second"
+    encryption = "aws_key"
+    targets    = { web = { web_search = {} } }
+    policies   = { web_only = "permit(principal, action in AgentCore::Action::\"web\", resource == AgentCore::Gateway::\"{gateway_arn}\");" }
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_policy.permit["web_only"].name == "gateway_sbx_dev_second_web_only" && output.id != run.complete.id
+    error_message = "Two gateways in one account must take the same label for a policy."
+  }
+}
+
 run "without_policies" {
   variables {
     kms_key_arn = run.setup.kms_key_arn

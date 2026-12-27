@@ -134,6 +134,15 @@ sends the events to this one: `alert_regions`. The topic stays in your Region.
 - Calls that only read, such as `List` and `Describe`, are not seen, also not from root.
 - Does a policy of your organization close some Regions? Then name only the open ones, or the apply is refused.
 
+### Sandbox test
+
+`tests/sandbox` makes a key, a bucket and a trail for one Region that records changes and the writes to one folder. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- Pass `-var sandbox_account_id=<account ID>`.
+- It costs a little if the account has a trail already, because a second one with the same events is paid.
+- The key stays in "Pending deletion" for 7 days.
+- It does not test an organization, `logs`, `insights`, `network_events` and `alerts`.
+
 ## Requirements & Providers
 
 | Name | Version |

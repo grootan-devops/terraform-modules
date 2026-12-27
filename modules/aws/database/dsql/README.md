@@ -428,8 +428,8 @@ Events of CloudTrail on the `default` bus of EventBridge. **They need a CloudTra
 ### Sandbox test
 
 - Needs `us-east-1`, `us-east-2` and `us-west-2`. It takes about 30 minutes. It creates empty clusters, a Kinesis stream and a key, and costs little.
-- It checks that AWS accepts the key policy, the policy of the cluster, a stream with its role, every alarm and a change of the key, and that two Regions work in one run with an
-  empty second plan, and that Terraform can delete them after `deletion_protection = false`.
+- It checks that AWS accepts the key policy, the policy of the cluster, a stream with its role, every alarm and a change of the key, that two Regions work in one run and
+  that a second plan keeps both clusters, and that Terraform can delete them after `deletion_protection = false`.
 - If the test stops before that step, delete both clusters by hand: first turn off their protection.
 - **It does not connect to the database**, and it does not test `backup` and the events, because these need a plan, a trail and time.
 - The key stays in "Pending deletion" for 7 days. The role `AWSServiceRoleForAuroraDsql` stays in the account and costs nothing.

@@ -206,7 +206,7 @@ variable "cache" {
 }
 
 variable "access_points" {
-  description = "Entrances for apps, by a label: each sees only path (default /<label>) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755) only when it does not exist: a folder that is already in the bucket keeps its owner, mostly root. Lambda needs an access point. A change makes a new access point and keeps the files."
+  description = "Entrances for apps, by a label: each sees only path (default /<label>, and / is everything) and works as user uid and group gid (1000), whoever connects. AWS makes the folder with this owner and permissions (0755) only when it does not exist: a folder that is already in the bucket keeps its owner, mostly root. Lambda needs an access point. A change makes a new access point and keeps the files."
   type = map(object({
     path           = optional(string, null)
     uid            = optional(number, 1000)
@@ -218,8 +218,8 @@ variable "access_points" {
   nullable = false
 
   validation {
-    condition     = length([for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null ? true : can(regex("^(/[^./$#<>;`|&?{}^*\\\\\n][^/$#<>;`|&?{}^*\\\\\n]*){1,4}$", value.path)) && length(value.path) <= 100, false)]) == 0
-    error_message = "access_points labels must have only lowercase letters, digits and -, and path is a folder such as /data/app, with at most 4 levels and 100 characters, and no name that starts with a dot. Invalid keys: ${join(", ", [for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null ? true : can(regex("^(/[^./$#<>;`|&?{}^*\\\\\n][^/$#<>;`|&?{}^*\\\\\n]*){1,4}$", value.path)) && length(value.path) <= 100, false)])}."
+    condition     = length([for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null || value.path == "/" ? true : can(regex("^(/[^./$#<>;`|&?{}^*\\\\\n][^/$#<>;`|&?{}^*\\\\\n]*){1,4}$", value.path)) && length(value.path) <= 100, false)]) == 0
+    error_message = "access_points labels must have only lowercase letters, digits and -, and path is / or a folder such as /data/app, with at most 4 levels and 100 characters, and no name that starts with a dot. Invalid keys: ${join(", ", [for key, value in var.access_points : key if !can(regex("^[a-z][a-z0-9-]{0,40}$", key)) || !try(value.path == null || value.path == "/" ? true : can(regex("^(/[^./$#<>;`|&?{}^*\\\\\n][^/$#<>;`|&?{}^*\\\\\n]*){1,4}$", value.path)) && length(value.path) <= 100, false)])}."
   }
 
   validation {

@@ -50,6 +50,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:mocked" }
   }
 
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:delivery-source:shop-dev-files-s3-access" }
+  }
+
   mock_resource "aws_cloudwatch_log_delivery_destination" {
     defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:delivery-destination:mocked" }
   }
@@ -102,6 +106,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws-cn:logs:cn-north-1:111122223333:log-group:mocked" }
   }
 
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:111122223333:delivery-source:shop-dev-files-s3-access" }
+  }
+
   mock_resource "aws_cloudwatch_log_delivery_destination" {
     defaults = { arn = "arn:aws-cn:logs:cn-north-1:111122223333:delivery-destination:mocked" }
   }
@@ -152,6 +160,10 @@ mock_provider "aws" {
 
   mock_resource "aws_cloudwatch_log_group" {
     defaults = { arn = "arn:aws:logs:me-south-1:111122223333:log-group:mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:me-south-1:111122223333:delivery-source:shop-dev-files-s3-access" }
   }
 
   mock_resource "aws_cloudwatch_log_delivery_destination" {
@@ -1162,6 +1174,47 @@ run "long_names" {
   assert {
     condition     = aws_s3_bucket_notification.this[0].eventbridge && length(aws_s3_bucket_notification.this[0].queue) == 0
     error_message = "A backup turns on EventBridge."
+  }
+}
+
+run "log_delivery_waits_for_its_source" {
+  command   = apply
+  state_key = "log_delivery"
+
+  variables {
+    access_logs = { create = true }
+  }
+
+  override_resource {
+    target = aws_cloudwatch_log_delivery_source.access_logs[0]
+    values = { arn = "arn:aws:logs:eu-west-1:111122223333:delivery-source:name-of-aws" }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_delivery.access_logs[0].delivery_source_name == "name-of-aws"
+    error_message = "The name must come from the ARN, which is unknown while the source is replaced. Otherwise the delivery stays and AWS refuses to delete the source."
+  }
+}
+
+run "every_inventory_field" {
+  command = plan
+
+  variables {
+    inventories = {
+      all = {
+        fields = [
+          "Size", "LastModifiedDate", "StorageClass", "ETag", "IsMultipartUploaded", "ReplicationStatus", "EncryptionStatus", "ObjectLockRetainUntilDate", "ObjectLockMode",
+          "ObjectLockLegalHoldStatus", "ObjectLockEventHoldStatus", "ObjectLockEventHoldDuration", "IntelligentTieringAccessTier", "IntelligentTieringReferenceDate", "BucketKeyStatus",
+          "ChecksumAlgorithm", "ObjectAccessControlList", "ObjectOwner", "LifecycleExpirationDate",
+        ]
+        bucket = { arn = "arn:aws:s3:::lists" }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket_inventory.this["all"].optional_fields) == 19
+    error_message = "An inventory takes each column that AWS has."
   }
 }
 

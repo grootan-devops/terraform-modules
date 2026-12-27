@@ -10,7 +10,7 @@ With only the required inputs it records everything and stores the history in yo
 | --- | --- |
 | Layer | `account` |
 | Create it | Once for each account and Region. Rules for all accounts once, in the account that manages them |
-| Price while idle | None. You pay for each change it records and each check |
+| Price while idle | None without `resources`. With them many rules check every day, also without a change |
 
 ## Connects to
 
@@ -163,13 +163,17 @@ configurations, origin access identities and CloudTrail Lake. For another servic
 `remediations` starts a runbook of Systems Manager for a resource that breaks a rule. By default a person clicks on it in the console. **With `automatic = true` AWS changes your resources by itself**, also
 those of other Terraform code, which then shows a change. Try it by hand first.
 
+- `role_arn` needs the rights of the runbook, such as `s3:PutBucketVersioning` in the complete example. No policy of AWS has them for all.
+- **The name of the rule in AWS, `<application>-<environment>-<name>-<rule>`, may have at most 64 characters for a repair**, a limit of the provider. Choose a short `name`: a change makes all rules
+  again. For a single rule that is too long, use `rules` with `managed_rule` and a short key, and `disabled_rules` for the original.
+
 ### Many accounts
 
 | You want | Do |
 | --- | --- |
 | The same rules everywhere | `organization_rules`, `organization_conformance_packs`, in the management account or the delegated administrator |
 | One view | `aggregator = { organization = true }` in one account |
-| One view without an organization | `aggregator = { account_ids = [...] }`, and `allow_aggregation_by` in each of these accounts |
+| One view without an organization | `aggregator = { account_ids = [...] }` with this account too, and `allow_aggregation_by` in each of the others |
 
 Another account becomes delegated administrator with `delegated_administrators` of [`organization`](../../organization/README.md): `config.amazonaws.com` for the view, and `config-multiaccountsetup.amazonaws.com` for rules.
 
@@ -179,7 +183,7 @@ Another account becomes delegated administrator with `delegated_administrators` 
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
 | Use it from another account | `aggregator` there, and `allow_aggregation_by` here |
-| Create it in another Region | One call for each Region, with `recording = { global_resources = false }` in all but one |
+| Create it in another Region | One call for each Region. In all but one set `recording = { global_resources = false }` **and leave `iam` and `organization` out of `resources`**, or the same users are checked, paid and reported in each Region |
 | Copy it to other Regions | Not needed: `aggregator` shows all Regions. The bucket can be the same for all |
 
 ### What this module cannot set
@@ -214,7 +218,7 @@ The key needs `config.amazonaws.com` with `kms:Decrypt` and `kms:GenerateDataKey
 | Public access | None. |
 | High availability | Regional, run by AWS. |
 | Secrets | None. |
-| Cost | For each recorded change, and **for each check of each rule**: [prices](https://aws.amazon.com/config/pricing/). `every = "day"` and `disabled_rules` make it cheaper. |
+| Cost | For each recorded change, and **for each check of each rule**: [prices](https://aws.amazon.com/config/pricing/). About a quarter of the rules check every resource once a day, also when nothing changes. `disabled_rules` makes that cheaper, and `every = "day"` only the recording. |
 
 ### Alerts
 
@@ -232,6 +236,14 @@ The key needs `config.amazonaws.com` with `kms:Decrypt` and `kms:GenerateDataKey
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
 
 Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox test has not run in AWS yet.
+
+### Sandbox test
+
+`tests/sandbox` makes a key, a bucket, a recorder for queues and the rules of three services. How to run it:
+[module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- **Use an account and Region where AWS Config is off.** AWS allows only one recorder. Control Tower makes one, and Security Hub needs one.
+- It costs a few cents. The key stays in "Pending deletion" for 7 days.
 
 ## Usage Example
 

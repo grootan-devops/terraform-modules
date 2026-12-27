@@ -337,7 +337,8 @@ same account and Region. Changing `encryption` or the key replaces nothing.
 | --- | --- | --- |
 | The hub itself, route tables, routes | Nobody | Free |
 | Each attachment, by the hour | VPC: its owner. VPN and peering: the owner of the hub. Each side pays for a peering | From acceptance until it is deleted, also without traffic |
-| Each GB that enters the hub | The sender, unless `metering` says something else | A central firewall doubles it: the traffic enters twice |
+| Each GB that enters the hub | The sender, unless `metering` says something else | Not for traffic that comes over a peering. A central firewall doubles it: the traffic enters twice |
+| `encryption_support` | The owner of each VPC | Each attached VPC by the hour, also one without `encryption_control` |
 | Traffic to another Region | The sender | The normal price between Regions |
 | Flow logs | The owner of the hub | By GB of logs |
 
@@ -383,7 +384,7 @@ Sharing inside the organization must be on: step 0 [above](#order-of-applies).
 | `dns_support` | Public DNS names of instances in other VPCs resolve to private addresses. | `bool` | `true` | No |
 | `vpn_ecmp_support` | Spread traffic over several VPN tunnels with the same routes. Needs BGP. | `bool` | `true` | No |
 | `security_group_referencing` | Inbound rules can name a security group of another VPC on this hub. | `bool` | `false` | No |
-| `encryption_support` | Guarantee encryption between VPCs in enforce mode. | `bool` | `false` | No |
+| `encryption_support` | Guarantee encryption between VPCs in enforce mode. Paid by the hour for each attached VPC. | `bool` | `false` | No |
 | `cidr_blocks` | Ranges of the hub itself, at most 5, IPv4 `/24` or larger, IPv6 `/64` or larger. For Client VPN and private VPN. | `set(string)` | `[]` | No |
 | `route_tables` | Names of the route tables. | `set(string)` | `[]` | No |
 | `attachments` | Label to `{ id, type = "vpc", accept = false, route_table = null, propagate_to = [] }`. | `map(object({...}))` | `{}` | No |
@@ -445,7 +446,7 @@ contact. 5 `cidr_blocks` and 50 metering rules cannot be raised.
 ### Sandbox test
 
 `tests/sandbox` creates two hubs, a VPC, a peering between the hubs, flow logs, an alarm and metering rules. It then empties
-`attachments` and checks that the attachment and the peering are still there. How to run it:
+`attachments` and checks that the attachment of the VPC is still there, and that the accepted peering is gone. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - The Region must have the zones `a` and `b` for your account.

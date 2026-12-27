@@ -179,7 +179,7 @@ The Terraform provider has no safe argument for these settings (checked with 6.7
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | A password for a branch | Console, "Access control" | Use it for dev and staging |
-| Firewall (AWS WAF) | [`network/waf`](../../network/waf/README.md) with `scope = "cloudfront"`, a provider in us-east-1 and `association_arns = { site = module.website.arn }` | Turn it on for a shop or a login |
+| Firewall (AWS WAF) | [`network/waf`](../../network/waf/README.md) with `scope = "cloudfront"`, a provider in us-east-1 and `association_arns = { site = module.website.arn }` | Turn it on for a shop or a login. Amplify takes a price for each month for it, on top of WAF |
 
 ### What Terraform does not show
 

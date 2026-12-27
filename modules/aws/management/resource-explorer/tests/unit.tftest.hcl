@@ -6,10 +6,6 @@ mock_provider "aws" {
   mock_resource "aws_resourceexplorer2_index" {
     defaults = { arn = "arn:aws:resource-explorer-2:eu-west-1:111122223333:index/1" }
   }
-
-  mock_resource "aws_resourceexplorer2_view" {
-    defaults = { arn = "arn:aws:resource-explorer-2:eu-west-1:111122223333:view/a/1" }
-  }
 }
 
 variables {
@@ -56,7 +52,7 @@ run "views" {
   command = apply
 
   variables {
-    views = { a = {}, prod = { filter = "tag:Environment=prod", include_tags = false, scope = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5", default = true } }
+    views = { a = {}, prod = { filter = "service:ec2 region:eu-west-1", include_tags = false, scope = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5", default = true } }
   }
 
   assert {
@@ -65,8 +61,50 @@ run "views" {
   }
 
   assert {
-    condition     = aws_resourceexplorer2_view.this["prod"].filters[0].filter_string == "tag:Environment=prod" && aws_resourceexplorer2_view.this["prod"].default_view && aws_resourceexplorer2_view.this["prod"].scope == "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5" && length(aws_resourceexplorer2_view.this["prod"].included_property) == 0 && length(output.view_arns) == 2
+    condition     = aws_resourceexplorer2_view.this["prod"].filters[0].filter_string == "service:ec2 region:eu-west-1" && aws_resourceexplorer2_view.this["prod"].default_view && aws_resourceexplorer2_view.this["prod"].scope == "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5" && length(aws_resourceexplorer2_view.this["prod"].included_property) == 0 && length(output.view_arns) == 2
     error_message = "Every field must be passed."
+  }
+}
+
+run "scope_account" {
+  state_key = "scope"
+  command   = apply
+
+  variables {
+    views = { a = {} }
+  }
+
+  assert {
+    condition     = length(terraform_data.scope) == 1 && aws_resourceexplorer2_view.this["a"].name == "shop-dev-search-a"
+    error_message = "The view must exist."
+  }
+}
+
+run "scope_other_field" {
+  state_key = "scope"
+  command   = apply
+
+  variables {
+    views = { a = { filter = "tag:Environment=prod" } }
+  }
+
+  assert {
+    condition     = output.view_arns["a"] == run.scope_account.view_arns["a"]
+    error_message = "Another filter must keep the view."
+  }
+}
+
+run "scope_organization" {
+  state_key = "scope"
+  command   = apply
+
+  variables {
+    views = { a = { filter = "tag:Environment=prod", scope = "arn:aws:organizations::111122223333:organization/o-a1b2c3d4e5" } }
+  }
+
+  assert {
+    condition     = output.view_arns["a"] != run.scope_account.view_arns["a"]
+    error_message = "Another scope must make a new view, because AWS cannot change it."
   }
 }
 
@@ -199,7 +237,7 @@ run "rejects_tag_key" {
   command = plan
 
   variables {
-    tags = { "a b" = "v" }
+    tags = { "a*b" = "v" }
   }
 
   expect_failures = [var.tags]
@@ -304,6 +342,29 @@ run "rejects_view_long_filter" {
   }
 
   expect_failures = [var.views]
+}
+
+run "rejects_view_tag_filter_without_tags" {
+  command = plan
+
+  variables {
+    views = { a = { filter = "service:ec2 -tag.key:Application", include_tags = false } }
+  }
+
+  expect_failures = [var.views]
+}
+
+run "view_filter_without_tags" {
+  command = plan
+
+  variables {
+    views = { a = { filter = "service:ec2 my-tag:x", include_tags = false } }
+  }
+
+  assert {
+    condition     = length(aws_resourceexplorer2_view.this["a"].included_property) == 0
+    error_message = "A filter without tags must work without them."
+  }
 }
 
 run "rejects_view_scope" {

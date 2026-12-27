@@ -50,6 +50,7 @@ module "vpc" {
   name        = "cluster"
   cidr_block  = "10.0.0.0/16"
   encryption  = "aws_key"
+  nat         = { mode = "regional" }
 
   subnets = {
     public = {

@@ -139,7 +139,7 @@ A grant alone protects nothing. A table is guarded only when all of this is true
 | Role | Needs |
 | --- | --- |
 | Every role | `user_policy_json` of this module, and IAM rights on the Glue Data Catalog. Both sides must allow |
-| Job of `analytics/glue` | `access.lake_formation = true` and its database in `access`. Put its ARN from `job_role_arns` into `to`, with `write` or `create_tables` |
+| Job of `analytics/glue` | `access.lake_formation = true` and its database in `access`, and `lake_formation.full_table_access_engines = true` in [`account-settings/data-catalog`](../../account-settings/data-catalog/README.md). Put its ARN from `job_role_arns` into `to`, with `write` or `create_tables` |
 | Crawler of `analytics/glue` | `lake_formation = true`, a grant with `create_tables`, and `creators` of the location |
 | Users of `analytics/athena` | `user_policy_json` of Athena with `access.databases`, but without `access.buckets`. For S3 Tables `access.lake_formation = true` |
 | Another account | An admin there accepts the share in AWS RAM, not needed inside an organization with sharing on, makes a link with `linked_databases` of [`analytics/glue`](../glue/README.md#tables-of-another-account-or-region), and gives rights to its own roles |
@@ -211,7 +211,7 @@ A key of `security/kms` needs nothing more in the same account: name it in `kms_
 | Public access | None. Other accounts get in only when you name them in `to` or `creators`. |
 | High availability | Managed by AWS. |
 | Secrets | None. |
-| Cost | No fixed price. AWS lists what costs money, such as filtering of rows, on the page with the [prices](https://aws.amazon.com/lake-formation/pricing/). |
+| Cost | Free, also `rows` and `without_columns`. Only other tools that read through the Storage API of Lake Formation pay by size, see the [prices](https://aws.amazon.com/lake-formation/pricing/). |
 
 ## Requirements & Providers
 

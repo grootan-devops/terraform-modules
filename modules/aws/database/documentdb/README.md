@@ -310,6 +310,15 @@ The default is `availability`, `failover`, `failure`, `maintenance` and `notific
 
 See [DocumentDB quotas](https://docs.aws.amazon.com/documentdb/latest/developerguide/limits.html).
 
+### Sandbox test
+
+`tests/sandbox` makes a network, a key, a secret with a random password and a small serverless cluster with logs, alarms and a snapshot, and looks that a second plan keeps it.
+How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- It needs `us-east-1` with the zones `a` and `b`. The cluster costs money while the test runs.
+- The key stays in "Pending deletion" for 7 days. The role `AWSServiceRoleForRDS` stays and costs nothing.
+- It does not log in, and does not test your own key on the cluster, `alerts`, `restore`, `global` and upgrades.
+
 ## Requirements & Providers
 
 | Name | Version |

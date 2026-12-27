@@ -126,13 +126,14 @@ What a user may do is in `access_string`, with the rules of [Valkey](https://val
 
 | User | `access_string` |
 | --- | --- |
-| Reads and writes keys that start with `orders:` | `on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster\|slots +cluster\|shards +info` |
-| Only reads them | `on ~orders:* -@all +@read +@connection -@dangerous +cluster\|slots +cluster\|shards +info` |
+| Reads and writes keys that start with `orders:` | `on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster\|slots +cluster\|shards +info` |
+| Only reads them | `on ~orders:* resetchannels -@all +@read +@connection -@dangerous +cluster\|slots +cluster\|shards +info` |
 | Everything, also `FLUSHALL` | `on ~* &* +@all` |
-| Blocked | `off ~* +@all` |
+| Blocked | `off ~* &* +@all` |
 
 - Rules count from left to right, so `-@dangerous` after `+@write` takes `FLUSHALL` and `KEYS` away again.
-- Publish and subscribe also needs channels, such as `&orders:*`. Scripts and transactions need `+@scripting` and `+@transaction`.
+- **Always name the channels.** `resetchannels` means none. For publish and subscribe write `&orders:*` in its place. In an example of AWS a string without channels
+  comes back with `resetchannels`, and then every plan shows a change. Scripts and transactions need `+@scripting` and `+@transaction`.
 - **Try the string with your client.** Clients in cluster mode ask the cluster for its shards, and some use more commands than others.
 - Write `on` yourself: without it AWS blocks the user. Passwords, `nopass` and `reset` are refused.
 - A removed user loses its open connections. A changed one keeps them.
@@ -453,7 +454,7 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 
 - Needs `us-east-1` with the zones `a` and `b`, and `us-west-2` with the zone `a`. If MemoryDB is not in one of them, change the zone in the file.
 - It runs two `db.t4g.small` nodes, then two to four `db.r7g.xlarge` nodes in two Regions. **They cost money while the test runs**, and it takes hours.
-- It checks that AWS accepts the names, the key, the access string, the parameters and the alarms, that a second plan is empty, and that a second Region joins and follows a change of the shards.
+- It checks that AWS accepts the names, the key, the access string, the parameters and the alarms, that a second plan keeps the cluster, and that a second Region joins and follows a change of the shards.
   **It does not log in**, because that needs a client in the VPC.
 - Deleting the two Regions can fail once, see [Clusters in several Regions](#clusters-in-several-regions). Then delete the rest by hand.
 - The role `AWSServiceRoleForMemoryDB` stays. The KMS key is deleted after 7 days.
@@ -509,7 +510,7 @@ These cannot be combined: `users` or `existing_users` with `open_access`, `param
 | `subnet_ids` | Private subnets for the nodes, all in one VPC and in zones that MemoryDB supports. At least two in different zones with replicas. A change of the VPC needs a new cluster. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the nodes. They must allow TCP port 6379 from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |
 | `network_type` | Addresses of the nodes: ipv4 (default), ipv6 or dual_stack. The subnets must fit. A change stops the plan. | `string` | `"ipv4"` | No |
-| `users` | Users with IAM login, by a label of yours. There are no passwords. access_string: what the user may do, such as "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster\|slots +cluster\|shards +info"; the README explains it. The name for the login is `<cluster name>-<label>`, at most 40 characters. At least one user, except with existing_users or open_access. | `map(object({...}))` | `{}` | No |
+| `users` | Users with IAM login, by a label of yours. There are no passwords. access_string: what the user may do, such as "on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster\|slots +cluster\|shards +info"; the README explains it. The name for the login is `<cluster name>-<label>`, at most 40 characters. At least one user, except with existing_users or open_access. | `map(object({...}))` | `{}` | No |
 | `existing_users` | Names of MemoryDB users that you made by hand, for example with a password. They must be in the same account and Region. The module only adds them to the access list. It never knows a password. | `set(string)` | `[]` | No |
 | `open_access` | true lets everybody who reaches the port read, change and delete all data, without a login (access list open-access of AWS). false by default. TLS stays on. | `bool` | `false` | No |
 | `parameters` | Settings of the engine, such as { maxmemory-policy = "allkeys-lru" }. Without any, the cluster has the defaults of AWS. They work at once, without a restart. search-enabled = "yes" turns on vector search, only for a new cluster. Not with global, where AWS allows only its defaults. | `map(string)` | `{}` | No |

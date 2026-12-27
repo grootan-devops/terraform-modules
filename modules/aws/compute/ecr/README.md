@@ -18,7 +18,7 @@ that deletes images without a tag after 14 days.
 
 | Input | From | What for |
 | --- | --- | --- |
-| `pull_through_cache[*].secret_arn` | `security/secrets-manager` `arn` | Login to another registry, such as Docker Hub. Set `secret_name = "ecr-pullthroughcache/..."` there: AWS wants this start |
+| `pull_through_cache[*].secret_arn` | `security/secrets-manager` `arn` | Login to another registry, such as Docker Hub. Set `secret_name = "ecr-pullthroughcache/..."` and `encryption = "aws_key"` there: ECR takes no other name, and cannot read a secret with your own key |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the images |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a weak spot in an image |
 
@@ -87,7 +87,7 @@ Only in `repositories`: `repository_name` in place of `<application>-<environmen
 ### Who may use a repository
 
 - **Your own account:** a role with `pull_policy_json` or `push_policy_json`. No entry in `pull_from` is needed.
-- **Another account:** an entry here, and the policy at the role in that account. With your own key, the key must allow that account too.
+- **Another account:** an entry here, and the policy at the role in that account. AWS names no right on your key for that account: ECR [decrypts with its own grant](https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html).
 
 ### Public repositories
 
@@ -99,7 +99,9 @@ your provider is. They have no scan, no key and no rules for old images.
 `docker pull <account>.dkr.ecr.<region>.amazonaws.com/docker-hub/library/nginx:1` copies the image once and then serves it from your registry.
 
 - The secret needs a name that starts with `ecr-pullthroughcache/` and the JSON `{"username": "...", "accessToken": "..."}`. Make it with `security/secrets-manager`, and store the value yourself.
+- **Set `encryption = "aws_key"` for this secret.** ECR [cannot read a secret with your own key](https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache-creating-secret.html).
 - The role that pulls needs `ecr:BatchImportUpstreamImage` and, for a new repository, `ecr:CreateRepository`.
+- **With an endpoint for ECR and no way to the internet, the [first pull of an image fails](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html).** Pull it once from a network with a NAT gateway.
 - AWS makes a missing repository with its own defaults. For your settings, make it here first, with `repository_name = "docker-hub/library/nginx"` and `immutable_tags = false`.
 
 Creation templates of ECR are not used: this module already is the template.

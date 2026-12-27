@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -75,7 +75,7 @@ variable "cidr_block" {
 }
 
 variable "secondary_cidr_blocks" {
-  description = "More IPv4 ranges for the VPC, /16 to /28, such as 100.64.0.0/16 when the main range is full. A range can be added later without a replacement. AWS allows 5 ranges for each VPC, and up to 50 on request."
+  description = "More IPv4 ranges for the VPC, /16 to /28, such as 100.64.0.0/16 when the main range is full. AWS refuses 172.31.0.0/16, and 10.0.0.0/16 next to a cidr_block in 10.0.0.0/15. A range can be added later without a replacement. AWS allows 5 ranges for each VPC, and up to 50 on request."
   type        = list(string)
   default     = []
   nullable    = false
@@ -105,6 +105,16 @@ variable "secondary_cidr_blocks" {
       ]
     ]))
     error_message = "secondary_cidr_blocks from 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 198.19.0.0/16 need a cidr_block from the same one. 100.64.0.0/10 always works. Got cidr_block ${var.cidr_block} and: ${join(", ", [for cidr in var.secondary_cidr_blocks : coalesce(cidr, "null")])}."
+  }
+
+  validation {
+    condition     = !anytrue([for cidr in var.secondary_cidr_blocks : can(regex("^172\\.31\\.", cidr))])
+    error_message = "secondary_cidr_blocks must not be in 172.31.0.0/16, which AWS refuses. Take another range of 172.16.0.0/12, or 100.64.0.0/16. Got: ${join(", ", [for cidr in var.secondary_cidr_blocks : coalesce(cidr, "null")])}."
+  }
+
+  validation {
+    condition     = length([for cidr in var.secondary_cidr_blocks : cidr if can(regex("^10\\.0\\.", cidr))]) <= (can(regex("^10\\.[01]\\.", var.cidr_block)) ? 0 : 1)
+    error_message = "secondary_cidr_blocks must not be in 10.0.0.0/16 when cidr_block is in 10.0.0.0/15, and only one of them can be in it. AWS refuses it. Take another range of 10.0.0.0/8, or 100.64.0.0/16. Got cidr_block ${var.cidr_block} and: ${join(", ", [for cidr in var.secondary_cidr_blocks : coalesce(cidr, "null")])}."
   }
 }
 

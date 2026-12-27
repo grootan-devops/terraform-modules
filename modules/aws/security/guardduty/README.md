@@ -139,6 +139,14 @@ The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateD
 | `infected_file` (default) | `malware_scans` finds malware in a new file |
 | `scan_stopped` (default) | AWS cannot scan a bucket any more, for example after somebody turned off EventBridge there |
 
+### Sandbox test
+
+`tests/sandbox` turns on GuardDuty with one paid extra and a filter, then turns the extra off. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- **Use an account and Region where GuardDuty is off.** AWS allows one detector, so the test fails where it is on. At the end it deletes its detector with all findings.
+- It starts the 30 free days of the account.
+- It does not test scans of files, lists, the export, alerts, members and an organization.
+
 ## Requirements & Providers
 
 | Name | Version |

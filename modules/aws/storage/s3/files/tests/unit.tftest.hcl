@@ -199,6 +199,19 @@ run "every_feature" {
   }
 }
 
+run "access_point_for_everything" {
+  command = plan
+
+  variables {
+    access_points = { all = { path = "/" } }
+  }
+
+  assert {
+    condition     = aws_s3files_access_point.this["all"].root_directory[0].path == "/" && length(aws_s3files_access_point.this["all"].root_directory[0].creation_permissions) == 0 && aws_s3files_access_point.this["all"].posix_user[0].uid == 1000
+    error_message = "A function must be able to see all files. AWS makes no folder for it."
+  }
+}
+
 run "ip_type_makes_new_entrances" {
   command   = apply
   state_key = "all"

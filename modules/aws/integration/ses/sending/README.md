@@ -14,7 +14,7 @@ bounced or complained, and bounces by email. Nothing with a fixed price is on.
 | --- | --- |
 | Layer | `data` |
 | Create it | One for each domain that sends mail. Two environments in one account need two domains, such as `dev.example.com` and `qa.example.com` |
-| Price while idle | None of the module itself. The plan of the account may have a monthly price, see [Plans](#plans). `dedicated_ips`, `deliverability_manager` and `global_endpoint` have one too |
+| Price while idle | None of the module itself. The plan of the account may have a monthly price, see [Plans](#plans). Only `dedicated_ips` has one too. `deliverability_manager` and `global_endpoint` cost for each mail |
 
 ## Connects to
 
@@ -212,7 +212,7 @@ itself. What each input costs:
 
 | Input | No plan (à la carte) | Essentials | Pro | Enterprise |
 | --- | --- | --- | --- | --- |
-| The defaults | Price for each mail | Yes | Yes | Yes |
+| The defaults | Price for each mail | Price for each mail, by plan | Price for each mail, by plan | Price for each mail, by plan |
 | `deliverability_manager`, when the account has it on | Extra price | Yes | Yes | Yes |
 | `dedicated_ips` with `managed` | Extra price | Extra price | Yes | Yes |
 | `dedicated_ips` with `standard` | Extra price | Extra price | Extra price | Extra price |

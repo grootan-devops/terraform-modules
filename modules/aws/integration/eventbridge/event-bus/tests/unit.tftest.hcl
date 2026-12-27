@@ -6,6 +6,10 @@ variables {
 }
 
 mock_provider "aws" {
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-source:mocked" }
+  }
+
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111122223333" }
   }

@@ -31,6 +31,10 @@ locals {
   hosted_by_hand      = { for name, profile in var.profiles : name => profile if try(profile.hosted.changed_by_hand, false) }
   validator_functions = { for name, profile in var.profiles : name => profile.validator_function.arn if profile.validator_function != null }
 
+  validator_statement_ids = {
+    for name in keys(local.validator_functions) : name => length("${local.rendered_name}-${name}") <= 100 ? "${local.rendered_name}-${replace(name, ".", "-")}" : "${substr("${local.rendered_name}-${replace(name, ".", "-")}", 0, 91)}-${substr(sha1(name), 0, 8)}"
+  }
+
   buckets    = [for profile in values(var.profiles) : profile.s3 if profile.s3 != null]
   parameters = [for profile in values(var.profiles) : profile.parameter if profile.parameter != null]
   secrets    = [for profile in values(var.profiles) : profile.secret if profile.secret != null]

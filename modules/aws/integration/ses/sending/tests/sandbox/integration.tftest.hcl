@@ -16,6 +16,14 @@ run "setup_kms" {
 
   variables {
     deletion_window_in_days = 7
+
+    key_policy_statements = {
+      ses = {
+        principals = { Service = ["ses.amazonaws.com"] }
+        actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:sns:topicArn", values = ["arn:aws:sns:*:*:ses-sbx-dev-events"] }]
+      }
+    }
   }
 }
 
@@ -34,7 +42,7 @@ run "setup_topic" {
       Ses = {
         actions            = ["SNS:Publish"]
         service_principals = ["ses.amazonaws.com"]
-        conditions         = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:ses:*:*:configuration-set/ses-sbx-dev-email"] }]
+        conditions         = [{ test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:ses:*:${split(":", run.setup_kms.arn)[4]}:configuration-set/ses-sbx-dev-email"] }]
       }
     }
   }

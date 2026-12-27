@@ -103,6 +103,11 @@ resource "aws_bedrockagentcore_gateway" "this" {
 
   lifecycle {
     replace_triggered_by = [terraform_data.new_gateway]
+
+    precondition {
+      condition     = !var.mcp.tool_search || contains(local.tool_search_regions, data.aws_region.current.region)
+      error_message = "mcp.tool_search does not exist in ${data.aws_region.current.region}. AWS has it in ${join(", ", local.tool_search_regions)}."
+    }
   }
 }
 

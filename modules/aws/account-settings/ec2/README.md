@@ -122,7 +122,7 @@ unencrypted AMIs. The key must be a symmetric key of the same account and Region
 | --- | --- |
 | People and roles that launch instances or create volumes | `kms:CreateGrant`, `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKeyWithoutPlaintext` and `kms:ReEncrypt*` in their IAM policy. The default key policy of `security/kms` allows IAM to do this. Also the EBS CSI driver of EKS |
 | **Auto Scaling** (also behind EKS managed node groups and other services) | Its service-linked role `AWSServiceRoleForAutoScaling` must be in the key policy: `key_user_arns` **and** `grant_user_arns` of `security/kms`, as in the [complete example](examples/main.tf) |
-| Spot Fleet with encrypted AMIs or snapshots | The same for `AWSServiceRoleForEC2SpotFleet`, or a grant |
+| Spot Instances, Spot Fleet or EC2 Fleet with encrypted AMIs or snapshots | The same for `AWSServiceRoleForEC2Spot`, `AWSServiceRoleForEC2SpotFleet` or `AWSServiceRoleForEC2Fleet`, or a grant |
 | Another account that uses your AMIs or snapshots | A statement in `key_policy_statements` of `security/kms` |
 
 - **Without the entry for Auto Scaling, new instances fail to start**, also in groups that worked before.

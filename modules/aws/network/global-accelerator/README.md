@@ -119,7 +119,7 @@ Off by default. `flow_logs = { s3_bucket = <name> }` turns them on. The module c
 | --- | --- |
 | A bucket policy that lets `delivery.logs.amazonaws.com` write, limited to your account | `policy_statements = module.<this>.flow_logs_bucket_policy_statements` of `storage/s3/standard` |
 | With a customer managed key: `kms:GenerateDataKey` for `delivery.logs.amazonaws.com` | `service_principals` of `security/kms`, as in the complete example |
-| A lifecycle rule, or the files stay for ever | `lifecycle_configuration` of `storage/s3/standard`. The example keeps 3 days |
+| A lifecycle rule, or the files stay for ever | `retention` of `storage/s3/standard`. The example keeps 3 days |
 
 - The role that applies Terraform needs `logs:CreateLogDelivery`, `logs:DeleteLogDelivery`, `s3:GetBucketPolicy` and
   `s3:PutBucketPolicy`. With the last two, AWS may add its own statements to the bucket policy, and the next apply of the

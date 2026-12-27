@@ -46,6 +46,7 @@ flowchart LR
 | `aws_resourceexplorer2_index.this[0]` | By default | `index_type` |
 | `aws_resourceexplorer2_index.other_region["<Region>"]` | One per Region | `other_regions` |
 | `aws_resourceexplorer2_view.this["<label>"]` | One per entry | `views` |
+| `terraform_data.scope["<label>"]` | One per entry. It makes a new view when `scope` changes, because AWS cannot change it. Nothing in AWS | `views[*].scope` |
 
 A view is named `<application>-<environment>-<name>-<label>`.
 
@@ -106,7 +107,7 @@ Every argument of the two resources in `hashicorp/aws` v6.75.0, and the input th
 
 - **Who can use a view sees names, ARNs and tags of everything in it**, also without rights for the resources. Give
   `resource-explorer-2:Search` only for the ARN of a view.
-- Tags can be left out with `include_tags = false`.
+- Tags can be left out with `include_tags = false`. A `filter` with `tag:`, `tag.key:` or `tag.value:` then fails at plan.
 - A view with `scope` shows the resources of other accounts. Share it only with accounts that may see them.
 
 ### Baseline features
@@ -171,7 +172,7 @@ shares that view. The second call prepares one more account. All IDs are placeho
 | --- | --- |
 | `index_type` | In place. **After an `AGGREGATOR` becomes `LOCAL`, AWS allows a new one only 24 hours later** |
 | A label of `views`, or a part of the name | Replaces the view, with a new ARN. Share it again |
-| `scope` | Replaces the view |
+| `scope`, also taking it out | Replaces the view, with a new ARN. Share it again |
 | Removing a Region from `other_regions` | Its resources disappear from the search |
 
 ### What can fail
@@ -183,6 +184,7 @@ shares that view. The second call prepares one more account. All IDs are placeho
 | A view with `scope` is refused | Not the management account or delegated administrator, or trusted access is off | See [Choosing inputs](#choosing-inputs) |
 | An account is missing in the search | It has no index, or its `AGGREGATOR` is in another Region | Call the module there with the same Region |
 | Somebody finds nothing | No rights for the view | Allow `resource-explorer-2:Search` and `GetView` |
+| The Region has no default view after `default` moved to another view | Terraform changes both views at once, and the old one may come last | Apply once more |
 
 ### Sandbox test
 

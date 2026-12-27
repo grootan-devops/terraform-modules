@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -87,8 +87,8 @@ variable "licenses" {
   }
 
   validation {
-    condition     = alltrue([for key, item in var.licenses : item == null || try(item.count == null || (item.count >= 0 && floor(item.count) == item.count), false)])
-    error_message = "licenses count must be a whole number of 0 or more. Invalid keys: ${join(", ", [for key, item in var.licenses : key if !(item == null || try(item.count == null || (item.count >= 0 && floor(item.count) == item.count), false))])}."
+    condition     = alltrue([for key, item in var.licenses : item == null || try(item.count == null || (item.count >= 1 && floor(item.count) == item.count), false)])
+    error_message = "licenses count must be a whole number of 1 or more, because the provider does not send 0 to AWS. Invalid keys: ${join(", ", [for key, item in var.licenses : key if !(item == null || try(item.count == null || (item.count >= 1 && floor(item.count) == item.count), false))])}."
   }
 
   validation {
@@ -99,6 +99,11 @@ variable "licenses" {
   validation {
     condition     = alltrue([for key, item in var.licenses : item == null || try(alltrue([for rule, value in item.rules : contains(local.rule_names[item.counting_type], rule) && can(regex(local.rule_values[rule], value))]), false)])
     error_message = "licenses rules must be rules that AWS has for the counting_type, with a value that fits. See the README. Invalid keys: ${join(", ", [for key, item in var.licenses : key if !(item == null || try(alltrue([for rule, value in item.rules : contains(local.rule_names[item.counting_type], rule) && can(regex(local.rule_values[rule], value))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for key, item in var.licenses : item == null || try(!contains(["Core", "Socket"], item.counting_type) || lookup(item.rules, "allowedTenancy", "EC2-DedicatedHost") == "EC2-DedicatedHost", false)])
+    error_message = "licenses rules allowedTenancy must be EC2-DedicatedHost for counting_type Core and Socket: AWS wants Dedicated Hosts for them. Invalid keys: ${join(", ", [for key, item in var.licenses : key if !(item == null || try(!contains(["Core", "Socket"], item.counting_type) || lookup(item.rules, "allowedTenancy", "EC2-DedicatedHost") == "EC2-DedicatedHost", false))])}."
   }
 
   validation {

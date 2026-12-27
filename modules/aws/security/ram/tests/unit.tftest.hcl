@@ -152,7 +152,7 @@ run "tags_bad_key" {
 
   variables {
     shares = { s = { resource_arns = ["arn:aws:ec2:eu-west-1:111122223333:transit-gateway/tgw-1"], share_with = ["444455556666"] } }
-    tags   = { "bad key" = "v" }
+    tags   = { "bad*key" = "v" }
   }
 
   expect_failures = [var.tags]

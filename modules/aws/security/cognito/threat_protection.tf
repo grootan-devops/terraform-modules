@@ -44,8 +44,8 @@ resource "aws_cognito_risk_configuration" "this" {
     for_each = length(var.threat_protection.blocked_ip_ranges) + length(var.threat_protection.trusted_ip_ranges) == 0 ? [] : [1]
 
     content {
-      blocked_ip_range_list = var.threat_protection.blocked_ip_ranges
-      skipped_ip_range_list = var.threat_protection.trusted_ip_ranges
+      blocked_ip_range_list = length(var.threat_protection.blocked_ip_ranges) == 0 ? null : var.threat_protection.blocked_ip_ranges
+      skipped_ip_range_list = length(var.threat_protection.trusted_ip_ranges) == 0 ? null : var.threat_protection.trusted_ip_ranges
     }
   }
 }

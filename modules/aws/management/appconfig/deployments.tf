@@ -20,7 +20,7 @@ resource "aws_appconfig_deployment" "this" {
   configuration_version    = each.value.hosted ? tostring(aws_appconfig_hosted_configuration_version.this[each.value.profile].version_number) : each.value.version
   deployment_strategy_id   = startswith(each.value.strategy, "AppConfig.") ? each.value.strategy : aws_appconfig_deployment_strategy.this[each.value.strategy].id
   kms_key_identifier       = var.kms_key_arn
-  tags                     = merge(local.tags, { Name = "${local.rendered_name}-${replace(each.key, "/", "-")}" })
+  tags                     = merge(local.tags, { Name = substr("${local.rendered_name}-${replace(each.key, "/", "-")}", 0, 256) })
 
   depends_on = [aws_appconfig_extension_association.events, aws_appconfig_extension_association.this]
 }
@@ -34,7 +34,7 @@ resource "aws_appconfig_deployment" "first" {
   configuration_version    = tostring(aws_appconfig_hosted_configuration_version.first[each.value.profile].version_number)
   deployment_strategy_id   = startswith(each.value.strategy, "AppConfig.") ? each.value.strategy : aws_appconfig_deployment_strategy.this[each.value.strategy].id
   kms_key_identifier       = var.kms_key_arn
-  tags                     = merge(local.tags, { Name = "${local.rendered_name}-${replace(each.key, "/", "-")}" })
+  tags                     = merge(local.tags, { Name = substr("${local.rendered_name}-${replace(each.key, "/", "-")}", 0, 256) })
 
   lifecycle {
     ignore_changes = [configuration_version, deployment_strategy_id, kms_key_identifier]

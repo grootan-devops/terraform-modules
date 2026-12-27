@@ -18,6 +18,13 @@ resource "aws_securitylake_aws_log_source" "this" {
   depends_on = [aws_securitylake_data_lake.this, aws_securitylake_data_lake.other]
 }
 
+check "waf_of_cloudfront" {
+  assert {
+    condition     = data.aws_partition.current.partition != "aws" || try(contains(local.source_regions["WAF"], "us-east-1"), true)
+    error_message = "sources[\"WAF\"] collects in ${join(", ", try(local.source_regions["WAF"], []))}, but WAF writes the logs of CloudFront only in us-east-1, so they are missing. Add us-east-1 to other_regions and to regions of the source. Without a web ACL on CloudFront nothing is missing."
+  }
+}
+
 resource "aws_securitylake_custom_log_source" "this" {
   for_each = local.custom_sources
 

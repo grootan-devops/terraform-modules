@@ -47,7 +47,7 @@ output "caller_role_arn" {
 }
 
 output "endpoint_arns" {
-  description = "Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them."
+  description = "Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them, together with the output arn: AWS checks both."
   type        = map(string)
   value       = local.endpoint_arns
 }

@@ -156,7 +156,7 @@ variable "private_dns" {
 }
 
 variable "supported_regions" {
-  description = "More Regions from which consumers can connect, for Network Load Balancers. Your own Region is added by the module. To take the last one away, write your own Region. AWS charges for each more Region."
+  description = "More Regions from which consumers can connect, for Network Load Balancers. Your own Region is added by the module. To take the last one away, write your own Region. AWS charges by the hour for each other Region from which an endpoint is connected."
   type        = set(string)
   default     = []
   nullable    = false

@@ -64,12 +64,22 @@ module "alerts" {
 module "repair_role" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
 
-  application         = "shop"
-  environment         = "prod"
-  name                = "config-repair"
-  trusted_services    = ["ssm.amazonaws.com"]
-  trust_conditions    = { "ssm.amazonaws.com" = { source_accounts = ["111122223333"] } }
-  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AmazonSSMAutomationRole"]
+  application      = "shop"
+  environment      = "prod"
+  name             = "config-repair"
+  trusted_services = ["ssm.amazonaws.com"]
+  trust_conditions = { "ssm.amazonaws.com" = { source_accounts = ["111122223333"] } }
+
+  inline_policies = {
+    repair = {
+      statements = {
+        Versioning = {
+          actions   = ["s3:GetBucketVersioning", "s3:PutBucketVersioning"]
+          resources = ["arn:aws:s3:::*"]
+        }
+      }
+    }
+  }
 }
 
 module "config" {
@@ -121,7 +131,7 @@ module "config" {
     }
   }
 
-  aggregator = { account_ids = ["444455556666"] }
+  aggregator = { account_ids = ["111122223333", "444455556666"] }
 
   alerts = { team = { sns_topic_arn = module.alerts.arn } }
 }

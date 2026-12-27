@@ -86,6 +86,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/vendedlogs/bedrock-agentcore/shop-prod-support/agent" }
   }
 
+  mock_resource "aws_cloudwatch_log_delivery_source" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-source:mocked" }
+  }
+
   mock_resource "aws_cloudwatch_log_delivery_destination" {
     defaults = { arn = "arn:aws:logs:us-east-1:111122223333:delivery-destination:mocked" }
   }
@@ -511,6 +515,20 @@ run "login_with_a_token" {
   assert {
     condition     = output.invoke_policy_json == null && terraform_data.new_agent.input == "jwt"
     error_message = "With a token there is no IAM policy, and the login change makes a new agent."
+  }
+}
+
+run "login_with_an_oauth_server" {
+  command   = plan
+  state_key = "login_with_an_oauth_server"
+
+  variables {
+    jwt = { discovery_url = "https://login.example.com/.well-known/oauth-authorization-server/shop", clients = ["web"] }
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].discovery_url == "https://login.example.com/.well-known/oauth-authorization-server/shop"
+    error_message = "The address of an OAuth server must work too."
   }
 }
 
@@ -1971,15 +1989,48 @@ run "refuses_skill_path_up" {
   expect_failures = [var.skills]
 }
 
-run "refuses_skill_path_without_image" {
+run "skill_folder_without_own_image" {
   command   = plan
-  state_key = "refuses_skill_path_without_image"
+  state_key = "skill_folder_without_own_image"
 
   variables {
-    skills = { paths = ["a"] }
+    skills = { paths = [".agents/skills/refunds"] }
   }
 
-  expect_failures = [var.skills]
+  assert {
+    condition     = aws_bedrockagentcore_harness.this[0].skill[0].path == ".agents/skills/refunds" && length(aws_bedrockagentcore_harness.this[0].environment_artifact) == 0
+    error_message = "A folder that a command makes at the start of a session needs no own image."
+  }
+}
+
+run "harness_image_with_tag_and_digest" {
+  command   = plan
+  state_key = "harness_image_with_tag_and_digest"
+
+  variables {
+    container = { image_uri = "public.ecr.aws/shop/agent:1.0.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_harness.this[0].environment_artifact[0].container_configuration[0].container_uri == "public.ecr.aws/shop/agent:1.0.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    error_message = "An image can have a tag and a digest."
+  }
+}
+
+run "runtime_image_with_tag_and_digest" {
+  command   = plan
+  state_key = "runtime_image_with_tag_and_digest"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/a:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_artifact[0].container_configuration[0].container_uri == "111122223333.dkr.ecr.us-east-1.amazonaws.com/a:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" && one([for statement in local.role_statements : statement.Resource if statement.Sid == "PullImage"])[0] == "arn:aws:ecr:us-east-1:111122223333:repository/a"
+    error_message = "An image can have a tag and a digest, and the role may pull its repository."
+  }
 }
 
 run "refuses_image_of_docker_hub" {
@@ -2069,6 +2120,19 @@ run "refuses_header_of_aws" {
   expect_failures = [var.runtime]
 }
 
+run "refuses_header_that_aws_keeps" {
+  command   = plan
+  state_key = "refuses_header_that_aws_keeps"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/a:1", request_headers = ["X-Tenant", "User-Agent"] }
+  }
+
+  expect_failures = [var.runtime]
+}
+
 run "refuses_authorization_without_jwt" {
   command   = plan
   state_key = "refuses_authorization_without_jwt"
@@ -2091,6 +2155,45 @@ run "refuses_variable_of_the_module" {
   }
 
   expect_failures = [var.environment_variables]
+}
+
+run "largest_environment_variables" {
+  command   = plan
+  state_key = "largest_environment_variables"
+
+  variables {
+    environment_variables = { TEXT = format("%04065d", 0) }
+  }
+
+  assert {
+    condition     = sum([for name, value in nonsensitive(aws_bedrockagentcore_harness.this[0].environment_variables) : length(name) + length(value)]) == 4096
+    error_message = "All variables of a harness together may have 4096 characters."
+  }
+}
+
+run "refuses_too_many_characters_in_variables" {
+  command   = plan
+  state_key = "refuses_too_many_characters_in_variables"
+
+  variables {
+    environment_variables = { ONE = format("%02100d", 0), TWO = format("%02100d", 0) }
+  }
+
+  expect_failures = [var.environment_variables]
+}
+
+run "refuses_too_many_characters_with_those_of_the_module" {
+  command   = plan
+  state_key = "refuses_too_many_characters_with_those_of_the_module"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/a:1" }
+    mcp_servers   = { for index in range(30) : "server-${index}" => { url = "https://mcp-${index}.example.com/${format("%0100d", index)}" } }
+  }
+
+  expect_failures = [aws_bedrockagentcore_agent_runtime.this]
 }
 
 run "refuses_idle_above_lifetime" {
@@ -2639,6 +2742,33 @@ run "refuses_unknown_builtin_evaluator" {
 
   variables {
     evaluation = { online = { builtin = ["Helpfulness"] } }
+  }
+
+  expect_failures = [var.evaluation]
+}
+
+run "evaluator_with_right_answers" {
+  command   = plan
+  state_key = "evaluator_with_right_answers"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { evaluators = { exact = { level = "trace", instructions = "Compare {assistant_turn} with {expected_response}", model = { id = "amazon.nova-pro-v1:0" }, ratings = { good = { definition = "Good", value = 1 }, bad = { definition = "Bad", value = 0 } } } } }
+  }
+
+  assert {
+    condition     = keys(aws_bedrockagentcore_evaluator.this) == ["exact"] && length(aws_bedrockagentcore_online_evaluation_config.this) == 0
+    error_message = "An evaluator with right answers works without online."
+  }
+}
+
+run "refuses_online_with_right_answers" {
+  command   = plan
+  state_key = "refuses_online_with_right_answers"
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    evaluation  = { online = {}, evaluators = { exact = { level = "trace", instructions = "Compare {assistant_turn} with {expected_response}", model = { id = "amazon.nova-pro-v1:0" }, ratings = { good = { definition = "Good", value = 1 }, bad = { definition = "Bad", value = 0 } } } } }
   }
 
   expect_failures = [var.evaluation]

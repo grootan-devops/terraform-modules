@@ -123,7 +123,7 @@ variable "base_image" {
 }
 
 variable "environment_variables" {
-  description = "Settings of your app, the same for all MicroVMs of the image. At most 100. Not for secrets: they are in the snapshot. Your app gives each MicroVM its own values with runHookPayload when it starts one."
+  description = "Settings of your app, the same for all MicroVMs of the image. At most 100. Not for secrets: they are in the snapshot. Values of one user go to its MicroVM with the first request."
   type        = map(string)
   default     = {}
   nullable    = false

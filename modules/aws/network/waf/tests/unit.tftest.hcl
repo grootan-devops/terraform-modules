@@ -371,6 +371,32 @@ run "association_arn_fails" {
   expect_failures = [var.association_arns]
 }
 
+run "association_of_other_services" {
+  command = plan
+
+  variables {
+    association_arns = {
+      runner = "arn:aws:apprunner:eu-west-1:111122223333:service/shop/8fe1e10304f84fd2b0df550fe98a71fa"
+      access = "arn:aws:ec2:eu-west-1:111122223333:verified-access-instance/vai-0123456789abcdef0"
+    }
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl_association.this) == 2
+    error_message = "App Runner and Verified Access can have a web ACL too."
+  }
+}
+
+run "association_of_a_server_fails" {
+  command = plan
+
+  variables {
+    association_arns = { server = "arn:aws:ec2:eu-west-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  expect_failures = [var.association_arns]
+}
+
 run "default_action_fails" {
   command = plan
 
@@ -492,11 +518,67 @@ run "both_countries_fails" {
   expect_failures = [var.only_countries]
 }
 
+run "fifty_countries" {
+  command = plan
+
+  variables {
+    only_countries = [for number in range(50) : "${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", floor(number / 26), 1)}${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", number % 26, 1)}"]
+  }
+
+  assert {
+    condition     = length(jsondecode(local.own_rules_json)[0].Statement.NotStatement.Statement.GeoMatchStatement.CountryCodes) == 50
+    error_message = "AWS takes 50 countries in one rule."
+  }
+}
+
+run "too_many_countries_fails" {
+  command = plan
+
+  variables {
+    only_countries = [for number in range(51) : "${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", floor(number / 26), 1)}${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", number % 26, 1)}"]
+  }
+
+  expect_failures = [var.only_countries]
+}
+
+run "too_many_blocked_countries_fails" {
+  command = plan
+
+  variables {
+    blocked_countries = [for number in range(51) : "${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", floor(number / 26), 1)}${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", number % 26, 1)}"]
+  }
+
+  expect_failures = [var.blocked_countries]
+}
+
 run "rate_limit_fails" {
   command = plan
 
   variables {
     rate_limits = { a = { limit = 9 } }
+  }
+
+  expect_failures = [var.rate_limits]
+}
+
+run "four_rate_limits" {
+  command = plan
+
+  variables {
+    rate_limits = { for name in ["a", "b", "c", "d"] : name => { limit = 100 } }
+  }
+
+  assert {
+    condition     = length(jsondecode(local.own_rules_json)) == 4
+    error_message = "AWS takes four rate limits in one rule group."
+  }
+}
+
+run "five_rate_limits_fail" {
+  command = plan
+
+  variables {
+    rate_limits = { for name in ["a", "b", "c", "d", "e"] : name => { limit = 100 } }
   }
 
   expect_failures = [var.rate_limits]

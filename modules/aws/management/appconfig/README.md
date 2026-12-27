@@ -124,7 +124,9 @@ and deploy flags in the console, and Terraform never overwrites them.
 - Later changes of `content`, `strategy` and the key are ignored for this profile. A new key works from the next deployment in the console,
   where you choose it. See [A new key](#a-new-key).
 - Switching from `true` to `false`, or back, deploys the `content` of your code once. Copy the current flags into the code before.
-- Give people the right to change only this profile: `appconfig:CreateHostedConfigurationVersion` and `appconfig:StartDeployment`.
+- Give people the right to change only this profile: `appconfig:CreateHostedConfigurationVersion` and `appconfig:StartDeployment`, and the
+  rights on the key in [Key policy](#key-policy).
+- To remove or replace such a profile, first delete the versions that people made, see [What can fail](#what-can-fail).
 
 ### Rollback
 
@@ -133,7 +135,8 @@ AppConfig goes back to the last content when one of `rollback_alarm_arns` fires 
 - **`INSUFFICIENT_DATA` also rolls back.** Use alarms with `treat_missing_data = "notBreaching"`, or a new alarm stops every deployment.
 - An alarm with its actions turned off does not roll back.
 - **Terraform does not see a rollback.** The plan shows no change, but the apps have the old content. Use `alerts`, correct the content and apply.
-- Go back by hand within 72 hours: `aws appconfig stop-deployment --allow-revert` with the IDs of the outputs.
+- Go back by hand within 72 hours: `aws appconfig stop-deployment --allow-revert --application-id <id> --environment-id <id>
+  --deployment-number <number>`. The IDs are outputs, `aws appconfig list-deployments` shows the number.
 
 ### How an app reads it
 
@@ -174,6 +177,7 @@ AppConfig uses the key with the rights of the caller, so the normal policy of `s
 | Who | Needs on `kms_key_arn` |
 | --- | --- |
 | The role that runs Terraform | `kms:GenerateDataKey`, `kms:Decrypt`, `kms:DescribeKey` |
+| People who change flags in the console | `kms:GenerateDataKey`, `kms:Decrypt` |
 | An app | `kms:Decrypt`. It is in `reader_policy_json` |
 | The role that reads `s3`, `parameter` and `secret` | `kms:Decrypt` on the key of the source. Put this key into `roles.retrieval.kms_key_arns` when it is another one |
 
@@ -364,6 +368,7 @@ with `functions` or `notify` in one extension; `role` with other settings of the
 | The app gets `ResourceNotFoundException` | Nothing was deployed to this environment, or a wrong name | Look at `deploy_to` |
 | `AccessDeniedException` with KMS in the text | The role of the app lacks the right on the key | Use `reader_policy_json` |
 | Delete of an environment fails | A deployment still runs, or deletion protection is on | Wait, or stop the deployment |
+| Delete of a profile fails: "there are still hosted configuration versions" | People made versions in the console, which Terraform does not know | Delete them with `aws appconfig delete-hosted-configuration-version`, then apply again |
 
 ### Quotas
 

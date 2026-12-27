@@ -45,7 +45,7 @@ resource "aws_cloudwatch_log_delivery_destination" "access_logs" {
 resource "aws_cloudwatch_log_delivery" "access_logs" {
   count = var.access_logs.create ? 1 : 0
 
-  delivery_source_name     = aws_cloudwatch_log_delivery_source.access_logs[0].name
+  delivery_source_name     = split(":", aws_cloudwatch_log_delivery_source.access_logs[0].arn)[6]
   delivery_destination_arn = aws_cloudwatch_log_delivery_destination.access_logs[0].arn
   tags                     = merge(local.tags, { Name = "${local.short_name}-s3-access" })
 

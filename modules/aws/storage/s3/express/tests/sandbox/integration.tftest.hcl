@@ -1,3 +1,11 @@
+variable "sandbox_express_zone_id" {
+  type = string
+}
+
+variable "sandbox_principal_arn" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -20,20 +28,20 @@ run "setup_kms" {
 
 run "defaults" {
   variables {
-    zone_id       = var.sandbox_zone_id
+    zone_id       = var.sandbox_express_zone_id
     kms_key_arn   = run.setup_kms.arn
     force_destroy = true
   }
 
   assert {
-    condition     = endswith(output.id, "--${var.sandbox_zone_id}--x-s3") && strcontains(output.arn, ":s3express:")
+    condition     = endswith(output.id, "--${var.sandbox_express_zone_id}--x-s3") && strcontains(output.arn, ":s3express:")
     error_message = "AWS must accept the bucket, its key, its policy and the clean-up of uploads."
   }
 }
 
 run "every_feature" {
   variables {
-    zone_id         = var.sandbox_zone_id
+    zone_id         = var.sandbox_express_zone_id
     kms_key_arn     = run.setup_kms.arn
     force_destroy   = true
     min_tls_version = "1.3"

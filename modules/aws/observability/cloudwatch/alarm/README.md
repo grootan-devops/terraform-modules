@@ -11,7 +11,7 @@ With only the required inputs it creates nothing.
 | --- | --- |
 | Layer | `any` |
 | Create it | Only for alarms that no module has. Every service module makes its own with `alarms` |
-| Price while idle | Each alarm by the month |
+| Price while idle | Each metric of an alarm by the month |
 
 ## Connects to
 
@@ -81,6 +81,31 @@ Each entry of `alarms` has exactly one way to get its number:
 **The rule of a composite alarm** uses keys, not names: `ALARM(cpu) AND NOT ALARM(deploy)`. A key is one of `alarms`, or
 one of its own `other_alarms`, which holds names or ARNs from elsewhere. You can write `ALARM`, `OK`,
 `INSUFFICIENT_DATA`, `AND`, `OR`, `NOT`, `AT_LEAST(2, ALARM, (a, b, c))` and parentheses.
+
+### Fields of an alarm
+
+| Field of `alarms` | Default | Meaning |
+| --- | --- | --- |
+| `description` | Required | What to do when it fires |
+| `comparison_operator` | Required, but not with `promql_query` | `GreaterThanThreshold`, `GreaterThanOrEqualToThreshold`, `LessThanThreshold` or `LessThanOrEqualToThreshold`. With a band `GreaterThanUpperThreshold`, `LessThanLowerThreshold` or `LessThanLowerOrGreaterThanUpperThreshold` |
+| `threshold`, or `threshold_metric_id` | One is required, but not with `promql_query` | The limit, or the key of the query with the band |
+| `evaluation_periods` | Required, but not with `promql_query` | How many periods it looks at. All together at most 7 days, 1 day with a `period` below one hour, and **3 hours with a `SELECT` query**. AWS allows [200 alarms with `SELECT`](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cloudwatch-metrics-insights-limits.html) in a Region and does not raise it |
+| `datapoints_to_alarm` | All of them | How many of these periods must be bad |
+| `namespace`, `metric_name`, `dimensions` | `null`, `{}` | The one metric, with **all** its dimensions |
+| `statistic`, or `extended_statistic` | One is required for one metric | `Sum`, `Average`, `Minimum`, `Maximum` or `SampleCount`, or such as `p99` |
+| `period` | Required for one metric | 10, 20, 30 or a multiple of 60 seconds. Below 60 it costs more |
+| `unit` | `null` | Best left out: with a wrong unit there is no data |
+| `treat_missing_data` | `missing` | No data is unknown (`missing`), changes nothing (`ignore`), is bad (`breaching`) or good (`notBreaching`) |
+| `evaluate_low_sample_count_percentiles` | `null` | `ignore` changes nothing while there are too few values for `p99` |
+| `actions_enabled` | `true` | `false` sends no message |
+| `alarm_actions`, `ok_actions` | `sns_topic_arn` | At most 5 ARNs each. `[]` sends nothing |
+| `insufficient_data_actions` | None | At most 5 ARNs |
+| `metric_queries` | `{}` | Key to `{ metric_name, namespace, dimensions, stat, period, unit, account_id }` or `{ expression, period }`, both with `label` and `return_data = false`. At most 10 of each kind. Exactly one has `return_data = true`; with a band the metric and the band have it |
+| `promql_query`, `evaluation_interval` | `null` | The query, and how often it runs: 10, 20, 30 or a multiple of 60 seconds, at most 3600. Not in every Region, see [Sandbox test](#sandbox-test) |
+| `promql_pending_period`, `promql_recovery_period` | `null` | Seconds that it must be bad before the alarm, and good before it ends |
+| `wall_clock_window`, `wall_clock_timezone` | `false`, UTC | Whole minutes, hours, days or weeks of the clock. Only periods of 60, 300, 3600, 86400 and 604800 |
+| `warm_up_period_duration_in_minutes` | `null` | No alarm in the first 1 to 2880 minutes. It ends early when there is enough data |
+| `warm_up_only_start_evaluating_after_warm_up_period_ends` | `false` | `true` always waits to the end |
 
 ### Accounts and Regions
 
@@ -157,7 +182,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 | IAM | Creates no role. |
 | Public access | Not public. |
 | Secrets | None. |
-| Cost | You pay for each alarm. Nothing grows. |
+| Cost | You pay for each metric of an alarm, not for each alarm. **An alarm with `SELECT` grows with your resources**, see below. |
 
 ## Requirements & Providers
 
@@ -170,7 +195,10 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 the resources or arguments was deprecated in the provider, and CloudWatch alarms was on none of the AWS maintenance,
 sunset or shutdown lists.
 
-AWS charges for each alarm. A composite alarm costs more than a metric alarm, and mute rules are free.
+[AWS charges](https://aws.amazon.com/cloudwatch/pricing/) for each metric in an alarm: `metric_queries` with three metrics cost three
+times as much as one, and `ANOMALY_DETECTION_BAND` counts as two more. **A `SELECT` query costs one for each metric that it reads**, so
+an alarm over all queues of an account costs as much as one alarm for each queue. PromQL also costs by the data that it reads. A composite
+alarm costs more than a metric alarm, and mute rules are free.
 
 ## Usage Example
 
@@ -193,7 +221,7 @@ alarm, three composite alarms and two mute rules. All names and IDs are placehol
 | `name` | Last part of the name. Letters, digits and `_ . -`. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `sns_topic_arn` | Topic for messages when an alarm starts and ends. | `string` | `null` | No |
-| `alarms` | Metric alarms by key. `description` is always required, see [Choosing inputs](#choosing-inputs). | `map(object({...}))` | `{}` | No |
+| `alarms` | Metric alarms by key. `description` is always required, see [Choosing inputs](#choosing-inputs) and [Fields of an alarm](#fields-of-an-alarm). | `map(object({...}))` | `{}` | No |
 | `composite_alarms` | Key to `{ description, rule, other_alarms = {}, actions_enabled = true, alarm_actions, ok_actions, insufficient_data_actions, suppressor = null }`. | `map(object({...}))` | `{}` | No |
 | `mute_rules` | Key to `{ alarm_keys, expression, duration, timezone, description, start_date, expire_date }`. `expression` is `cron(...)` or `at(...)`, `duration` such as `PT2H`. | `map(object({...}))` | `{}` | No |
 
@@ -228,7 +256,7 @@ Keys have lowercase letters, digits, `_` and `-`. `alarms` and `composite_alarms
 `tests/sandbox` creates one alarm of each kind, a composite alarm and a mute rule. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- It costs a few cents, leaves nothing behind and works in any Region.
+- It costs a few cents and leaves nothing behind. It works in every Region that has PromQL: not in Bahrain, UAE, Israel, Chile, GovCloud and China.
 - It sends no message.
 
 ## AWS References

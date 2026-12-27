@@ -14,15 +14,7 @@ module "metastore_role" {
   permissions_boundary_arn = var.roles.metastore.permissions_boundary_arn
 
   inline_policies = var.encryption == "customer_key" ? {
-    use-keys = {
-      statements = {
-        UseKeys = {
-          actions    = ["kms:Decrypt", "kms:GenerateDataKey"]
-          resources  = values(local.customer_keys)
-          conditions = [{ test = "StringLike", variable = "kms:ViaService", values = ["s3.*.${data.aws_partition.current.dns_suffix}"] }]
-        }
-      }
-    }
+    use-keys = { statements = local.metastore_statements }
   } : {}
 }
 

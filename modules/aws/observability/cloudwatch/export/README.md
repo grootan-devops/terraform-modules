@@ -258,7 +258,7 @@ key, bucket, log group, Firehose streams and alarm topic they need. All names an
 | `name` | Last part of the name, before the label. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
 | `log_sources` | Label to `{ resource_arn, log_type }`. | `map(object({...}))` | `{}` | No |
-| `log_destinations` | Label to `{ arn = null, xray = false, output_format = null, allowed_account_ids = [] }`. The format is `json`, `plain`, `w3c`, `raw` or `parquet`. | `map(object({...}))` | `{}` | No |
+| `log_destinations` | Label to `{ arn = null, xray = false, output_format = null, allowed_account_ids = [] }`. The format is `json`, `plain`, `w3c`, `raw`, or `parquet` for a bucket. | `map(object({...}))` | `{}` | No |
 | `log_deliveries` | Label to `{ source, destination or destination_arn, record_fields = [], field_delimiter = null, s3 = null }`. `s3` is `{ suffix_path = null, hive_compatible_path = false }`. | `map(object({...}))` | `{}` | No |
 | `metric_streams` | Label to a metric stream. See [Metric stream fields](#metric-stream-fields). | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn = null, disabled = [], thresholds = {} }`. See [Alarms](#alarms). | `object({...})` | `{}` | No |
@@ -288,7 +288,7 @@ No change here deletes data that was already delivered.
 | `log_destinations`: `output_format` | Replaces the destination and its deliveries |
 | `log_destinations`: `arn` | In place within the same service, replaced for another one. AWS refuses it while a delivery uses the destination |
 | `log_deliveries`: `source` or `destination` | Replaces the delivery |
-| `log_deliveries`: other fields | In place |
+| `log_deliveries`: other fields | In place. **Taking a field out keeps its last value:** write the new value, or give the delivery a new label |
 | `metric_streams`: any field | In place. **A new `output_format` can break the target**, so change both together |
 
 ### Alarms

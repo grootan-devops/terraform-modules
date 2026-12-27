@@ -1,3 +1,7 @@
+variable "sandbox_principal_arn" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

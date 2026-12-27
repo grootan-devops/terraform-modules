@@ -100,6 +100,14 @@ resource "aws_lambda_function" "pipeline" {
     }
   }
 
+  dynamic "dead_letter_config" {
+    for_each = local.dead_letter[*]
+
+    content {
+      target_arn = dead_letter_config.value.arn
+    }
+  }
+
   dynamic "durable_config" {
     for_each = var.durable[*]
 
@@ -242,6 +250,14 @@ resource "aws_lambda_function" "terraform" {
 
     content {
       apply_on = snap_start.value
+    }
+  }
+
+  dynamic "dead_letter_config" {
+    for_each = local.dead_letter[*]
+
+    content {
+      target_arn = dead_letter_config.value.arn
     }
   }
 

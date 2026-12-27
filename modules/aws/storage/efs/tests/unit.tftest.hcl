@@ -116,6 +116,32 @@ run "one_zone" {
   }
 }
 
+run "access_point_for_everything" {
+  command = plan
+
+  variables {
+    access_points = { all = { path = "/" } }
+  }
+
+  assert {
+    condition     = aws_efs_access_point.this["all"].root_directory[0].path == "/" && aws_efs_access_point.this["all"].posix_user[0].uid == 1000
+    error_message = "A function must be able to see all files."
+  }
+}
+
+run "many_security_groups" {
+  command = plan
+
+  variables {
+    security_group_ids = [for index in range(16) : format("sg-%017x", index)]
+  }
+
+  assert {
+    condition     = length(aws_efs_mount_target.this["eu-west-1a"].security_groups) == 16
+    error_message = "The limit is a quota of the VPC, at most 16."
+  }
+}
+
 run "never_archive" {
   command = plan
 
@@ -255,6 +281,16 @@ run "security_group_ids_fails" {
 
   variables {
     security_group_ids = []
+  }
+
+  expect_failures = [var.security_group_ids]
+}
+
+run "security_group_ids_count_fails" {
+  command = plan
+
+  variables {
+    security_group_ids = [for index in range(17) : format("sg-%017x", index)]
   }
 
   expect_failures = [var.security_group_ids]

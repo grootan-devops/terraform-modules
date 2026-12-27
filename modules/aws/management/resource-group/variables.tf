@@ -31,8 +31,8 @@ variable "name" {
   }
 
   validation {
-    condition     = length(var.application) + length(var.environment) + length(var.name) + 2 <= 127
-    error_message = "The rendered name <application>-<environment>-<name> must be at most 127 characters, the limit for the name of a group. Got ${length(var.application) + length(var.environment) + length(var.name) + 2}."
+    condition     = length(var.application) + length(var.environment) + length(var.name) + 2 <= 300
+    error_message = "The rendered name <application>-<environment>-<name> must be at most 300 characters, the limit for the name of a group. Got ${length(var.application) + length(var.environment) + length(var.name) + 2}."
   }
 }
 
@@ -48,8 +48,8 @@ variable "tags" {
   }
 
   validation {
-    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false)])
-    error_message = "tags keys must be 1 to 128 letters, digits and + = . _ : / -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9+=._:/-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
+    condition     = alltrue([for key, value in var.tags : can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false)])
+    error_message = "tags keys must be 1 to 128 letters, digits, spaces and + = . _ : / @ -, and values at most 256 characters. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(can(regex("^[a-zA-Z0-9 +=._:/@-]{1,128}$", key)) && try(length(value) <= 256, false))])}."
   }
 
   validation {
@@ -59,7 +59,7 @@ variable "tags" {
 }
 
 variable "groups" {
-  description = "Groups of resources, by label. Use match_tags: a tag to its values; a resource must have every tag, with any of the values. resource_types limits the types, all by default. configuration is only for groups that an AWS service uses, such as AWS::EC2::HostManagement: type to parameters to values. resource_arns puts resources in such a group."
+  description = "Groups of resources, by label. Use match_tags: a tag to its values; a resource must have every tag, with any of the values. resource_types limits the types, all by default. configuration is only for groups that an AWS service uses, such as AWS::EC2::HostManagement: type to parameters to values. It stands instead of match_tags; only AWS::NetworkFirewall::RuleGroup needs both. resource_arns puts resources in such a group."
   type = map(object({
     description    = optional(string, null)
     match_tags     = optional(map(list(string)), {})
@@ -76,8 +76,8 @@ variable "groups" {
   }
 
   validation {
-    condition     = alltrue([for key in keys(var.groups) : length("${var.application}-${var.environment}-${var.name}-${key}") <= 127 && !startswith(lower(var.application), "aws")])
-    error_message = "The name of a group, <application>-<environment>-<name>-<key>, must be at most 127 characters and must not start with aws. Invalid keys: ${join(", ", [for key in keys(var.groups) : key if !(length("${var.application}-${var.environment}-${var.name}-${key}") <= 127 && !startswith(lower(var.application), "aws"))])}."
+    condition     = alltrue([for key in keys(var.groups) : length("${var.application}-${var.environment}-${var.name}-${key}") <= 300 && !startswith(lower(var.application), "aws")])
+    error_message = "The name of a group, <application>-<environment>-<name>-<key>, must be at most 300 characters and must not start with aws. Invalid keys: ${join(", ", [for key in keys(var.groups) : key if !(length("${var.application}-${var.environment}-${var.name}-${key}") <= 300 && !startswith(lower(var.application), "aws"))])}."
   }
 
   validation {
@@ -86,8 +86,8 @@ variable "groups" {
   }
 
   validation {
-    condition     = alltrue([for key, item in var.groups : item == null || try((length(item.match_tags) > 0) != (length(item.configuration) > 0), false)])
-    error_message = "groups need match_tags or configuration, and AWS does not allow both. Invalid keys: ${join(", ", [for key, item in var.groups : key if !(item == null || try((length(item.match_tags) > 0) != (length(item.configuration) > 0), false))])}."
+    condition     = alltrue([for key, item in var.groups : item == null || try(contains(keys(item.configuration), "AWS::NetworkFirewall::RuleGroup") ? length(item.match_tags) > 0 : (length(item.match_tags) > 0) != (length(item.configuration) > 0), false)])
+    error_message = "groups need match_tags or configuration. Only AWS::NetworkFirewall::RuleGroup needs both, AWS allows it for no other configuration. Invalid keys: ${join(", ", [for key, item in var.groups : key if !(item == null || try(contains(keys(item.configuration), "AWS::NetworkFirewall::RuleGroup") ? length(item.match_tags) > 0 : (length(item.match_tags) > 0) != (length(item.configuration) > 0), false))])}."
   }
 
   validation {

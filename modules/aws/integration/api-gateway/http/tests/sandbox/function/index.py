@@ -16,7 +16,9 @@ def handler(event, context):
     if "methodArn" in event:
         statement = {"Effect": "Allow", "Action": "execute-api:Invoke", "Resource": event["methodArn"]}
         return {"principalId": "sandbox", "policyDocument": {"Version": "2012-10-17", "Statement": [statement]}}
-    return {"isAuthorized": True, "statusCode": 200, "body": "ok"}
+    if event.get("type") == "REQUEST":
+        return {"isAuthorized": True}
+    return {"statusCode": 200, "body": "ok"}
 
 
 def http(url):

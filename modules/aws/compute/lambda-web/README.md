@@ -78,6 +78,12 @@ flowchart LR
 
 AWS fixes these: ARM processors with 2 vCPU and 2 GB for each environment, 512 MB of code, at most 15 minutes for a request, no WebSockets. Python 3.15 is a preview and not for production.
 
+### What your app needs
+
+- It starts from `index.js` at the top of the `.zip`, or from the file in `environment_variables = { AWS_LAMBDA_NODEJS_ENTRYPOINT = "dist/index.js" }`.
+- **It must listen on the host and port in `AWS_LAMBDA_HTTP_ENDPOINT`** (`host:port`), which Lambda sets. On another port every request fails, although the revision is `Active`.
+- Libraries with native code are built for Linux on arm64.
+
 ### New releases
 
 **AWS never changes a revision.** A new release is a new one with a new ID, also when only a setting changes. The module does the steps in this order, so the app has no break and the address stays:
@@ -109,6 +115,8 @@ The address is always on the internet; AWS has no private one. What counts is wh
 | A whole organization | `callers` with `organization_id` |
 | Everybody, such as a public site | `public = true` on the endpoint. **Your app must then check who it is** |
 | Your own domain, a cache or a firewall | CloudFront in front, see below |
+
+**Who signs the requests** uses SigV4 for the service `lambda`, or SigV4A with the Region set `*` for `MultiRegion`, and always sends the header `X-Amz-Content-SHA256`. Without it AWS answers 403.
 
 **CloudFront** can sign the requests, so that only your site gets in: an origin access control of type `lambda` with `signing_behavior = "always-amz-auth"`, and `callers` with `cloudfront_distribution_arns`. `network/cloudfront` signs with `always`, which AWS does not take for web functions, so it works today only with an endpoint that is `public`, as an origin of type `web`. Do not send the `Host` header of the visitor on.
 
@@ -156,7 +164,7 @@ Not covered: the mode `LatestRevision`, because the old revision could then not 
 | Key, with `logs` | `logs.<region>.amazonaws.com` | `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:ReEncryptTo`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:DescribeKey` | `aws:SourceAccount` or the log group |
 | Key of the bucket, if it has one | `lambda.amazonaws.com` | `kms:Decrypt` | - |
 
-Who runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decrypt` on the key, read rights on the code and, with `network`, `lambda:PassNetworkConnector`. The provider makes the function through the Cloud Control API, so it also needs `cloudformation:CreateResource`. In other Regions each copy of the key needs its own policy.
+Who runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decrypt` on the key, read rights on the code and, with `network`, `lambda:PassNetworkConnector`. The provider makes the function through the Cloud Control API, so it also needs `cloudformation:CreateResource` and `cloudformation:GetResourceRequestStatus`. In other Regions each copy of the key needs its own policy.
 
 ### Baseline features
 
@@ -172,7 +180,7 @@ Who runs Terraform needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decry
 | Public access | The address is on the internet, but only signed requests get in. `public = true` opens one endpoint. |
 | High availability | More than one zone by AWS. The connector needs two zones. More Regions with `endpoints[*].regions`. |
 | Secrets | None. |
-| Cost | By requests, active CPU time and memory, nothing while idle: [prices](https://aws.amazon.com/lambda/pricing/). |
+| Cost | By requests, active CPU time, memory for as long as an environment runs, also between requests, and data transfer. Nothing when no environment runs: [prices](https://aws.amazon.com/lambda/pricing/). |
 
 ### Alarms
 
@@ -211,7 +219,7 @@ Keep an old key until no revision uses it.
 It has not run in AWS yet. It needs a `.zip` with a working app in a bucket of the sandbox account, whose policy allows Lambda for `web-function/web-sbx-dev-it/revision/*`:
 
 ```bash
-terraform test -test-directory=tests/sandbox -var 'sandbox_code_bucket=<bucket>' -var 'sandbox_code_key=<key>'
+terraform test -verbose -test-directory=tests/sandbox -var 'sandbox_code_bucket=<bucket>' -var 'sandbox_code_key=<key>'
 ```
 
 It runs in `us-east-1`, and nothing stays behind.

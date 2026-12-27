@@ -199,7 +199,7 @@ terraform output -raw encrypted_password | base64 --decode | gpg --decrypt
 | `groups` | Names of the user's groups, at most 10. Groups added elsewhere are left alone. | `set(string)` | `[]` | No |
 | `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
 | `managed_policy_arns` | ARNs of existing policies to attach, at most 20, also one created in the same apply. | `list(string)` | `[]` | No |
-| `login_profile` | `{ pgp_key, password_length = 20, password_reset_required = true }`. `pgp_key` is `keybase:<username>` or a base64 public key. | `object({...})` | `null` | No |
+| `login_profile` | `{ pgp_key, password_length = 20, password_reset_required = true }`. `pgp_key` is `keybase:<username>` or a base64 public key. The user needs the right to [change the password](#what-can-fail). | `object({...})` | `null` | No |
 | `ssh_public_keys` | Label to `{ public_key, active = true }`. RSA, at most five. | `map(object({...}))` | `{}` | No |
 | `signing_certificates` | Label to `{ certificate_body, active = true }`. PEM, at most two. | `map(object({...}))` | `{}` | No |
 
@@ -233,6 +233,7 @@ terraform output -raw encrypted_password | base64 --decode | gpg --decrypt
 | `DeleteConflict` on destroy | The user has an access key, MFA device or password from outside | Set `force_destroy = true`, apply, then destroy |
 | `EntityAlreadyExists` | The name is taken; IAM ignores upper and lower case | Change `name` |
 | `NoSuchEntity` for a group | A name in `groups` does not exist | Create it first, or pass `module.<group>.id` |
+| `not authorized to perform: iam:ChangePassword` at the first sign-in | IAM users may not change their own password by default, and `password_reset_required` demands it | Call `account-settings/iam` once in the account: it allows it for all users. Or add `arn:aws:iam::aws:policy/IAMUserChangePassword` to `managed_policy_arns`. A boundary must allow it too |
 | `PasswordPolicyViolation` | The account's password policy is longer than `password_length` | Raise `password_length` |
 | `DuplicateCertificate` | Another user in the account has the same certificate | Give each user its own |
 

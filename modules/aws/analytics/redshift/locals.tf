@@ -118,7 +118,7 @@ locals {
 
   alarm_catalog = merge(
     { for key, alarm in {
-      capacity         = { metric = "ComputeCapacity", statistic = "Average", dimensions = local.workgroup_dimensions, default = local.serverless.max_capacity, periods = 3, below = false, text = "units of compute are in use, the most that serverless.max_capacity allows. Queries wait or get slow. Look for heavy queries, or raise serverless.max_capacity." }
+      capacity         = { metric = "ComputeCapacity", statistic = "Average", dimensions = local.workgroup_dimensions, default = local.serverless.max_capacity, periods = 1, below = false, text = "units of compute were in use on average in 30 minutes, the most that serverless.max_capacity allows. Queries wait or get slow. Look for heavy queries, or raise serverless.max_capacity." }
       compute_seconds  = { metric = "ComputeSeconds", statistic = "Maximum", dimensions = local.workgroup_dimensions, default = null, periods = 1, below = false, text = "unit-seconds were used in 30 minutes, and you pay for them. Look for heavy or too many queries." }
       connections      = { metric = "DatabaseConnections", statistic = "Maximum", dimensions = local.workgroup_dimensions, default = 1600, periods = 3, below = false, text = "connections are open. AWS allows 2000. Close them in the app, or use the Data API." }
       queries_failed   = { metric = "QueriesFailed", statistic = "Sum", dimensions = null, default = null, periods = 1, below = false, text = "queries failed in 5 minutes. Look at SYS_QUERY_HISTORY for the errors." }

@@ -1,3 +1,7 @@
+variable "sandbox_region" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -54,18 +58,16 @@ run "setup_nlb" {
   state_key = "nlb"
 
   module {
-    source = "../nlb"
+    source = "../load-balancer"
   }
 
   variables {
-    network = {
-      vpc_id     = run.setup_vpc.id
-      subnet_ids = run.setup_vpc.subnet_ids["private"]
-    }
-    load_balancer = { deletion_protection = false }
-    access_logs   = { enabled = false }
-    target_groups = { sensors = { protocol = "UDP", port = 4789, health_check = { protocol = "TCP", port = "8080" } } }
-    listeners     = { vxlan = { protocol = "UDP", port = 4789, default_action = { target_groups = { sensors = {} } } } }
+    type                = "network"
+    vpc_id              = run.setup_vpc.id
+    subnet_ids          = run.setup_vpc.subnet_ids["private"]
+    deletion_protection = false
+    target_groups       = { sensors = { protocol = "UDP", port = 4789, health_check = { protocol = "TCP", port = "8080" } } }
+    listeners           = { vxlan = { protocol = "UDP", port = 4789, forward_to = "sensors" } }
   }
 }
 

@@ -172,7 +172,7 @@ variable "key_algorithm" {
 }
 
 variable "exportable" {
-  description = "Allow the download of the certificate with its private key, for a server outside AWS. PAID for each name, at the start and at each renewal. A change makes a new certificate."
+  description = "Allow the download of the certificate with its private key, for a server outside AWS. Free, up to 10,000 downloads in a month. A change makes a new certificate."
   type        = bool
   default     = false
   nullable    = false

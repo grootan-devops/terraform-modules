@@ -10,7 +10,7 @@ With only the required inputs you get an encrypted file system in three zones th
 | --- | --- |
 | Layer | `data` |
 | Create it | One for the files that several servers, containers or functions of an app share. For one user of the files take a bucket |
-| Price while idle | Storage only |
+| Price while idle | Storage, and the daily backup |
 
 ## Connects to
 
@@ -132,7 +132,7 @@ A key of `security/kms` needs nothing more for this account. AWS uses it through
 | Public access | None: entrances have only private addresses. |
 | High availability | Three zones. `one_zone` gives that up for a lower price. |
 | Secrets | None. |
-| Cost | By GB stored, read and written: [prices](https://aws.amazon.com/efs/pricing/). |
+| Cost | By GB stored, read and written, and by GB of the backups: [prices](https://aws.amazon.com/efs/pricing/). The backup is on by default and costs several times as much as unused files in the cheap storage. |
 
 ### Alarms
 
@@ -171,7 +171,7 @@ These cannot be combined: `one_zone` and more than one subnet; `allow_root` and 
 | `encryption` | `customer_key` or `aws_key`. **A change makes a new, empty file system.** | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. | `string` | `null` | With `customer_key` |
 | `subnets` | Zone name to subnet ID. | `map(string)` | `**Required**` | Yes |
-| `security_group_ids` | 1 to 5 groups that allow port 2049. | `list(string)` | `**Required**` | Yes |
+| `security_group_ids` | 1 to 16 groups that allow port 2049. More than 5 need a higher quota of the VPC. | `list(string)` | `**Required**` | Yes |
 | `ip_type` | `ipv4`, `ipv6` or `dualstack`. | `string` | `"ipv4"` | No |
 | `one_zone` | Keep the files in one zone only. | `string` | `null` | No |
 | `throughput` | `{ mode = "elastic", mib_per_second }`. | `object({...})` | `{}` | No |
@@ -179,7 +179,7 @@ These cannot be combined: `one_zone` and more than one subnet; `allow_root` and 
 | `automatic_backup` | A backup every day for 35 days. | `bool` | `true` | No |
 | `clients` | Label to `{ role_arns, write = true, root = false, access_point }`. | `map(object({...}))` | `{}` | No |
 | `allow_root` | Root of a client may change every file. | `bool` | `false` | No |
-| `access_points` | Label to `{ path, uid = 1000, gid = 1000, secondary_gids = [], permissions = "0755" }`. | `map(object({...}))` | `{}` | No |
+| `access_points` | Label to `{ path = "/<label>", uid = 1000, gid = 1000, secondary_gids = [], permissions = "0755" }`. The path `/` is everything. | `map(object({...}))` | `{}` | No |
 | `replica` | `{ region, kms_key_arn, one_zone, file_system_id }`. | `object({...})` | `null` | No |
 | `allow_becoming_replica` | Another file system may overwrite this one. | `bool` | `false` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |

@@ -16,7 +16,7 @@ its own metrics. Add `data_sources`, and the role may read exactly these. Logs, 
 | --- | --- |
 | Layer | `data` |
 | Create it | One for the documents of an app, or of a group of people with the same rights |
-| Price while idle | None for `managed` and S3 Vectors. A store of your own may have a price by the hour |
+| Price while idle | `managed`: none while it is empty, then each GB of documents costs money every month, also without a search. S3 Vectors: storage only. A store of your own may have a price by the hour |
 
 ## Connects to
 
@@ -98,7 +98,7 @@ flowchart LR
 | Search in several steps (`AgenticRetrieveStream`) | Yes | No |
 | Sync at fixed times | Yes, `sync` | With a schedule of your own |
 | Other accounts | Yes, `shared_with` | Only through a role in this account |
-| What you pay | The stored documents and each search | The store, the model for each sync and each search |
+| What you pay | Each GB of documents for each month, and each search | The store, the model for each sync and each search |
 
 **Why `managed` is the default:** AWS recommends it, there is no store to run, it costs nothing while it is empty and unused, and it is the only
 type for a gateway. Take `vector` when you need your own store, other vector sizes, Lambda functions during the sync, or a Region without
@@ -163,8 +163,8 @@ Each entry of `data_sources` has exactly one of `s3`, `connector` and `custom`.
 - `semantic` calls a model for each sync, which costs money.
 - **An inference profile** (`embedding`, `parsing`, `neptune_analytics`) needs `invoke_arns`: the profile and every model behind it.
   `ai/bedrock` gives them as `model_invoke_arns`.
-- A bucket in another account needs a bucket policy, and its key a key policy, for the output `role_arn`: `s3:ListBucket`, `s3:GetObject` and
-  `kms:Decrypt`.
+- A bucket in another account needs a bucket policy, and its key a key policy, for the output `role_arn`: `s3:ListBucket`, `s3:GetObject`,
+  `kms:Decrypt` and `kms:DescribeKey`.
 
 ### Connectors
 
@@ -183,11 +183,14 @@ JSON with the names of the AWS page. `connectionConfiguration` is always needed.
 
 - `secret_arn` is the ARN of a secret that you made by hand or with `security/secrets-manager`. **`settings` is saved in the state: never write a
   password or token there.** The module refuses the usual names of such fields.
-- `renew_secret = true` lets the role also write the secret. Only Confluence with OAuth 2.0 and a refresh token needs it.
+- `renew_secret = true` lets the role also write the secret. Confluence with `OAUTH2` and a refresh token needs it, and each login `MANAGED_OAUTH2` (SharePoint,
+  OneDrive, Box, Confluence). Without it the sync stops when the first token ends.
 - `certificate` is a file in a bucket. SharePoint with `ENTRA_ID_APP_ONLY` always needs it, OneDrive needs it with `access_lists`, and Confluence Data Center can use one.
 - **`access_lists` works only with these logins (`authType`):** SharePoint `ENTRA_ID_APP_ONLY`, OneDrive `ENTRA_APP_ID`, Google Drive `SERVICE_ACCOUNT`, Confluence
   `BASIC`, Confluence Data Center `BASIC` or `PERSONAL_TOKEN`, Box `CCG`, Dropbox `TEAM_ADMIN`, Salesforce `OAUTH2_WITH_JWT_BEARER`, ServiceNow and Zendesk `OAUTH2`.
   AWS refuses another one at the apply. `access_lists` can never change, so a wrong choice costs a new source.
+- **ServiceNow with `access_lists` also needs the [verifier of AWS](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-ds-servicenow-acl.html) in your instance.** Without it no search finds
+  its documents, and there is no error.
 - A system in your network needs a VPC configuration, see [What this module cannot set](#what-this-module-cannot-set).
 
 ### Start a sync
@@ -285,7 +288,7 @@ say if a search still finds the old copy.
 | Kendra (`KENDRA`) | Kendra is closed to new customers since June 30, 2026 |
 | Tables and SQL (`SQL`, Redshift) | Current, but another thing: it turns a question into SQL, has no vectors and no documents, needs other rights in Redshift and Glue, and has no logs. It would get a module of its own |
 | Confluence, SharePoint, Salesforce and websites with `vector` | AWS takes no new ones since September 30, 2026. Use `managed` |
-| Bedrock Data Automation as the parser | Preview, and only in one Region |
+| Bedrock Data Automation as the parser | AWS pages disagree if it is still a preview, and in which Regions. `managed` reads pictures, sound and video itself |
 | The store, its index and its rules | They belong to `storage/s3/vector`, `analytics/opensearch/*` and `database/rds/aurora` |
 
 ### What this module cannot set
@@ -297,7 +300,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Model for pictures, sound and video with `managed` (`modelConfiguration`, multimodal storage destination: TwelveLabs Marengo) | AWS CLI, `create-knowledge-base` | Use `media`: AWS turns them into text |
 | VPC configuration for a system in your network | Console or `CreateVpcConfiguration`, then its ID in `settings`. The role needs [more rights](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-vpc-configuration.html): `managed_policy_arns` | - |
 | Retrieval instructions | Console or `CreateRetrievalInstruction` | - |
-| Sign-in of a person for SharePoint, OneDrive, Box and Confluence (`MANAGED_OAUTH2`) | Console | Take a login for apps |
+| Sign-in of a person for SharePoint, OneDrive, Box and Confluence (`MANAGED_OAUTH2`) | Console: it makes the secret. Then `authType = "MANAGED_OAUTH2"` in `settings`, its `secret_arn` and `renew_secret = true` | Take a login for apps |
 | Starting a sync | See [Start a sync](#start-a-sync) | Never forget the first one |
 
 `shared_with` goes through the Cloud Control API (`AWS::Bedrock::KnowledgeBasePolicy`), because the provider has no resource for it.
@@ -374,7 +377,7 @@ See [managed](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-qu
 | Public access | Never. Every search needs IAM. An OpenSearch domain as the store must have a public address |
 | High availability | Regional by design |
 | Secrets | Only ARNs |
-| Cost | `managed`: stored documents and searches. `vector`: the store, the model and searches. `parsing`, `semantic` and `neptune_analytics` call a model at each sync |
+| Cost | `managed`: each GB of documents for each month, and searches. `vector`: the store, the model and searches. `parsing`, `semantic` and `neptune_analytics` call a model at each sync |
 
 See [prices](https://aws.amazon.com/bedrock/pricing/).
 
@@ -390,7 +393,7 @@ their text. Find the errors with CloudWatch Logs Insights:
 | --- | --- | --- | --- | --- |
 | `server_errors` | `ServerErrors` | More searches in 5 minutes failed inside AWS | 0 | `managed` |
 | `throttles` | `Throttles` | More searches in 5 minutes were refused | 0 | `managed` |
-| `data_size` | `RawDataSize` | More GB are stored. AWS allows 10 TB | 8000 | `managed` |
+| `data_size` | `RawDataSize` | More GB are stored. AWS allows 10 TB. **The default protects from this limit, not from costs:** set a lower number for your budget | 8000 | `managed` |
 | `client_errors` | `ClientErrors` | More searches in 5 minutes failed because of the caller | Only with a threshold | `managed` |
 | `requests` | `Invocations` | More searches in 5 minutes, which cost money | Only with a threshold | `managed` |
 | `failed_documents` | `FailedDocuments`, counted in the log | More lines in 5 minutes say that a sync or a document failed | 0, only with `logs` | Both |

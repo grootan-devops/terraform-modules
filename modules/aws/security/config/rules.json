@@ -307,12 +307,12 @@
       "cloud-trail-log-file-validation-enabled": {"identifier": "CLOUD_TRAIL_LOG_FILE_VALIDATION_ENABLED", "description": "Checks if AWS CloudTrail creates a signed digest file with logs."},
       "cloudtrail-all-read-s3-data-event-check": {"identifier": "CLOUDTRAIL_ALL_READ_S3_DATA_EVENT_CHECK", "description": "Checks if an AWS CloudTrail multi-Region trail is enabled and logs all read S3 data events for your buckets.", "not_in": 0},
       "cloudtrail-all-write-s3-data-event-check": {"identifier": "CLOUDTRAIL_ALL_WRITE_S3_DATA_EVENT_CHECK", "description": "Checks if an AWS CloudTrail multi-Region trail is enabled and logs all write S3 data events for your buckets.", "not_in": 0},
-      "cloudtrail-enabled": {"identifier": "CLOUD_TRAIL_ENABLED", "description": "Important For this rule, the rule identifier (CLOUD_TRAIL_ENABLED) and rule name (cloudtrail-enabled) are different."},
+      "cloudtrail-enabled": {"identifier": "CLOUD_TRAIL_ENABLED", "description": "Checks if an AWS CloudTrail trail is enabled in your AWS account."},
       "cloudtrail-s3-bucket-access-logging": {"identifier": "CLOUDTRAIL_S3_BUCKET_ACCESS_LOGGING", "description": "Checks if the S3 bucket configurations for your AWS CloudTrail logs have Amazon S3 server access logging enabled.", "not_in": 42},
       "cloudtrail-s3-bucket-public-access-prohibited": {"identifier": "CLOUDTRAIL_S3_BUCKET_PUBLIC_ACCESS_PROHIBITED", "description": "Checks if the S3 bucket configurations for your AWS CloudTrail logs block public access.", "not_in": 42},
       "cloudtrail-s3-dataevents-enabled": {"identifier": "CLOUDTRAIL_S3_DATAEVENTS_ENABLED", "description": "Checks if at least one AWS CloudTrail trail is logging Amazon Simple Storage Service (Amazon S3) data events for all S3 buckets.", "not_in": 0},
       "cloudtrail-security-trail-enabled": {"identifier": "CLOUDTRAIL_SECURITY_TRAIL_ENABLED", "description": "Checks that there is at least one AWS CloudTrail trail defined with security best practices.", "not_in": 0},
-      "multi-region-cloudtrail-enabled": {"identifier": "MULTI_REGION_CLOUD_TRAIL_ENABLED", "description": "Important For this rule, the rule identifier (MULTI_REGION_CLOUD_TRAIL_ENABLED) and rule name (multi-region-cloudtrail-enabled) are different."}
+      "multi-region-cloudtrail-enabled": {"identifier": "MULTI_REGION_CLOUD_TRAIL_ENABLED", "description": "Checks if there is at least one multi-region AWS CloudTrail."}
     },
     "cloudwatch": {
       "cloudwatch-alarm-action-check": {"identifier": "CLOUDWATCH_ALARM_ACTION_CHECK", "description": "Checks if CloudWatch alarms have an action configured for the ALARM, INSUFFICIENT_DATA, or OK state.", "parameters": {"alarmActionRequired": "true", "insufficientDataActionRequired": "true", "okActionRequired": "false"}},
@@ -751,7 +751,7 @@
       "sqs-queue-policy-full-access-check": {"identifier": "SQS_QUEUE_POLICY_FULL_ACCESS_CHECK", "description": "Checks if the SQS queue access policy allows full access.", "not_in": 131}
     },
     "ssm": {
-      "ec2-instance-managed-by-systems-manager": {"identifier": "EC2_INSTANCE_MANAGED_BY_SSM", "description": "Important For this rule, the rule identifier (EC2_INSTANCE_MANAGED_BY_SSM) and rule name (ec2-instance-managed-by-systems-manager) are different.", "not_in": 0},
+      "ec2-instance-managed-by-systems-manager": {"identifier": "EC2_INSTANCE_MANAGED_BY_SSM", "description": "Checks if your Amazon EC2 instances are managed by AWS Systems Manager Agent (SSM Agent).", "not_in": 0},
       "ec2-managedinstance-applications-blacklisted": {"identifier": "EC2_MANAGEDINSTANCE_APPLICATIONS_BLACKLISTED", "description": "Checks if none of the specified applications are installed on the instance.", "needs": ["applicationNames"], "not_in": 0},
       "ec2-managedinstance-applications-required": {"identifier": "EC2_MANAGEDINSTANCE_APPLICATIONS_REQUIRED", "description": "Checks if all of the specified applications are installed on the instance.", "needs": ["applicationNames"], "not_in": 0},
       "ec2-managedinstance-association-compliance-status-check": {"identifier": "EC2_MANAGEDINSTANCE_ASSOCIATION_COMPLIANCE_STATUS_CHECK", "description": "Checks if the status of the AWS Systems Manager association compliance is COMPLIANT or NON_COMPLIANT after the association execution on the instance.", "not_in": 132},
@@ -796,8 +796,8 @@
       "internet-gateway-authorized-vpc-only": {"identifier": "INTERNET_GATEWAY_AUTHORIZED_VPC_ONLY", "description": "Checks if internet gateways are attached to an authorized virtual private cloud (Amazon VPC).", "not_in": 0},
       "nacl-no-unrestricted-ssh-rdp": {"identifier": "NACL_NO_UNRESTRICTED_SSH_RDP", "description": "Checks if default ports for SSH/RDP ingress traffic for network access control lists (NACLs) is unrestricted.", "not_in": 0},
       "no-unrestricted-route-to-igw": {"identifier": "NO_UNRESTRICTED_ROUTE_TO_IGW", "description": "Checks if there are public routes in the route table to an Internet gateway (IGW).", "not_in": 0},
-      "restricted-common-ports": {"identifier": "RESTRICTED_INCOMING_TRAFFIC", "description": "Important For this rule, the rule identifier (RESTRICTED_INCOMING_TRAFFIC) and rule name (restricted-common-ports) are different."},
-      "restricted-ssh": {"identifier": "INCOMING_SSH_DISABLED", "description": "Important For this rule, the rule identifier (INCOMING_SSH_DISABLED) and rule name (restricted-ssh) are different."},
+      "restricted-common-ports": {"identifier": "RESTRICTED_INCOMING_TRAFFIC", "description": "Checks if the security groups in use do not allow unrestricted incoming Transmission Control Protocol (TCP) traffic to specified ports."},
+      "restricted-ssh": {"identifier": "INCOMING_SSH_DISABLED", "description": "Checks if the incoming SSH traffic for the security groups is accessible."},
       "service-vpc-endpoint-enabled": {"identifier": "SERVICE_VPC_ENDPOINT_ENABLED", "description": "Checks if Service Endpoint for the service provided in rule parameter is created for each Amazon Virtual Private Cloud (Amazon VPC).", "needs": ["serviceName"], "not_in": 0},
       "subnet-auto-assign-public-ip-disabled": {"identifier": "SUBNET_AUTO_ASSIGN_PUBLIC_IP_DISABLED", "description": "Checks if Amazon Virtual Private Cloud (Amazon VPC) subnets are configured to automatically assign public IP addresses to instances launched within them."},
       "vpc-default-security-group-closed": {"identifier": "VPC_DEFAULT_SECURITY_GROUP_CLOSED", "description": "Checks if the default security group of any Amazon Virtual Private Cloud (Amazon VPC) does not allow inbound or outbound traffic."},

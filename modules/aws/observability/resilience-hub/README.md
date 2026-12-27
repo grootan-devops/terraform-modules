@@ -16,7 +16,7 @@ inputs the module creates nothing.
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each app that must survive a failure |
-| Price while idle | None. Each assessment and each minute of a failure test has a price |
+| Price while idle | Each entry of `services` by the month, and more with `dependency_discovery`. The rest is free until a failure test runs |
 
 ## Connects to
 
@@ -131,7 +131,7 @@ Each entry of `sources` has exactly one of these:
 | `regions` | Required | 1 to 5 Regions where it runs |
 | `description`, `policy` | `null` | |
 | `systems` | `{}` | Label of a system to the names of its journeys, or `[]` |
-| `sources` | `{}` | At most 20, see [Choosing inputs](#choosing-inputs) |
+| `sources` | `{}` | 20, more when AWS raises the quota. See [Choosing inputs](#choosing-inputs) |
 | `functions` | `{}` | Name to `{ primary = true, description = null }`, at most 20 |
 | `assertions` | `{}` | Label to a sentence, at most 20 |
 | `dependency_discovery` | `false` | Finds what the service calls, from its DNS queries. **Costs extra** |
@@ -149,7 +149,7 @@ Injection Service (FIS). `terraform apply` only prepares the test: **nothing bre
 | You want to know | `ready_made.type` | What happens to the resources with your `tags` |
 | --- | --- | --- |
 | Do we survive when a zone fails? | `ZONE_OUTAGE` with `zone` | Servers in the zone stop, and no new ones start there. Its network is cut for 2 minutes, Aurora and ElastiCache fail over. Then one disk hangs |
-| Does each Region work alone? | `REGION_DISCONNECT` with `region` | The network to the other Region is cut, and S3 and DynamoDB stop copying |
+| Does each Region work alone? | `REGION_DISCONNECT` with `region` | The network to the other Region is cut, also through endpoints to a service there, and S3 and DynamoDB stop copying |
 | What if a service that we call is down? | `DEPENDENCY_OUTAGE` with `dependencies` | ECS tasks and EC2 servers cannot reach these addresses |
 | Something else | `actions` instead, or in addition | See [Actions](#actions) |
 
@@ -234,7 +234,8 @@ month at 10:00. It is off by default. Choose an hour when people are at work, ru
 | | `aws:eks:pod-network-latency` | `duration`, `kubernetesServiceAccount` | Pods |
 | | `aws:eks:pod-network-packet-loss` | `duration`, `kubernetesServiceAccount` | Pods |
 | | `aws:eks:terminate-nodegroup-instances` | `instanceTerminationPercentage` | ARNs or tags |
-| Databases (RDS, Aurora, DocumentDB) | `aws:rds:failover-db-cluster` | - | ARNs or tags |
+| Databases (RDS, Aurora, Aurora DSQL, DocumentDB) | `aws:dsql:cluster-connection-failure` | `duration`, `percentage` | ARNs or tags |
+| | `aws:rds:failover-db-cluster` | - | ARNs or tags |
 | | `aws:rds:reboot-db-instances` | - | ARNs or tags |
 | Cache (ElastiCache with nodes) | `aws:elasticache:replicationgroup-interrupt-az-power` | `duration` | ARNs or tags |
 | Copies in other Regions | `aws:dynamodb:global-table-pause-replication` | `duration` | ARNs or tags |
@@ -266,7 +267,8 @@ Some need preparation:
 | Action | Before the first test |
 | --- | --- |
 | `aws:ecs:task-*` | An SSM agent next to the app, and `enableFaultInjection` and `pidMode` in the task definition: [ECS](https://docs.aws.amazon.com/fis/latest/userguide/ecs-task-actions.html) |
-| `aws:eks:pod-*` | A service account in the cluster, and access for the role in `failure_test_role_arns`: [EKS](https://docs.aws.amazon.com/fis/latest/userguide/eks-pod-actions.html) |
+| `aws:eks:pod-*` | A service account in the namespace, and access in the cluster for the role in `failure_test_role_arns`, or with `other_account_roles` for the role there. The pods need `readOnlyRootFilesystem: false`, and for the network actions servers, not Fargate: [EKS](https://docs.aws.amazon.com/fis/latest/userguide/eks-pod-actions.html) |
+| `aws:eks:inject-kubernetes-custom-resource` | Chaos Mesh or Litmus in the cluster, and access for the same role |
 | `aws:lambda:*` | The FIS layer and two environment variables: [Lambda](https://docs.aws.amazon.com/fis/latest/userguide/use-lambda-actions.html) |
 | `aws:ssm:send-command` | The SSM agent on the servers. AWS has [ready documents](https://docs.aws.amazon.com/fis/latest/userguide/actions-ssm-agent.html) for CPU, memory, disk and network |
 | `aws:ssm:start-automation-execution` | If the document takes a role, the right `iam:PassRole` for it, with `managed_policy_arns` |
@@ -323,7 +325,6 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Reports to an S3 bucket | Console, in the service |
 | DevOps Agent | Console, in the service |
 | Failures of Direct Connect (`aws:directconnect:virtual-interface-disconnect`) | FIS console: the provider does not know this kind of target |
-| Failures of Aurora DSQL (`aws:dsql:cluster-connection-failure`) | FIS console: it is not confirmed that the provider can do it |
 | Integration with the organization | Console of the management account, "AWS Organizations settings" |
 
 ### What Terraform does not show
@@ -344,8 +345,9 @@ The Terraform provider has no resource or argument for these settings (checked w
 
 - **A failure test cannot start without a stop alarm**, unless you say so with `run_without_stop_alarm`.
 - **Each failure test has its own role, with only the rights for its actions.** With `resource_arns` it may break only these. With `tags` it
-  may break only resources that have them, where AWS supports it. **Not limited:** network actions, S3, node groups, container instances
-  and tasks chosen by `cluster` or hit through SSM. AWS needs `*` for reading, for finding tags and for `logs:PutResourcePolicy`.
+  may break only resources that have them. **Not limited:** network actions, S3, zonal shifts, node groups, container instances and tasks
+  chosen by `cluster` or hit through SSM, and with `tags` also DynamoDB tables, DSQL clusters, Kinesis streams and Auto Scaling groups.
+  AWS needs `*` for reading, for finding tags and for `logs:PutResourcePolicy`.
 - **Whoever may change tags may choose what breaks.** The same tags are on all resources of an app, so read the preview first.
 - Only FIS can use the role, and only for tests of this account and Region. A schedule has its own role, which can start only its own test.
 - **A schedule breaks things without a person.** It needs a stop alarm; `run_without_stop_alarm` is refused.
@@ -445,6 +447,7 @@ with a written ARN or name must exist.
 | --- | --- |
 | `kms_key_arn`, `encryption`, a part of the name, a label | **Replaces policies, systems and services. Their assessments are lost** |
 | Anything in an entry of `sources` | Replaces that source. The next assessment finds the resources again |
+| The label of a policy or system in use, or removing one | Two applies, see [What can fail](#what-can-fail) |
 | Name of a journey or function | Creates a new one |
 | `tags`, or the label of a failure test | Replaces the failure test: it gets a new ID. The results of old runs stay |
 | Everything else | In place |
@@ -497,7 +500,8 @@ topic; without an entry there are none.
 | Access denied for resources in the other account | The role there does not trust `role_arns`, or has another `external_id` | Compare it with the complete example |
 | Nothing from EKS | The role has no rights in the cluster | [Give access in the cluster](https://docs.aws.amazon.com/resilience-hub/latest/userguide/next-gen-iam-permissions.html) |
 | Dependency discovery finds nothing | The VPC does not use the DNS of Route 53, or it is too early | Wait a day, and check the DNS of the VPC |
-
+| A policy or system cannot be deleted | You renamed or removed its label, but a service or journey used it. Terraform deletes it first, and AWS refuses that | Two applies. First add the new label and use it, or take the old one out of the services and journeys. Then remove the old one |
+| `policy` was taken out of a service, and each plan wants it again | Not confirmed: AWS may keep the old policy, because the provider sends nothing | `terraform apply -replace='module.<name>.aws_resiliencehubv2_service.this["<label>"]'`. The assessments of the service are lost |
 | "Target resolution returned empty set" | No resource has all the tags, or it is in another zone | Use the preview, then correct `tags` or `filters` |
 | A failure test ends with access denied | The boundary or an SCP blocks it, or a disk or replica has its own key | Look at the log group (`failure_test_logs = { create = true }`), then add the right with `managed_policy_arns` |
 | The apply wants to change `account_targeting` or remove the report again and again | The provider does not send this change to AWS | `terraform apply -replace='module.<name>.aws_fis_experiment_template.this["<label>"]'` |

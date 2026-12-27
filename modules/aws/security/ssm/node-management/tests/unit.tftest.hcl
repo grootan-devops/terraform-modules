@@ -357,6 +357,22 @@ run "window_minimal" {
   }
 }
 
+run "window_with_long_names" {
+  command   = apply
+  state_key = "long_window"
+
+  variables {
+    application         = "shop-with-a-long-name"
+    name                = "servers-with-a-long-name-too-xx"
+    maintenance_windows = { every-second-saturday-of-the-month-late-in-the-evening-xxx = { schedule = "rate(7 days)", targets = { node_ids = ["i-0123456789abcdef0"] }, tasks = { a = { document = "AWS-X" } } } }
+  }
+
+  assert {
+    condition     = alltrue([for target in aws_ssm_maintenance_window_target.this : length(target.description) == 128])
+    error_message = "The description must fit, because AWS takes at most 128 characters."
+  }
+}
+
 run "alert_associations" {
   command = apply
 

@@ -170,7 +170,7 @@ The Terraform provider has no resource or argument for these settings (checked w
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | Server access logging | Console, AWS CLI `s3vectors put-vector-bucket-logging` or the API. The destination is an S3 bucket with SSE-S3 in the same account and Region, and its policy allows `logging.s3.amazonaws.com` | Turn it on if you must record each request |
-| Full-text search keys | Console, or `UpdateMetadataConfiguration` on an index that exists | Needed only for hybrid search. Not confirmed that the next plan leaves the index alone: read it before you apply |
+| Full-text search keys | Console, or `UpdateMetadataConfiguration` on an index that exists | Needed only for hybrid search, and only on an index with `for_bedrock` or `non_filterable_metadata_keys`. **On an index without them the next plan can replace the index, and all its vectors are lost** (seen in the code of the provider, not tried). Read the plan before you apply |
 | Index mode | Console or `UpdateIndexMode`. New buckets give `ENHANCED` indexes | Keep `ENHANCED` |
 
 ### What Terraform does not show

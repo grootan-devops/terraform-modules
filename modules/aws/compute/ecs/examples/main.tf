@@ -246,8 +246,11 @@ module "ecs" {
 
   daemons = {
     metrics = {
-      image        = "public.ecr.aws/cloudwatch-agent/cloudwatch-agent:latest"
-      host_folders = { proc = { host_path = "/proc", path = "/rootfs/proc" } }
+      image                 = "public.ecr.aws/cloudwatch-agent/cloudwatch-agent:latest"
+      read_only             = false
+      host_folders          = { proc = { host_path = "/proc", path = "/rootfs/proc" } }
+      managed_policy_arns   = ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"]
+      environment_variables = { CW_CONFIG_CONTENT = jsonencode({ metrics = { metrics_collected = { statsd = {} } } }) }
     }
   }
 

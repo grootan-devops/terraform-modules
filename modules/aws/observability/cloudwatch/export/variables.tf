@@ -129,10 +129,15 @@ variable "log_destinations" {
     condition     = alltrue([for key, destination in var.log_destinations : try(destination.output_format == null || contains(["json", "plain", "w3c", "raw", "parquet"], destination.output_format) && !destination.xray, false)])
     error_message = "log_destinations output_format must be json, plain, w3c, raw or parquet, and does not go with xray. Invalid keys: ${join(", ", [for key, destination in var.log_destinations : key if !try(destination.output_format == null || contains(["json", "plain", "w3c", "raw", "parquet"], destination.output_format) && !destination.xray, false)])}."
   }
+
+  validation {
+    condition     = alltrue([for key, destination in var.log_destinations : try(destination.output_format != "parquet" || destination.arn == null || can(regex("^arn:aws[a-z-]*:s3:::", destination.arn)), false)])
+    error_message = "log_destinations output_format parquet needs the arn of an S3 bucket. Invalid keys: ${join(", ", [for key, destination in var.log_destinations : key if !try(destination.output_format != "parquet" || destination.arn == null || can(regex("^arn:aws[a-z-]*:s3:::", destination.arn)), false)])}."
+  }
 }
 
 variable "log_deliveries" {
-  description = "Connects a source to a destination, by label. source and destination are labels of the other two inputs. destination_arn, in place of destination, is a destination of another account that allows yours, from the output log_destination_arns there. Empty record_fields sends the default fields of the log type. s3 works only with a bucket."
+  description = "Connects a source to a destination, by label. source and destination are labels of the other two inputs. destination_arn, in place of destination, is a destination of another account that allows yours, from the output log_destination_arns there. Empty record_fields sends the default fields of a new delivery. s3 works only with a bucket. Taking out record_fields, field_delimiter or s3 later keeps the last value."
   type = map(object({
     source          = string
     destination     = optional(string, null)

@@ -1,3 +1,11 @@
+variable "sandbox_regions" {
+  type = list(string)
+}
+
+variable "sandbox_zone_id" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

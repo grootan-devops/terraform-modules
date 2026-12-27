@@ -203,13 +203,13 @@ variable "zonal_shift" {
 }
 
 variable "reserved_capacity_units" {
-  description = "Capacity that is ready before a big event. PAID for each hour. Null reserves none."
+  description = "Capacity that is ready before a big event. PAID for each hour. At least 100 for application, and 2750 for each zone for network. Raise the quota first, it is 0. Null reserves none."
   type        = number
   default     = null
 
   validation {
-    condition     = var.reserved_capacity_units == null ? true : var.type != "gateway" && var.reserved_capacity_units >= 100
-    error_message = "reserved_capacity_units must be 100 or more, and does not work with type gateway."
+    condition     = var.reserved_capacity_units == null ? true : var.type != "gateway" && var.reserved_capacity_units >= (var.type == "network" ? 2750 * max(1, length(var.subnet_ids)) : 100)
+    error_message = "reserved_capacity_units must be 100 or more for application, and 2750 or more for each subnet for network. It does not work with type gateway."
   }
 }
 
@@ -388,8 +388,8 @@ variable "target_groups" {
   }
 
   validation {
-    condition     = length([for key, value in var.target_groups : key if !try(value.ip_type == null ? true : contains(["ipv4", "ipv6"], value.ip_type) && value.target_type == "ip", false)]) == 0
-    error_message = "target_groups[*].ip_type must be ipv4 or ipv6, and works only with target_type ip. Invalid keys: ${join(", ", [for key, value in var.target_groups : key if !try(value.ip_type == null ? true : contains(["ipv4", "ipv6"], value.ip_type) && value.target_type == "ip", false)])}."
+    condition     = length([for key, value in var.target_groups : key if !try(value.ip_type == null ? true : contains(["ipv4", "ipv6"], value.ip_type) && contains(["ip", "instance"], value.target_type), false)]) == 0
+    error_message = "target_groups[*].ip_type must be ipv4 or ipv6, and works only with target_type ip and instance. Invalid keys: ${join(", ", [for key, value in var.target_groups : key if !try(value.ip_type == null ? true : contains(["ipv4", "ipv6"], value.ip_type) && contains(["ip", "instance"], value.target_type), false)])}."
   }
 
   validation {
@@ -726,6 +726,11 @@ variable "listeners" {
   validation {
     condition     = length([for key, value in var.listeners : key if var.type == "application" && length([for rule in values(value.rules) : rule if length(rule.hosts) + length(rule.paths) + length(rule.methods) + length(rule.headers) + length(rule.query) + length(rule.source_cidr_blocks) + length(rule.host_patterns) + length(rule.path_patterns) == 0 || length(rule.hosts) > 0 && length(rule.host_patterns) > 0 || length(rule.paths) > 0 && length(rule.path_patterns) > 0 || rule.ip_version != null]) > 0]) == 0
     error_message = "rules need at least one of hosts, paths, methods, headers, query and source_cidr_blocks. host_patterns and path_patterns are regular expressions in place of hosts and paths. ip_version is for network. Invalid keys: ${join(", ", [for key, value in var.listeners : key if var.type == "application" && length([for rule in values(value.rules) : rule if length(rule.hosts) + length(rule.paths) + length(rule.methods) + length(rule.headers) + length(rule.query) + length(rule.source_cidr_blocks) + length(rule.host_patterns) + length(rule.path_patterns) == 0 || length(rule.hosts) > 0 && length(rule.host_patterns) > 0 || length(rule.paths) > 0 && length(rule.path_patterns) > 0 || rule.ip_version != null]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.listeners : key if var.type == "application" && length([for rule in values(value.rules) : rule if length(rule.hosts) + length(rule.paths) + length(rule.methods) + length(flatten(values(rule.headers))) + length(rule.query) + length(rule.source_cidr_blocks) + length(rule.host_patterns) + length(rule.path_patterns) > 5]) > 0]) == 0
+    error_message = "rules take at most 5 values each: hosts, paths, methods, headers, query, source_cidr_blocks, host_patterns and path_patterns together. For more, write a second rule. Invalid keys: ${join(", ", [for key, value in var.listeners : key if var.type == "application" && length([for rule in values(value.rules) : rule if length(rule.hosts) + length(rule.paths) + length(rule.methods) + length(flatten(values(rule.headers))) + length(rule.query) + length(rule.source_cidr_blocks) + length(rule.host_patterns) + length(rule.path_patterns) > 5]) > 0])}."
   }
 
   validation {

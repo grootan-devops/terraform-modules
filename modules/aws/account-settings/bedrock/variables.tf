@@ -217,7 +217,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "enforced_guardrail" {
-  description = "Guardrail that AWS applies to every model call of the account in this Region. Null forces none. arn and version (a number, not DRAFT) come from ai/bedrock. Each caller needs bedrock:ApplyGuardrail on it, or its model calls fail. system_prompts and messages are COMPREHENSIVE (check everything) or SELECTIVE (only what the caller tagged). included_models and excluded_models limit it to models, by model ID."
+  description = "Guardrail that AWS applies to every model call of the account through the bedrock-runtime endpoint in this Region. The bedrock-mantle endpoint has no guardrails. Null forces none. arn and version (a number, not DRAFT) come from ai/bedrock. Each caller needs bedrock:ApplyGuardrail on it, or its model calls fail. system_prompts and messages are COMPREHENSIVE (check everything) or SELECTIVE (only what the caller tagged). included_models and excluded_models limit it to models, by model ID."
   type = object({
     arn             = string
     version         = string

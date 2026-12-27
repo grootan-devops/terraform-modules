@@ -1,3 +1,7 @@
+variable "sandbox_account_id" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {

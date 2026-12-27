@@ -627,7 +627,7 @@ The key must let IAM policies of the account decide, as `security/kms` does. The
 | Feature | Behaviour |
 | --- | --- |
 | Deletion protection | On, for the cluster and the global database. AWS does not protect the instances |
-| Backup and recovery | Every second of the last 7 days, and a final snapshot. `storage/backup` can add more with the output `arn` |
+| Backup and recovery | Every second of the last 7 days, and a final snapshot. `storage/backup` can add more with the output `arn`. With `continuous` there AWS Backup owns these backups: set the same number as its `keep_days`, and leave out `backup_window` |
 | KMS encryption | Your key by default, for data, backups, insights, logs, the activity stream and zero-ETL. `aws_key` is the other choice, `off` does not exist |
 | Encryption in transit | TLS is always forced, 1.2 or later |
 | Logs | `logs`, off by default, 3 days, with the key of the module. MySQL gets the parameters that write the audit, general and slowquery log. For `audit`, set `server_audit_events` in `parameters` for more than `CONNECT,QUERY_DCL` |
@@ -681,12 +681,12 @@ Rules on the default event bus, for the cluster and the instances in `instances`
 
 - Runs in `us-east-1` and `eu-west-1`. It makes four clusters, which cost money while the test runs. That can take two hours.
 - It creates networks, keys, a secret with a test password, and removes everything. The keys stay for 7 days, as waiting for deletion.
-- It checks the defaults and an empty second plan, all options in a running cluster, a global database from a running cluster and its second Region,
+- It checks the defaults and that a second plan keeps the cluster, all options in a running cluster, a global database from a running cluster and its second Region,
   MySQL with its logs, and a clone.
 - It puts a proxy in front of the running cluster and removes it again.
 - **Limitless is a test of its own**, because it runs 16 ACU or more all the time: `terraform init -test-directory=tests/sandbox/limitless`, then
-  `terraform test -test-directory=tests/sandbox/limitless`. It runs in
-  `us-east-2`, makes the smallest one, looks for an empty second plan, and grows it.
+  `terraform test -verbose -test-directory=tests/sandbox/limitless`. It runs in
+  `us-east-2`, makes the smallest one, looks that a second plan keeps it, and grows it.
 - It does not check a login, a failover between Regions, the activity stream, zero-ETL, auto scaling and major upgrades.
 - The service-linked roles of RDS and the log group `RDSOSMetrics` stay in the account.
 
@@ -787,7 +787,7 @@ module "ledger_database" {
 | `instances` | The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
 | `serverless` | Limits for every db.serverless instance, in ACU (about 2 GiB of memory each), in steps of 0.5. min_capacity 0 pauses an instance without connections after pause_after_seconds (300 to 86400, 300 by default); the next connection waits about 15 seconds. 0.5 or more never pauses. Older versions cannot pause, and the plan says so. | `object({...})` | `null` | No |
 | `limitless` | Aurora PostgreSQL Limitless Database: one database whose tables are spread over many instances that AWS manages. Off by default. min_capacity (16) to max_capacity (16 to 6144) in ACU for all of them together; the minimum always runs and costs money. standby_copies: 0, 1 or 2 more copies in other zones, each costs the full compute again. Only for a new cluster, forever. The module then turns on io_optimized, insights with 31 days, enhanced_monitoring and the PostgreSQL log, because AWS needs them. | `object({...})` | `null` | No |
-| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as cron(0 7 ? *MON-FRI*), in timezone, by a label of yours. | `object({...})` | `null` | No |
+| `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. | `object({...})` | `null` | No |
 | `endpoints` | Extra addresses for a part of the instances, by a label of yours. type: reader (default) or any, which can also reach the writer. instances: only these labels of instances. excluded_instances: all but these, also readers that come later. Without both: all. | `map(object({...}))` | `{}` | No |
 | `subnet_ids` | Your private subnets, in at least two zones of one VPC. The module cannot move a running cluster to another VPC. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the database. They must allow the output port from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |

@@ -76,7 +76,7 @@ run "no_change" {
 
   assert {
     condition     = output.arn == run.one_node.arn && output.endpoint == run.one_node.endpoint
-    error_message = "A second plan must not change the cluster."
+    error_message = "A second plan must keep the cluster."
   }
 }
 
@@ -124,6 +124,7 @@ run "more_nodes" {
 
 run "back_again" {
   variables {
+    description        = "changed"
     node_count         = 1
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]

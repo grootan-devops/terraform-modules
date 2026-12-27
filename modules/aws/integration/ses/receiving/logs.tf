@@ -39,4 +39,8 @@ resource "aws_cloudwatch_log_delivery" "this" {
   delivery_source_name     = aws_cloudwatch_log_delivery_source.this[each.key].name
   delivery_destination_arn = aws_cloudwatch_log_delivery_destination.this[each.key].arn
   tags                     = local.tags
+
+  lifecycle {
+    replace_triggered_by = [aws_cloudwatch_log_delivery_source.this[each.key].resource_arn]
+  }
 }

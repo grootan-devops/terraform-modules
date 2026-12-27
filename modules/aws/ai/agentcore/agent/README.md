@@ -82,7 +82,7 @@ flowchart LR
 | `aws_bedrockagentcore_harness.this[0]` | By default | `type = "harness"` |
 | `aws_bedrockagentcore_agent_runtime.this[0]` | In its place | `type = "runtime"` |
 | `module.role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)), `terraform_data.region` | By default | `role`, and each part that needs a right |
-| `terraform_data.new_agent` | Always. It remembers the kind of login, because another one needs a new agent. Nothing in AWS | `jwt` |
+| `terraform_data.new_agent` | Always. It remembers the kind of login, because the module makes a new agent for another one. Nothing in AWS | `jwt` |
 | `aws_bedrockagentcore_memory.this[0]`, `aws_bedrockagentcore_memory_strategy.this`, `module.memory_role[0]` | Off | `memory` |
 | `module.gateway[0]` ([`ai/agentcore/gateway`](../gateway/README.md)) | Off | `gateway` |
 | `aws_bedrockagentcore_api_key_credential_provider.this` | Off | `api_keys`, `model.api_key` |
@@ -181,7 +181,7 @@ With `type = "runtime"` nothing is connected by itself. The role has the rights,
 | `AGENT_MCP_SERVERS` | JSON: label to `url` and `headers`, a header name to a label of `api_keys` |
 | `AGENT_API_KEYS` | JSON: label to the name of the saved key, for `GetResourceApiKey` or `@requires_api_key` of the AgentCore SDK |
 | `AGENT_BROWSER_ID`, `AGENT_CODE_INTERPRETER_ID` | ID for a new session |
-| `UNIFIED_TRACES_DESTINATION_ENABLED` | `true` with `evaluation.online`, so that the traces are in the log group of the agent |
+| `UNIFIED_TRACES_DESTINATION_ENABLED` | `true` with `evaluation.online`, so that the traces that your code sends are in the log group of the agent. See [Scores](#scores) |
 
 Your code must listen on `0.0.0.0`: port 8080 for `http` (`/invocations`, `/ping`) and `agui`, port 8000 for `mcp` (`/mcp`), port 9000 for `a2a`. An image is for `linux/arm64`, see the
 [contract](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-service-contract.html).
@@ -216,7 +216,8 @@ AWS runs new runtimes on its platform version `V2` where it has it. Each change 
 - **A harness searches only one strategy.** `search` is its label, needed as soon as there are two. AWS could search all of them, but the Terraform provider can set only one, and without
   one the apply fails ([issue 49594](https://github.com/hashicorp/terraform-provider-aws/issues/49594)). The harness puts up to 10 results from it, with a score of at least 0.25, before each question.
   **The other strategies are still written**, and you pay for them. Apps read them with `RetrieveMemoryRecords`, a runtime reads all by itself. So give a harness more than one only if an app uses them.
-- A `summary` keeps the default `namespace` for one session. As `search` it finds only the summary of the same session: take `semantic` or `user_preference` there.
+- `summary` and `episodic` keep their records for one session. As `search` they find only the same session, and no lessons: take `semantic` or `user_preference` there, or give `episodic`
+  `/strategies/{memoryStrategyId}/actors/{actorId}/` as `namespace` and `reflection_namespace`.
 - `existing` with strategies needs `existing.search` for a harness: `namespace`, with the ID in place of `{memoryStrategyId}`, and `strategy_id`. Leave it out only for a memory without strategies, or the apply fails.
   `aws bedrock-agentcore-control get-memory --memory-id <id>` shows both.
 
@@ -267,11 +268,13 @@ header `Authorization` over HTTPS; the SDK signs with IAM and does not work.
 
 ### Scores
 
-`evaluation` needs [Transaction Search](../../../account-settings/cloudwatch/README.md) in the account.
+`evaluation` needs [Transaction Search](../../../account-settings/cloudwatch/README.md) in the account. A harness sends its traces by itself. **With `type = "runtime"` your code must send them, or
+there are no scores and no error**: put `aws-opentelemetry-distro>=0.18.0` and the [library for your framework](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/supported-frameworks.html) into the
+image or zip, and start with `opentelemetry-instrument`, such as `entry_point = ["opentelemetry-instrument", "main.py"]`.
 
 | Field | Meaning |
 | --- | --- |
-| `evaluators` | Your own. A model reads the conversation: `instructions` with a placeholder such as `{context}`, `ratings` (all with `value`, or none), `model`. Or `lambda`, a function that scores |
+| `evaluators` | Your own. A model reads the conversation: `instructions` with a placeholder such as `{context}`, `ratings` (all with `value`, or none), `model`. Or `lambda`, a function that scores. `{assertions}`, `{expected_response}` and `{expected_tool_trajectory}` work only without `online` |
 | `evaluators[*].level` | `session` (default), `trace` (one question and answer) or `tool_call`. Each has its [placeholders](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/create-evaluator.html) |
 | `online.builtin` | Evaluators of AWS, such as `Builtin.Helpfulness` and `Builtin.GoalSuccessRate`, [list](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/built-in-evaluators-overview.html) |
 | `online.sampling_percent` | How many sessions get a score, 10 by default |
@@ -302,7 +305,7 @@ The own gateway has its own alarms in `gateway.alarms`. There are no `alerts`: A
 
 | Log | Where | Retention and key |
 | --- | --- | --- |
-| **The agent itself, always on**: output of the code and traces, with questions and answers | `/aws/bedrock-agentcore/runtimes/<runtime ID>-<endpoint>` | **AWS makes it, without an end date and with a key of AWS.** Its name is not known before |
+| **The agent itself, always on**: output of the code. With [Transaction Search](../../../account-settings/cloudwatch/README.md) in the account also traces, with questions and answers. Without it a harness writes `Failed to export span batch` | `/aws/bedrock-agentcore/runtimes/<runtime ID>-<endpoint>` | **AWS makes it, without an end date and with a key of AWS.** Its name is not known before |
 | `logs.types`: `application` and `usage` of a runtime, `memory` | `/aws/vendedlogs/bedrock-agentcore/<application>-<environment>-<name>/agent` | 3 days and your key |
 
 Set the retention once after the first apply, for `DEFAULT` and each endpoint. The runtime ID is the end of `runtime_arn`:
@@ -346,7 +349,7 @@ the gateway with its own module, and the memory with the agent that lives longes
 | Change | What happens |
 | --- | --- |
 | `application`, `environment`, `name`, `agent_name`, `type` | **New agent with a new ID and ARN** |
-| `jwt` on or off | New agent: AWS cannot change how callers log in |
+| `jwt` on or off | New agent. AWS documents that the login can change in place, but that is not confirmed |
 | `memory` on, off or to another one, strategies, `search` | In place. See [Memory](#memory) for what is deleted |
 | `runtime`: from `image_uri` to `code` or back | New runtime |
 | Everything else of the agent | In place, as a new version. Open sessions keep the old one until they end |
@@ -411,7 +414,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 | `runtime.platform_version` | AWS chooses the newest one of the Region |
 | Gateways with a login by token | The own gateway and `gateways` use IAM. The role is the safer login |
 | Headers of MCP servers as text | They would tempt to write a key into the state |
-| Files that stay between sessions | The storage of AWS for this is in preview. EFS and S3 Files need a VPC and more rights. Use S3 through a tool |
+| Files that stay between sessions | The storage of AWS for this is in preview. EFS and S3 Files need more rights, and for a harness a VPC. Use S3 through a tool |
 | Login service in a private network (`private_endpoint`), `allowed_workload_configuration` | Rare. Use IAM or a gateway |
 | Memory: `indexed_key`, `memory_record_schema`, `stream_delivery_resources`, self-managed strategies | Rare, and a removed `indexed_key` deletes the memory |
 | Browser: `certificate`, `enterprise_policy`, profiles (`aws_bedrockagentcore_browser_profile`). Code interpreter: `certificate` | Rare |
@@ -467,7 +470,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Strategies of a memory | 6 | No |
 | Browsers, code interpreters | 1,000 each | Yes |
 | Evaluators for `online` | 10 in the provider, 25 in AWS | No |
-| Environment variables | 50 of AWS, 30 for you here | No |
+| Environment variables | 50 of AWS, 30 for you here, and 4 KB for all names and values together, with those of the module | No |
 
 See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html).
 
@@ -477,7 +480,8 @@ See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devg
 - **Nobody may call the agent without a policy.** `invoke_policy_json` allows only calls, no commands and no changes.
 - **Only ARNs of secrets.** The module never reads a key and saves only a pointer to your secret. **The prompt, `environment_variables` and addresses are in the Terraform state**: no secrets there.
 - `*` is used only where AWS has no other way: `xray`, `cloudwatch:PutMetricData` (only for the namespace `bedrock-agentcore`), the login to ECR and to the OpenAI-like endpoint, and
-  `logs:DescribeLogGroups` and `logs:GetQueryResults` for scores. The browser and code interpreter of AWS are named with `*` inside the account of AWS, as in its docs. The model behind a profile is allowed
+  `logs:DescribeLogGroups` and `logs:GetQueryResults` for scores. A harness also has `logs:PutResourcePolicy` on `*`, which lets its traces into its log group: the harness guide of AWS shows it so, the guide
+  for traces says that its own log group is enough. That is not confirmed. The browser and code interpreter of AWS are named with `*` inside the account of AWS, as in its docs. The model behind a profile is allowed
   in all Regions, because AWS picks one. So are the guardrail profiles of AWS (`guardrail-profile/*` in the account of the guardrail): a guardrail with the Standard tier needs them in every Region of
   its profile, and they do nothing without the guardrail.
 - The role of a runtime trusts AgentCore only for your account and Region. For a harness only for your account, because AWS documents no source ARN for it.
@@ -493,12 +497,16 @@ See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devg
 | Session: files and memory of the microVM | AgentCore | Until the session ends, 8 hours at most | AWS |
 | Messages (`memory`) | AgentCore Memory | `retention_days`, 30 by default | Yours |
 | Long-term memory | AgentCore Memory | **Until you delete it** | Yours |
+| Text that AWS reads for strategies without `prompts` and for `Builtin.` evaluators | Models of AWS in other Regions, see below | Not stored there | - |
 | Questions, answers and traces | Log group of the agent, or `aws/spans` | **Until you set a retention** | AWS, until you set yours |
 | Recordings of the browser, with everything on the page | Your bucket | Rule of your bucket | Your bucket |
 | Scores with reasons | Log group for scores | **Until you set a retention** | AWS |
 | Questions and answers at OpenAI, Gemini or others | The provider | Its rules | - |
 
 All of these can hold personal data. To delete a user, delete the records of the `actorId` in the memory; the logs only end by time.
+
+For strategies without `prompts` and for `Builtin.` evaluators AWS picks a model in your part of the world. **For the evaluators in Mumbai, Hyderabad, Seoul, Singapore, Malaysia, Thailand and Sao Paulo it
+can be in any commercial Region** ([list](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/cross-region-inference.html)). `prompts` with `memory.model`, and your own `evaluators`, use the model that you choose.
 
 ### Encryption
 
@@ -571,7 +579,7 @@ You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). The
 - That AWS makes the log group of the agent before `online` looks for it. If the apply fails there, call the agent once and apply again.
 - That a harness reads a memory or a gateway of another account.
 - That a removed strategy also deletes its records.
-- That the metrics have the ARN of the runtime in the dimension `Resource`, also for a harness. AWS shows this only for the usage metrics. Look once in CloudWatch after the first calls.
+- That the metrics have the ARN of the runtime in the dimension `Resource`, also for a harness. AWS shows this only for the usage metrics. If one metric comes with several sets of dimensions, an alarm counts a call more than once. Look once in CloudWatch after the first calls.
 
 ## Requirements & Providers
 
@@ -607,13 +615,13 @@ an endpoint, and a partner in another account. Not in it, because it excludes so
 | `system_prompt` | What the agent is and how it works. Required for a harness. It is in the Terraform state: no secrets. | `string` | `null` | No |
 | `tools` | What a harness may use. builtin: tools of AWS, only todo_write by default; others are shell, read, write, edit, web_fetch, retrieve_context and subagent. gateway: names or patterns of tools of the own gateway, such as orders___*; empty allows all of them. | `object({...})` | `{}` | No |
 | `functions` | Functions that your own app runs, such as an approval, by name. The agent stops and gives the call to your app. parameters is a JSON schema, made with jsonencode. Only for a harness. | `map(object({...}))` | `{}` | No |
-| `skills` | Skills of a harness: folders with a SKILL.md. aws: patterns of skills of AWS. s3: a bucket and a prefix that ends with /. git: an https repository, with a token from api_keys if it is private. paths: folders in your own image. | `object({...})` | `null` | No |
+| `skills` | Skills of a harness: folders with a SKILL.md. aws: patterns of skills of AWS. s3: a bucket and a prefix that ends with /. git: an https repository, with a token from api_keys if it is private. paths: folders in your image, or made with InvokeAgentRuntimeCommand before the first call of a session. | `object({...})` | `null` | No |
 | `container` | Own image for a harness, when the agent needs more programs: linux/arm64, from ECR. AWS does not run its start command. | `object({...})` | `null` | No |
 | `runtime` | Your own agent code: image_uri (ECR, linux/arm64) or code (a zip in S3). protocol is http, mcp, a2a or agui. request_headers are headers of the caller that your code may read. The README has the variables that your code gets. | `object({...})` | `null` | No |
-| `environment_variables` | Settings for your image or code. They are in the Terraform state: no secrets, use api_keys. Names that start with AGENT_ belong to this module. | `map(string)` | `{}` | No |
+| `environment_variables` | Settings for your image or code. They are in the Terraform state: no secrets, use api_keys. Names that start with AGENT_ belong to this module. AWS takes 4 KB for all together, with those of the module. | `map(string)` | `{}` | No |
 | `limits` | Limits against long and expensive runs. idle_seconds (900) and max_lifetime_seconds (28800) are for each session. max_iterations (75), timeout_seconds (3600) and max_tokens are for each call of a harness. max_tokens has no default, and AWS keeps the last value when you remove it. | `object({...})` | `{}` | No |
 | `network` | Runs the agent in your VPC. Subnets in two zones or more, in zones that AgentCore supports, and your own security groups. The module opens no port. Null uses the network of AWS. | `object({...})` | `null` | No |
-| `jwt` | Callers show a token of your login service in place of IAM. Give at least one of audiences, clients, scopes and claims: the name of a claim with value for an exact match, or any_of for a claim that is a list. Turning it on or off makes a new agent. | `object({...})` | `null` | No |
+| `jwt` | Callers show a token of your login service in place of IAM. Give at least one of audiences, clients, scopes and claims: the name of a claim with value for an exact match, or any_of for a claim that is a list. In this module turning it on or off makes a new agent. | `object({...})` | `null` | No |
 | `api_keys` | API keys for MCP servers, private git skills and your code, by label. Each is a secret of yours in Secrets Manager: the module never reads the value. json_key is the name of the key inside the secret. kms_key_arn is the key of the secret, when it has its own. | `map(object({...}))` | `{}` | No |
 | `gateway` | Turns on a gateway of its own for this agent: tools from Lambda, OpenAPI, MCP servers, knowledge bases and others behind one address. The fields are the inputs of ai/agentcore/gateway with the same names, see its README. It takes only IAM, and only protocol mcp. Null is off. | `object({...})` | `null` | No |
 | `gateways` | Gateways that exist already, by label, also of another account that shares them with this agent. They must take IAM. tools allows only some tools of a harness, by name or pattern; empty allows all of them. | `map(object({...}))` | `{}` | No |
@@ -644,7 +652,7 @@ an endpoint, and a partner in another account. Not in it, because it excludes so
 | `role_arn` | ARN of the role of the agent. For the policy of a gateway, memory, key or bucket that the agent uses. | No |
 | `invoke_policy_json` | Policy for the role of a caller: it may call this agent. For inline_policies of security/iam/role. Null with jwt. | No |
 | `caller_role_arn` | Role that the roles in shared_with assume to call a harness. Null without shared_with and for a runtime, which they call directly. | No |
-| `endpoint_arns` | Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them. | No |
+| `endpoint_arns` | Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them, together with the output arn: AWS checks both. | No |
 | `memory_id` | ID of the memory that the module made. Null without it. For apps that read the memory. | No |
 | `memory_arn` | ARN of the memory that the agent uses. Null without memory. For memory.existing of another agent. | No |
 | `gateway_arn` | ARN of the own gateway. Null without it. For gateways of another agent. | No |

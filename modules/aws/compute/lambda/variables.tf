@@ -76,7 +76,7 @@ variable "description" {
 }
 
 variable "code" {
-  description = "The code. managed_by says who releases it: pipeline (Terraform makes the function once and then ignores its code and the alias) or terraform (each change of the code here is a release). One of file (path of a zip), s3 (bucket, key, version) or image (uri of a private ECR image in the Region of the function, command, entry_point, working_directory). Without one, the module makes a small starter function for nodejs and python. Changing between zip and image, or changing managed_by, makes a new function."
+  description = "The code. managed_by says who releases it: pipeline (Terraform makes the function once and then ignores its code and the alias) or terraform (each change of the code here is a release). One of file (path of a .zip or .jar), s3 (bucket, key, version) or image (uri of a private ECR image in the Region of the function, command, entry_point, working_directory). Without one, the module makes a small starter function for nodejs and python. Changing between zip and image, or changing managed_by, makes a new function."
   type = object({
     managed_by = optional(string, "pipeline")
     file       = optional(string)
@@ -111,8 +111,8 @@ variable "code" {
   }
 
   validation {
-    condition     = var.code.file == null ? true : endswith(var.code.file, ".zip")
-    error_message = "code.file must be the path of a .zip file. Got \"${coalesce(var.code.file, "null")}\"."
+    condition     = var.code.file == null ? true : can(regex("\\.(zip|jar)$", var.code.file))
+    error_message = "code.file must be the path of a .zip or .jar file. Got \"${coalesce(var.code.file, "null")}\"."
   }
 
   validation {
@@ -365,7 +365,7 @@ variable "snap_start" {
 }
 
 variable "durable" {
-  description = "Runs that can wait and go on for up to a year: execution_timeout in seconds (1 to 31622400) and retention_days (1 to 90) of their history. Adding or removing it makes a new function."
+  description = "Runs that can wait and go on for up to a year: execution_timeout in seconds (1 to 31622400) and retention_days (1 to 90) of their history. With function_url, invocation or event_sources execution_timeout is at most 1800, or 5400 for event_sources with capacity_provider. Adding or removing it makes a new function."
   type = object({
     execution_timeout = number
     retention_days    = optional(number, 14)
@@ -375,6 +375,16 @@ variable "durable" {
   validation {
     condition     = var.durable == null ? true : var.durable.execution_timeout >= 1 && var.durable.execution_timeout <= 31622400 && var.durable.retention_days >= 1 && var.durable.retention_days <= 90
     error_message = "durable.execution_timeout must be 1 to 31622400 and durable.retention_days 1 to 90."
+  }
+
+  validation {
+    condition     = var.durable == null ? true : var.durable.execution_timeout <= 1800 || (var.function_url == null && var.invocation == null && (length(var.event_sources) == 0 || (var.capacity_provider != null && var.durable.execution_timeout <= 5400)))
+    error_message = "durable.execution_timeout must be at most 1800 with function_url, invocation or event_sources, or 5400 for event_sources with capacity_provider. Start longer runs with a call that does not wait for the answer."
+  }
+
+  validation {
+    condition     = var.durable == null || alltrue([for source in values(var.event_sources) : source.on_failure == null])
+    error_message = "durable does not work with event_sources on_failure: AWS has no destinations for durable functions. Leave on_failure out."
   }
 }
 
@@ -626,6 +636,11 @@ variable "capacity_provider" {
   }
 
   validation {
+    condition     = var.capacity_provider == null || var.runtime == null ? true : can(regex("^(java(2[1-9]|[3-9][0-9])|python3\\.(1[3-9]|[2-9][0-9])|nodejs(2[2-9]|[3-9][0-9])\\.x|dotnet[1-9][0-9]|provided\\.al2023)", var.runtime))
+    error_message = "capacity_provider does not work with runtime \"${coalesce(var.runtime, "null")}\". Allowed: Java 21, Python 3.13, Node.js 22, .NET 10 and later, and provided.al2023."
+  }
+
+  validation {
     condition     = try(var.capacity_provider.create.cpu_target, null) == null ? true : var.capacity_provider.create.cpu_target > 0 && var.capacity_provider.create.cpu_target <= 100
     error_message = "capacity_provider.create.cpu_target must be above 0 and at most 100."
   }
@@ -734,8 +749,8 @@ variable "event_sources" {
   }
 
   validation {
-    condition     = alltrue([for source in values(var.event_sources) : source.max_concurrency == null ? true : source.type == "sqs" && source.pollers == null && source.max_concurrency >= 2])
-    error_message = "event_sources max_concurrency is only for sqs without pollers, and at least 2."
+    condition     = alltrue([for source in values(var.event_sources) : source.max_concurrency == null ? true : source.type == "sqs" && source.pollers == null && source.max_concurrency >= 2 && source.max_concurrency <= 1000])
+    error_message = "event_sources max_concurrency is only for sqs without pollers, from 2 to 1000."
   }
 
   validation {
@@ -754,8 +769,8 @@ variable "event_sources" {
   }
 
   validation {
-    condition     = alltrue([for source in values(var.event_sources) : contains(["dynamodb", "kinesis"], source.type) || (source.split_on_error == null && source.retries == null && source.max_age_seconds == null && source.parallel == null && source.tumbling_window_seconds == null)])
-    error_message = "event_sources split_on_error, retries, max_age_seconds, parallel and tumbling_window_seconds are only for dynamodb and kinesis."
+    condition     = alltrue([for source in values(var.event_sources) : contains(["dynamodb", "kinesis"], source.type) || (source.parallel == null && source.tumbling_window_seconds == null && ((contains(["msk", "kafka"], source.type) && source.pollers != null) || (source.split_on_error == null && source.retries == null && source.max_age_seconds == null)))])
+    error_message = "event_sources split_on_error, retries and max_age_seconds are only for dynamodb, kinesis, and msk and kafka with pollers. parallel and tumbling_window_seconds are only for dynamodb and kinesis."
   }
 
   validation {
@@ -764,13 +779,13 @@ variable "event_sources" {
   }
 
   validation {
-    condition     = alltrue([for source in values(var.event_sources) : coalesce(source.partial_failures, false) ? contains(["sqs", "dynamodb", "kinesis"], source.type) : true])
-    error_message = "event_sources partial_failures is only for sqs, dynamodb and kinesis."
+    condition     = alltrue([for source in values(var.event_sources) : coalesce(source.partial_failures, false) ? contains(["sqs", "dynamodb", "kinesis"], source.type) || (contains(["msk", "kafka"], source.type) && source.pollers != null) : true])
+    error_message = "event_sources partial_failures is only for sqs, dynamodb, kinesis, and msk and kafka with pollers."
   }
 
   validation {
-    condition     = alltrue([for source in values(var.event_sources) : source.on_failure == null ? true : can(regex("^arn:aws[a-z-]*:(sqs|sns):[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$|^arn:aws[a-z-]*:s3:::[a-z0-9.-]+$", source.on_failure.arn)) && (contains(["msk", "kafka"], source.type) || (contains(["dynamodb", "kinesis"], source.type) && !strcontains(source.on_failure.arn, ":s3:::")))])
-    error_message = "event_sources on_failure takes a standard SQS queue or SNS topic for dynamodb and kinesis, and also a bucket for msk and kafka. For sqs set a dead-letter queue on the queue."
+    condition     = alltrue([for source in values(var.event_sources) : source.on_failure == null ? true : can(regex("^arn:aws[a-z-]*:(sqs|sns):[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$|^arn:aws[a-z-]*:s3:::[a-z0-9.-]+$", source.on_failure.arn)) && contains(["dynamodb", "kinesis", "msk", "kafka"], source.type)])
+    error_message = "event_sources on_failure takes a standard SQS queue, a standard SNS topic or a bucket, for dynamodb, kinesis, msk and kafka. For sqs set a dead-letter queue on the queue."
   }
 
   validation {
@@ -815,7 +830,7 @@ variable "event_sources" {
 }
 
 variable "async" {
-  description = "What happens to calls that do not wait for an answer: max_age_seconds (60 to 21600), retries (0 to 2), on_failure and on_success, each with arn and, if it has another key than the module, kms_key_arn. Both take a standard SQS queue, a standard SNS topic, a function or an event bus, and on_failure also a bucket. Null leaves what AWS does."
+  description = "What happens to calls that do not wait for an answer: max_age_seconds (60 to 21600), retries (0 to 2), on_failure and on_success, each with arn and, if it has another key than the module, kms_key_arn. Both take a standard SQS queue, a standard SNS topic, a function or an event bus, and on_failure also a bucket. With durable, on_failure is the dead-letter queue of the function and takes only a queue or a topic, and on_success is not possible. Null leaves what AWS does."
   type = object({
     max_age_seconds = optional(number, 21600)
     retries         = optional(number, 2)
@@ -837,6 +852,16 @@ variable "async" {
   validation {
     condition     = try(var.async.on_success, null) == null ? true : can(regex("^arn:aws[a-z-]*:((sqs|sns):[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+|lambda:[a-z0-9-]+:[0-9]{12}:function:.+|events:[a-z0-9-]+:[0-9]{12}:event-bus/.+)$", var.async.on_success.arn))
     error_message = "async.on_success.arn must be a standard SQS queue, a standard SNS topic, a function or an event bus."
+  }
+
+  validation {
+    condition     = var.durable == null || try(var.async.on_failure, null) == null ? true : can(regex("^arn:aws[a-z-]*:(sqs|sns):", var.async.on_failure.arn))
+    error_message = "async.on_failure.arn must be a standard SQS queue or a standard SNS topic with durable, where it is the dead-letter queue of the function."
+  }
+
+  validation {
+    condition     = var.durable == null || try(var.async.on_success, null) == null
+    error_message = "async.on_success does not work with durable: AWS has no destinations for durable functions. Use alerts with SUCCEEDED."
   }
 }
 
@@ -1094,7 +1119,7 @@ variable "kms_key_arn" {
 }
 
 variable "logs" {
-  description = "Lambda always writes logs. retention_in_days, infrequent (cheaper class, without alarms on the text), format JSON or Text, and with JSON the least important level that is kept: app_level (TRACE to FATAL) and system_level (DEBUG, INFO, WARN)."
+  description = "Lambda always writes logs. retention_in_days, infrequent (cheaper class, without alarms on the text, read only when the log group is made), format JSON or Text, and with JSON the least important level that is kept: app_level (TRACE to FATAL) and system_level (DEBUG, INFO, WARN)."
   type = object({
     retention_in_days = optional(number, 3)
     infrequent        = optional(bool, false)

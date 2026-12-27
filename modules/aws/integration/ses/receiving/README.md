@@ -217,7 +217,7 @@ A pricing plan belongs to the account and Region, and Terraform cannot choose it
 
 | What | No plan (à la carte) | Essentials | Pro | Enterprise |
 | --- | --- | --- | --- | --- |
-| Each mail | Price for each mail | Yes | Yes | Yes |
+| Each mail | Price for each mail, by plan | Price for each mail, by plan | Price for each mail, by plan | Price for each mail, by plan |
 | `connection.type = "open"` | Fixed price | Fixed price | Fixed price | One endpoint, more at a fixed price |
 | `connection.type = "password"` | Yes | Yes | Yes | Yes |
 | `archive` | Price for size | Price for size | Price for size | Price for size |
@@ -428,7 +428,8 @@ raises none of these. See [the quotas](https://docs.aws.amazon.com/ses/latest/dg
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **It costs a small part of the monthly price of two endpoints.** It receives no mail.
-- The archives stay for 30 days until AWS deletes them, and the KMS key for 7 days.
+- The archives stay for 30 days until AWS deletes them, and the KMS key for 7 days. A second run in this time may find the names of
+  the archives still taken. Then change `name` in the file.
 - It does not test a password, a certificate, a VPC endpoint or a relay.
 
 ## AWS References

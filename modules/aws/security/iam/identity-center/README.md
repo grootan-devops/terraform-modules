@@ -91,7 +91,7 @@ the module does not remove what someone adds by hand.
 | To give a team access to accounts | `account_access`, with `groups` |
 | To define what they may do | `permission_sets` |
 | New people or groups, without Okta or Entra ID | `users` and `groups` |
-| People from Okta, Entra ID or another provider with SCIM | Only their group names in `account_access`; leave `users` and `groups` empty |
+| People from Okta, Entra ID or another provider with SCIM | Only their group names in `account_access`; leave `users` and `groups` empty. Google Workspace: see [below](#where-your-users-come-from) |
 | A permission set that exists already | Its name in `account_access` |
 | Your own application with Identity Center sign-in | `applications` |
 | Applications that get tokens from another provider | `trusted_token_issuers` |
@@ -120,8 +120,9 @@ You choose the **identity source** once in the console, under Settings. AWS has 
 | Your users are in | Set up in the console | In this module |
 | --- | --- | --- |
 | Nowhere yet | Nothing: the Identity Center directory is the default | `users` and `groups` |
-| Okta, Entra ID, Google Workspace, Ping or another SAML provider, with SCIM | External identity provider, and automatic provisioning | Only the group names, in `account_access` |
+| Okta, Entra ID, Ping or another SAML provider, with SCIM | External identity provider, and automatic provisioning | Only the group names, in `account_access` |
 | The same, without SCIM | External identity provider | `users` and `groups`, with the same user names as in your provider |
+| Google Workspace, with SCIM | External identity provider, and automatic provisioning. It sends users, but no groups | `groups`, but not `users`: add the members with `aws identitystore create-group-membership`. Or let [ssosync](https://github.com/awslabs/ssosync) send the groups too, and use only their names |
 | Active Directory, on AWS or your own | Active Directory, through AWS Managed Microsoft AD or AD Connector | Only the group names, in `account_access` |
 | Another LDAP directory | Not possible directly. Connect it to a SAML provider, and that provider to Identity Center. | Only the group names |
 
@@ -129,7 +130,8 @@ You choose the **identity source** once in the console, under Settings. AWS has 
   endpoint and the token it shows into your provider. Do not put the token in Terraform.
 - **There is no just-in-time creation.** A user must be in Identity Center before the first sign-in, through SCIM or
   created by hand. If your provider has no SCIM, create the users with `users`, with the same user name as there.
-- With SCIM or Active Directory, leave `users` and `groups` empty. Two owners of one user overwrite each other.
+- With SCIM or Active Directory, leave `users` and `groups` empty, except `groups` with Google Workspace. Two owners of one user overwrite
+  each other.
 - **Switching to SCIM later:** if this module created the users and groups, do not just empty the two inputs, because
   Terraform would delete them. Take them out of the state first, with
   `terraform state rm 'module.<module>.aws_identitystore_user.this' 'module.<module>.aws_identitystore_group.this' 'module.<module>.aws_identitystore_group_membership.this'`.
@@ -258,12 +260,12 @@ Every input. Names, addresses and account IDs are placeholders. The own policies
 | `groups` | Name to `{ description = null }`. | `map(object({...}))` | `{}` | No |
 | `users` | User name to `{ given_name, family_name, email = <user name>, display_name = <full name>, groups = [] }`, and optionally `middle_name`, `honorific_prefix`, `honorific_suffix`, `nickname`, `title`, `user_type`, `phone_number`, `locale`, `preferred_language`, `timezone`, `profile_url` and `address = { street_address, locality, region, postal_code, country }`. | `map(object({...}))` | `{}` | No |
 | `permission_sets` | Name to `{ description = null, session_hours = 1, relay_state = null, managed_policy_arns = [], customer_managed_policies = [], statements or json, permissions_boundary = null, tags = {} }`. An own policy is `{ name, path = "/" }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`. A boundary is `{ managed_policy_arn }` or `{ customer_managed_policy }`. | `map(object({...}))` | `{}` | No |
-| `accounts` | Label to account ID. | `map(string)` | `{}` | No |
+| `accounts` | Label to account ID, one label for each ID. | `map(string)` | `{}` | No |
 | `account_access` | Label to `{ groups = [], users = [], permission_sets, accounts }`. Everybody listed gets every set in every account. | `map(object({...}))` | `{}` | No |
 | `applications` | Label to `{ name = <label>, description = null, url = null, enabled = true, assignment_required = true, groups = [], users = [], access_scopes = {} }`. With `url` it appears in the access portal. | `map(object({...}))` | `{}` | No |
 | `trusted_token_issuers` | Label to `{ issuer_url, claim = "email", identity_store_attribute = "emails.value" }`. At most 10. | `map(object({...}))` | `{}` | No |
-| `access_control_attributes` | Session tag to user attribute, for example `Department` to `enterprise.department`. | `map(string)` | `{}` | No |
-| `additional_regions` | More Regions for the instance. At most 5. | `set(string)` | `[]` | No |
+| `access_control_attributes` | Session tag to user attribute, for example `Department` to `enterprise.department`, or `Email` to `emails[primary eq true].value`. | `map(string)` | `{}` | No |
+| `additional_regions` | More Regions for the instance. AWS allows 5 until you raise the quota. | `set(string)` | `[]` | No |
 | `sync_error_logs` | `{ create = false, sync_profile_arn = null, retention_in_days = 3 }`. **Costs money** for each GB. | `object({...})` | `{}` | No |
 | `encryption` | Key of the log group: `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. Needed exactly when `sync_error_logs.create` is true and `encryption` is `customer_key`. | `string` | `null` | No |
@@ -290,7 +292,7 @@ There is no `id` or `arn` output, because the module has no single main resource
 | User name | **Creates another user**, who must set a new password |
 | Policies of a permission set | In place. AWS updates the role in every account, which takes a while with many accounts. |
 | Label of an `account_access` entry | Nothing: access is tracked by account, set and name |
-| Label of an account in `accounts` | Replaces the access to that account |
+| Label of an account in `accounts`, or an ID in `account_access` that becomes a label | **The apply can fail with `already exists` and leave people without access until a second apply.** Before it, move each entry: `terraform state mv 'module.<module>.aws_ssoadmin_account_assignment.this["<old>/<set>/group/<name>"]' '...this["<new>/<set>/group/<name>"]'` |
 | Moving a group or set between "created here" and "looked up" | Creates or **deletes** it. Import it first, or remove it from the state. |
 
 ### New users and their password
@@ -322,6 +324,7 @@ password. Without it, an administrator resets the password for each new user.
 | Trusted token issuers | 10 |
 | External identity providers | 3 |
 | Permission sets | 3,500, more on request |
+| Regions of the instance, with the first one | 6, more on request |
 
 ### Sandbox test
 

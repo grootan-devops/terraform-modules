@@ -31,6 +31,7 @@ run "setup_vpc" {
   variables {
     cidr_block = "10.94.0.0/16"
     encryption = "aws_key"
+    nat        = { mode = "single_zone", zone = "us-east-1a" }
     subnets = {
       public  = { type = "public", cidr_blocks = { us-east-1a = "10.94.0.0/24", us-east-1b = "10.94.1.0/24" } }
       private = { type = "private", cidr_blocks = { us-east-1a = "10.94.16.0/20", us-east-1b = "10.94.32.0/20" } }

@@ -7,7 +7,7 @@ variables {
   subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
   security_group_ids = ["sg-0a1b2c3d4e5f60001"]
   kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
-  users              = { app = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" } }
+  users              = { app = { access_string = "on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" } }
 }
 
 mock_provider "aws" {
@@ -324,7 +324,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && aws_memorydb_acl.this.user_names == toset(["shop-prod-orders-app"]) && aws_memorydb_user.this["app"].authentication_mode[0].type == "iam" && aws_memorydb_user.this["app"].access_string == "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
+    condition     = aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && aws_memorydb_acl.this.user_names == toset(["shop-prod-orders-app"]) && aws_memorydb_user.this["app"].authentication_mode[0].type == "iam" && aws_memorydb_user.this["app"].access_string == "on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info"
     error_message = "Only the user with IAM login may log in."
   }
 
@@ -437,7 +437,7 @@ run "everything_on" {
     existing_users         = ["old-batch"]
     notification_topic_arn = "arn:aws:sns:us-east-1:111122223333:memorydb-messages"
     users = {
-      app    = { access_string = "on ~orders:* -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" }
+      app    = { access_string = "on ~orders:* resetchannels -@all +@read +@write +@connection -@dangerous +cluster|slots +cluster|shards +info" }
       report = { access_string = "off ~* +@read" }
     }
     alarms = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:shop-prod-alerts", thresholds = { connections = 500, evictions = 10, engine_cpu = 70, cpu = 60 } }

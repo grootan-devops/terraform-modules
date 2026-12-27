@@ -823,6 +823,27 @@ run "bad_alarm" {
   }
 }
 
+run "longest_profile_name" {
+  command = plan
+
+  variables {
+    name         = "a234567890123456789012345678901234567890123456789012345"
+    environments = { (join("", [for number in range(64) : "e"])) = {} }
+    profiles = {
+      (join("", [for number in range(128) : "p"])) = {
+        hosted             = { content = "{}" }
+        validator_function = { arn = "arn:aws:lambda:us-east-1:111122223333:function:check" }
+        deploy_to          = { (join("", [for number in range(64) : "e"])) = {} }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(one(values(aws_appconfig_configuration_profile.this)).name) == 128 && length(one(values(aws_lambda_permission.validator)).statement_id) == 100 && length(one(values(aws_appconfig_deployment.this)).tags["Name"]) == 256
+    error_message = "AWS takes 128 characters for a profile, 100 for the permission and 256 for a tag."
+  }
+}
+
 run "bad_profile_type" {
   command         = plan
   expect_failures = [var.profiles]
@@ -841,6 +862,16 @@ run "bad_profile_name" {
 
   variables {
     profiles = { "a/b" = { hosted = { content = "{}" } } }
+  }
+}
+
+run "long_profile_name" {
+  command         = plan
+  expect_failures = [var.profiles]
+
+
+  variables {
+    profiles = { (join("", [for number in range(129) : "p"])) = { hosted = { content = "{}" } } }
   }
 }
 

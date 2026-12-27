@@ -3,7 +3,7 @@ resource "aws_resourcegroups_group" "this" {
 
   name        = "${local.rendered_name}-${each.key}"
   description = each.value.description
-  tags        = merge(var.tags, local.governance_tags, { Name = "${local.rendered_name}-${each.key}" })
+  tags        = merge(var.tags, local.governance_tags, { Name = substr("${local.rendered_name}-${each.key}", 0, 256) })
 
   dynamic "resource_query" {
     for_each = length(each.value.match_tags) > 0 ? [each.value] : []

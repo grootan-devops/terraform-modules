@@ -807,6 +807,8 @@ run "canary_and_linear_defaults" {
   state_key = "canary_and_linear_defaults"
 
   variables {
+    cluster = { namespace = { arn = "arn:aws:servicediscovery:us-east-1:111122223333:namespace/ns-abc123" } }
+
     services = {
       one   = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0", port = 80, service_connect = { endpoints = { one = {} } }, release = { type = "canary" } }
       two   = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0", port = 80, service_connect = { endpoints = { two = {} } }, release = { type = "linear" } }
@@ -897,6 +899,8 @@ run "service_connect_client" {
   state_key = "service_connect_client"
 
   variables {
+    cluster = { namespace = { arn = "arn:aws:servicediscovery:us-east-1:111122223333:namespace/ns-abc123" } }
+
     services = {
       web = {
         image           = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
@@ -1742,7 +1746,43 @@ run "bad_variable" {
     services = {
       web = {
         image                 = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
-        environment_variables = { "A-B" = "x" }
+        environment_variables = { "A B" = "x" }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "variable_with_dots" {
+  command   = apply
+  state_key = "variable_with_dots"
+
+  variables {
+    services = {
+      web = {
+        image                 = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        environment_variables = { "discovery.type" = "single-node" }
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_ecs_task_definition.this["web"].container_definitions, "discovery.type")
+    error_message = "Some images want names with dots."
+  }
+}
+
+run "service_connect_without_namespace" {
+  command = plan
+
+  variables {
+    cluster = {}
+
+    services = {
+      web = {
+        image           = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        service_connect = {}
       }
     }
   }

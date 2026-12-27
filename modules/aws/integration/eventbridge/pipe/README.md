@@ -323,7 +323,7 @@ the target takes less, and 5 minutes for each execution. See
 ### Sandbox test
 
 `tests/sandbox` creates a pipe from a stream to a queue, and one between two queues with a key, filter, template, log and alarms. Then it
-removes these again, pauses the pipe and checks that a second plan changes nothing. How to run it:
+removes these again, pauses the pipe and checks that a second plan keeps it. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - It uses `us-east-1`. A helper makes two queues and a Kinesis stream, which costs money for each hour.

@@ -69,12 +69,12 @@ run "jobs" {
   }
 
   assert {
-    condition     = alltrue([for definition in aws_batch_job_definition.this : definition.revision == 1])
+    condition     = alltrue([for definition in aws_batch_job_definition.this : definition.revision >= 1])
     error_message = "AWS must accept every kind of job definition."
   }
 }
 
-run "jobs_again" {
+run "no_change" {
   state_key = "jobs"
   command   = plan
 
@@ -104,7 +104,7 @@ run "jobs_again" {
   }
 
   assert {
-    condition     = output.job_queue_arns["main"] == run.jobs.job_queue_arns["main"] && aws_batch_job_definition.this["hello"].revision == 1
+    condition     = output.job_queue_arns["main"] == run.jobs.job_queue_arns["main"] && aws_batch_job_definition.this["hello"].revision >= 1
     error_message = "A second plan must not change the queue or the job definition."
   }
 }

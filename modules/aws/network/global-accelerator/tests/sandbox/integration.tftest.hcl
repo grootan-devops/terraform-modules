@@ -1,3 +1,7 @@
+variable "sandbox_region" {
+  type = string
+}
+
 provider "aws" {}
 
 variables {
@@ -30,19 +34,17 @@ run "setup_nlb" {
   state_key = "nlb"
 
   module {
-    source = "../nlb"
+    source = "../load-balancer"
   }
 
   variables {
-    network = {
-      vpc_id          = run.setup_vpc.id
-      subnet_ids      = run.setup_vpc.subnet_ids["public"]
-      internet_facing = true
-    }
-    load_balancer = { deletion_protection = false }
-    access_logs   = { enabled = false }
-    target_groups = { app = { protocol = "TCP", port = 80 } }
-    listeners     = { tcp = { port = 80, protocol = "TCP", default_action = { target_groups = { app = {} } } } }
+    type                = "network"
+    public              = true
+    vpc_id              = run.setup_vpc.id
+    subnet_ids          = run.setup_vpc.subnet_ids["public"]
+    deletion_protection = false
+    target_groups       = { app = { port = 80 } }
+    listeners           = { tcp = { port = 80, forward_to = "app" } }
   }
 }
 

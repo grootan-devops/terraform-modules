@@ -136,7 +136,7 @@ variable "other_regions" {
 }
 
 variable "sources" {
-  description = "Logs of AWS services to collect, by name: CLOUD_TRAIL_MGMT, EKS_AUDIT, LAMBDA_EXECUTION, ROUTE53, S3_DATA, SH_FINDINGS, VPC_FLOW, WAF. accounts: null is every account of the organization, or this account without one. regions: null is every Region of the data lake. version is the format of the logs."
+  description = "Logs of AWS services to collect, by name: CLOUD_TRAIL_MGMT, EKS_AUDIT, LAMBDA_EXECUTION, ROUTE53, S3_DATA, SH_FINDINGS, VPC_FLOW, WAF. accounts: null is every account of the organization, or this account without one. regions: null is every Region of the data lake. WAF logs of CloudFront come only in us-east-1. version is the format of the logs: 2.0, or 1.0 for all but EKS_AUDIT and WAF."
   type = map(object({
     accounts = optional(set(string), null)
     regions  = optional(set(string), null)
@@ -161,8 +161,8 @@ variable "sources" {
   }
 
   validation {
-    condition     = alltrue([for source in values(var.sources) : try(can(regex("^[0-9]\\.[0-9]$", source.version)), false)])
-    error_message = "sources[*].version must be a version such as 2.0. Got ${jsonencode({ for name, source in var.sources : name => try(source.version, null) })}."
+    condition     = alltrue([for name, source in var.sources : try(can(regex("^[0-9]\\.[0-9]$", source.version)) && !(contains(["EKS_AUDIT", "WAF"], name) && startswith(source.version, "1.")), false)])
+    error_message = "sources[*].version must be a version such as 2.0. EKS_AUDIT and WAF have no version 1. Got ${jsonencode({ for name, source in var.sources : name => try(source.version, null) })}."
   }
 }
 

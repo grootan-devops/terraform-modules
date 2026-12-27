@@ -77,7 +77,7 @@ module "authz" {
 
     support = {
       description = "Support sees every order."
-      statement   = "permit(principal in Shop::Group::\"support\", action == Shop::Action::\"ViewOrder\", resource is Shop::Order);"
+      statement   = "permit(principal in Shop::Group::\"us-east-1_EXAMPLE|support\", action == Shop::Action::\"ViewOrder\", resource is Shop::Order);"
     }
   }
 
@@ -88,7 +88,7 @@ module "authz" {
 
       grants = {
         jane-order-1 = {
-          principal = { type = "Shop::User", id = "jane" }
+          principal = { type = "Shop::User", id = "us-east-1_EXAMPLE|a1b2c3d4-5678-90ab-cdef-EXAMPLE11111" }
           resource  = { type = "Shop::Order", id = "1" }
         }
       }

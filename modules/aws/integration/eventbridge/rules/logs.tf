@@ -48,4 +48,8 @@ resource "aws_cloudwatch_log_delivery" "this" {
   tags                     = merge(local.tags, { Name = "${local.short_name}-rules-${lower(each.key)}" })
 
   depends_on = [module.log_group]
+
+  lifecycle {
+    replace_triggered_by = [aws_cloudwatch_log_delivery_source.this[each.key].resource_arn]
+  }
 }

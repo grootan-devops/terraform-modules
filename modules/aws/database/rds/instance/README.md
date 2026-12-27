@@ -445,7 +445,7 @@ out of the state: `terraform state rm`.
 
 ### Backups
 
-- Automatic backups are on. You can go back to any second in `backup_retention_days`, up to about 5 minutes ago.
+- Automatic backups are on. You can go back to any second in `backup_retention_days`, up to about 5 minutes ago. With `continuous` in [`storage/backup`](../../../storage/backup/README.md) AWS Backup owns these backups: set the same number as its `keep_days`, and leave out `backup_window`.
 - `backup_copy` keeps the same in another Region, with a KMS key there. Not every pair of Regions works, see
   [the list](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ReplicateBackups.html). A change of the key, Region or days starts a new copy. AWS keeps the old one until its days are over.
 - **When you delete the database** with `final_snapshot = true`, AWS makes the snapshot `<instance name>-final` and keeps the automatic backups for their days.
@@ -626,6 +626,7 @@ Its `endpoints` and `network_type` do not exist here, and Terraform ignores them
      `"rds.replica_identity_full" = "1"`, `max_replication_slots = "20"`, `max_wal_senders = "20"`, `session_replication_role = "origin"`, `wal_sender_timeout = "60000"`.
   2. Restart the database.
   3. Add the integration.
+- **AWS charges each GB of changes**, and the first copy.
 - AWS cannot make two integrations of one database at the same time. Add the second one in an apply of its own.
 - The Redshift side must allow the database as a source, and have case-sensitive names on. In `allowed_sources.arns` of [`analytics/redshift`](../../../analytics/redshift/README.md#zero-etl) write the ARN by its name: with the output `arn` the plan ends in `Error: Cycle`. Same Region only.
 - With postgres, a target that does not read lets the disk grow. Watch `free_storage`.
@@ -844,7 +845,7 @@ The key policy needs these statements, as the complete example shows. The first 
 | Public access | Off. `public_access` turns it on |
 | High availability | A second copy in another zone by default. `multi_az = false` saves half of the price, and then a failed zone means an outage until AWS has it back or you restore |
 | Secrets | Only the ARNs of your secrets. Read at plan and apply, never saved. The secret of `domain` is read only by AWS |
-| Cost | Price for each hour and GB. Performance data is free for 7 days. Off by default: replicas, copies, proxy, advanced insights, enhanced monitoring, logs |
+| Cost | Price for each hour and GB. Performance data is free for 7 days. Off by default: replicas, copies, proxy, integrations, advanced insights, enhanced monitoring, logs |
 
 There is no `*` in any policy, except for the log streams in the one group.
 
@@ -897,7 +898,7 @@ The thresholds are our choice, AWS gives no numbers.
 
 - Needs `us-east-1` and `us-west-2`. It makes up to four small databases and a proxy and runs for about two hours, which costs money.
 - It makes a VPC, a security group, two keys and a secret with a random password. The helper [`tests/sandbox/secret`](tests/sandbox/secret) keeps the password out of the state.
-- It checks a database with the defaults, an empty second plan, every option on and off, a replica, the copy of the backups, a restore, a proxy on and off, and mysql with the audit log on and off. **Oracle, SQL Server, Db2 and MariaDB are not in it**: they take long and need licenses. Try them yourself first.
+- It checks a database with the defaults, that a second plan keeps it, every option on and off, a replica, the copy of the backups, a restore, a proxy on and off, and mysql with the audit log on and off. **Oracle, SQL Server, Db2 and MariaDB are not in it**: they take long and need licenses. Try them yourself first.
 - **It does not log in**, and does not test `replica_of`, renames, upgrades, integrations and `associated_roles`. The restore can fail if the first backup is not ready: run it again.
 - The two keys are deleted after 7 days. The role `AWSServiceRoleForRDS`, the group `RDSOSMetrics` and the backups in `us-west-2` can stay.
 

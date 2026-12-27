@@ -107,7 +107,7 @@ run "no_change" {
 
   assert {
     condition     = output.arn == run.iam_all_the_way.arn
-    error_message = "A second plan must not change the proxy."
+    error_message = "A second plan must keep the proxy."
   }
 }
 

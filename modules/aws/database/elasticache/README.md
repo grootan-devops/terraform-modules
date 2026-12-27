@@ -267,11 +267,11 @@ Only for `type = "cluster"`.
 
 By default a cache can lose the last writes when a node fails. With Valkey 9, `durability` writes them also into a log over several zones.
 
-| `durability` | A write is confirmed | Can be lost |
-| --- | --- | --- |
-| Not set, or `disabled` | At once | Writes that no replica has yet. All data, if every node of a shard fails |
-| `async` | At once. If the log is more than 10 seconds behind, the cache refuses writes | Up to 10 seconds |
-| `sync` | After it is in the log, some milliseconds later | Nothing that was confirmed |
+| `durability` | A write is confirmed | Can be lost | Price |
+| --- | --- | --- | --- |
+| Not set, or `disabled` | At once | Writes that no replica has yet. All data, if every node of a shard fails | - |
+| `async` | At once. If the log is more than 10 seconds behind, the cache refuses writes | Up to 10 seconds | No extra price |
+| `sync` | After it is in the log, some milliseconds later | Nothing that was confirmed | Extra for each node and hour |
 
 - It needs `cluster_mode = "enabled"`, at least one replica and one of the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. It works
   neither with `gd` types nor with `global`. One primary takes up to 100 MB of writes for each second.
@@ -422,7 +422,7 @@ These changes of a cluster are in place, but the apps notice them:
 | `users`, `user_group_id` | Users that are no longer in the group lose their connections |
 | `security_group_ids`, `parameters` | At once. `activerehashing` and `databases` count only after a restart of the nodes: `aws elasticache reboot-cache-cluster`. For Memcached AWS names more of them |
 | From `users` to `user_group_id`, or back | Set `apply_immediately = true`. Else AWS waits for the maintenance window, and Terraform cannot delete the old group |
-| `logs` | Needs `apply_immediately = true` |
+| `logs` | Needs `apply_immediately = true`. **Not in the same apply as a new major `engine_version`:** with a new slow log the provider sends the version without its parameter group, and AWS refuses it |
 
 ### From Redis OSS to Valkey
 
@@ -868,8 +868,8 @@ These cannot be combined: inputs of one type with the other type; `users` with `
 | `memcached` | Only for type cluster with Memcached. nodes: 1 to 60, over several zones; each one has another part of the items, so a lost node loses its part. tls: true (default) encrypts the connection; false when your client has no TLS, then everybody on the network path can read the items. A change of tls stops the plan. | `object({...})` | `null` | No |
 | `port` | Only for type cluster. Port of every node. The default is 6379, or 11211 for Memcached. A change stops the plan: it needs a new cache. | `number` | `null` | No |
 | `parameters` | Only for type cluster. Settings of the engine, by name, such as { maxmemory-policy = "allkeys-lru" }. Most count at once, some only after a restart of the nodes: see the README. cluster-enabled is set by cluster_mode. | `map(string)` | `{}` | No |
-| `durability` | Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README. | `string` | `null` | No |
-| `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as cron(0 7 ? *MON-FRI*), in timezone, by a label of yours. | `object({...})` | `{}` | No |
+| `durability` | Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower and each node costs more. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README. | `string` | `null` | No |
+| `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. | `object({...})` | `{}` | No |
 | `global` | Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without. Setting or removing id later stops the plan. | `object({...})` | `null` | No |
 | `final_snapshot` | Only for type cluster. true (default): AWS makes a last backup with the name `<name of the cache>`-final-`<8 characters>` when the cache is deleted. It costs money until you delete it. Apply a change of this input before you delete the cache. Not for Memcached. | `bool` | `null` | No |
 | `maintenance_window` | Only for type cluster. Weekly time for updates in UTC, 1 to 24 hours, such as sun:03:00-sun:04:00. By default AWS picks an hour. Removing it later keeps the last window. | `string` | `null` | No |

@@ -63,6 +63,8 @@ flowchart LR
 | Packages of programming languages | - | No | Yes |
 | Scan again when a new vulnerability is known | `continuous_scan` | Fails at plan | Yes |
 
+**A filter without `*` counts for every repository whose name contains it:** `shop/api` also takes `workshop/api-old`. `shop/*` is only the start of the name.
+
 `BASIC` is free. `ENHANCED` is Amazon Inspector, paid for each image and each new scan: [prices](https://aws.amazon.com/inspector/pricing/). To go back, set `BASIC` and remove `continuous_scan`; the findings of Inspector end.
 The `critical_findings` alert of `compute/ecr` works only with `BASIC`.
 

@@ -153,6 +153,8 @@ resource "aws_autoscaling_group" "this" {
   }
 
   lifecycle {
+    ignore_changes = [initial_lifecycle_hook]
+
     precondition {
       condition     = each.value.one_zone ? length(distinct(data.aws_subnet.this[*].availability_zone)) == 1 : length(distinct(data.aws_subnet.this[*].availability_zone)) >= 2
       error_message = "group.subnet_ids are in ${join(", ", distinct(data.aws_subnet.this[*].availability_zone))}. They must be in at least two zones, or in exactly one with one_zone = true."

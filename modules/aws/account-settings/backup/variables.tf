@@ -37,26 +37,26 @@ variable "name" {
 }
 
 variable "services" {
-  description = "Services that AWS Backup may back up, by the name of AWS, such as { S3 = false }. All are on by default, and what you give is changed. Turning one on costs nothing: only a backup plan makes backups. A new name of AWS works too."
+  description = "Services that AWS Backup may back up, by the name of AWS, such as { S3 = false }. All are on by default, and what you give is changed. null leaves a service out, which a Region needs that does not have it, such as { DSQL = null }. Turning one on costs nothing: only a backup plan makes backups. A new name of AWS works too."
   type        = map(bool)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length([for key, value in var.services : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key)) || value == null]) == 0
-    error_message = "services must be names such as RDS or Storage Gateway, with true or false. Invalid keys: ${join(", ", [for key, value in var.services : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key)) || value == null])}."
+    condition     = length([for key in keys(var.services) : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key))]) == 0
+    error_message = "services must be names such as RDS or Storage Gateway, with true, false, or null to leave it out. Invalid keys: ${join(", ", [for key in keys(var.services) : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key))])}."
   }
 }
 
 variable "full_management" {
-  description = "Services whose backups AWS Backup manages completely, with your key, cold storage and copies to other accounts, by the name of AWS. DynamoDB and EFS are on by default. AWS does not let you turn DynamoDB off again."
+  description = "Services whose backups AWS Backup manages completely, with your key, cold storage and copies to other accounts, by the name of AWS. DynamoDB and EFS are on by default. A change counts for new backups. null leaves a name out."
   type        = map(bool)
   default     = {}
   nullable    = false
 
   validation {
-    condition     = length([for key, value in var.full_management : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key)) || value == null]) == 0
-    error_message = "full_management must be names such as DynamoDB or EFS, with true or false. Invalid keys: ${join(", ", [for key, value in var.full_management : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key)) || value == null])}."
+    condition     = length([for key in keys(var.full_management) : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key))]) == 0
+    error_message = "full_management must be names such as DynamoDB or EFS, with true, false, or null to leave it out. Invalid keys: ${join(", ", [for key in keys(var.full_management) : key if !can(regex("^[A-Za-z][A-Za-z0-9 ]{1,49}$", key))])}."
   }
 }
 

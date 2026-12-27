@@ -105,7 +105,8 @@ Take exactly one. **Who can write an association or a document can do everything
   schedule, and needs a cron.
 - The schedule is in UTC. At least 30 minutes between two runs, no months, and one weekday or all.
 - A runbook acts on AWS, not on the server. It needs [a role](#roles). With `targets` it runs once for each target, and `target_parameter`
-  names the parameter that gets the ID, such as `InstanceId`.
+  names the parameter that gets the ID, such as `InstanceId`. **A new server gets it only at the next run of the `schedule`**: for a runbook
+  AWS does not start by itself.
 - `parameters` takes one text for each parameter. The provider cannot send a list with several entries.
 - Set `severity` to see it in the compliance report, and `calendars` to stop it on some days.
 
@@ -139,9 +140,10 @@ Make the activation by hand:
 
 ```bash
 aws ssm create-activation --iam-role <name of a role that trusts ssm.amazonaws.com> \
-  --registration-limit 10 --expiration-date 2030-01-31T00:00:00Z --tags Key=Application,Value=shop
+  --registration-limit 10 --tags Key=Application,Value=shop
 ```
 
+- The code works for 24 hours. `--expiration-date` allows at most 30 days.
 - The role needs `AmazonSSMManagedInstanceCore` and `node_policy_json`. Make it with `security/iam/role`.
 - [Install the agent](https://docs.aws.amazon.com/systems-manager/latest/userguide/hybrid-multicloud-ssm-agent-install-linux.html) with the code. The
   server gets an ID such as `mi-0123456789abcdef0`, and works like an EC2 instance here.
@@ -152,9 +154,17 @@ aws ssm create-activation --iam-role <name of a role that trusts ssm.amazonaws.c
 | Need | How |
 | --- | --- |
 | Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
-| Use it from another account | Documents: `document_arns` with [`security/ram`](../../ram), in the same Region. The other account uses the ARN. The inventory: `share_with_organization`. The rest is not supported by AWS |
+| Use it from another account | Documents: `document_arns` with [`security/ram`](../../ram), in the same Region. The other account uses the ARN. The inventory: `share_with_organization`, see [below](#inventory-of-an-organization). The rest is not supported by AWS |
 | Create it in another Region | One call for each Region: `providers = { aws = aws.<alias> }`; for `task_logs` with a key of that Region |
 | Copy it to other Regions | Not supported by AWS. Call the module again there |
+
+### Inventory of an organization
+
+With `share_with_organization = true` call the module in **each account and Region** with the same bucket. AWS allows only one such sync in each.
+The policy of the bucket in the complete example is only for one account. For an organization the statement with `s3:PutObject` needs:
+
+- the path `<prefix>/*/accountid=*/*`, and `aws:SourceOrgID` with your organization in place of `aws:SourceAccount` and `aws:SourceArn`.
+- a second statement with `s3:PutObjectTagging` on the same path.
 
 ### Argument coverage
 
@@ -340,7 +350,7 @@ There is no single `id` or `arn`: the module has several main resources.
 | A runbook fails with `AccessDenied` | `roles.automation.statements` has too little | Look at the failed step |
 | A window runs, but a task does not start | The one before took until the cutoff | A longer window, or fewer servers at a time |
 | `InvalidTarget` | A resource group with more than 5 tags or values | Use `tags` |
-| `ResourceDataSyncInvalidConfigurationException` | The bucket policy does not allow `ssm.amazonaws.com` | See `inventory` in the complete example |
+| `ResourceDataSyncInvalidConfigurationException` | The bucket policy does not allow `ssm.amazonaws.com` | See `inventory` in the complete example, or [an organization](#inventory-of-an-organization) |
 
 ### Quotas
 

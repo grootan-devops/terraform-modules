@@ -45,7 +45,7 @@ resource "aws_cloudwatch_log_delivery_destination" "this" {
 resource "aws_cloudwatch_log_delivery" "this" {
   for_each = var.log_deliveries
 
-  delivery_source_name     = aws_cloudwatch_log_delivery_source.this[each.value.source].name
+  delivery_source_name     = split(":", aws_cloudwatch_log_delivery_source.this[each.value.source].arn)[6]
   delivery_destination_arn = each.value.destination_arn != null ? each.value.destination_arn : aws_cloudwatch_log_delivery_destination.this[each.value.destination].arn
   record_fields            = length(each.value.record_fields) > 0 ? each.value.record_fields : null
   field_delimiter          = each.value.field_delimiter

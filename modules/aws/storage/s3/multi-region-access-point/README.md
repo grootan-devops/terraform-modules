@@ -108,7 +108,7 @@ policy_statements = {
 | Create it in another Region | Global: one call for all Regions. The provider sends its commands to `us-west-2` by itself, and those for `active` to `failover_region` |
 | Copy it to other Regions | Not needed. For another Region, see [Lifecycle and recreation](#lifecycle-and-recreation) |
 
-**Regions that are off by default**, such as `eu-south-1`, must be on in every account that owns a bucket or sends requests.
+**Regions that are off by default**, such as `eu-south-1`, must be on in every account that owns a bucket or sends requests. Not every Region works: Malaysia, New Zealand, Taipei and Mexico are not on the [list](https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiRegionAccessPointRestrictions.html).
 
 ### What this module cannot set
 

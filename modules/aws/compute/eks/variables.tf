@@ -187,7 +187,7 @@ variable "zonal_shift" {
 }
 
 variable "control_plane" {
-  description = "Settings of the control plane. tier: standard grows by itself, and tier-xl, tier-2xl, tier-4xl or tier-8xl always hold more room at a much higher price. event_ttl: how long Kubernetes keeps events, 10m to 60m. node_ports: range for services of the type NodePort, 10260 to 32767. finished_pods: how many ended pods stay, 0 to 12500. pack_nodes = true fills nodes before it uses empty ones, which saves money with cluster_autoscaler."
+  description = "Settings of the control plane. tier: standard grows by itself, and tier-xl, tier-2xl, tier-4xl or tier-8xl always hold more room at a much higher price. event_ttl: how long Kubernetes keeps events, 10m to 60m. node_ports: range for services of the type NodePort, 10260 to 32767. finished_pods: how many ended pods stay, 10000 to 12500 (the default of AWS), only with a tier above standard. pack_nodes = true fills nodes before it uses empty ones, which saves money with cluster_autoscaler."
   type = object({
     tier          = optional(string, "standard")
     event_ttl     = optional(string, null)
@@ -214,8 +214,8 @@ variable "control_plane" {
   }
 
   validation {
-    condition     = var.control_plane.finished_pods == null ? true : try(var.control_plane.finished_pods >= 0 && var.control_plane.finished_pods <= 12500, false)
-    error_message = "control_plane.finished_pods must be 0 to 12500."
+    condition     = var.control_plane.finished_pods == null ? true : try(var.control_plane.finished_pods >= 10000 && var.control_plane.finished_pods <= 12500 && (var.control_plane.tier != "standard" || var.control_plane.finished_pods == 12500), false)
+    error_message = "control_plane.finished_pods must be 10000 to 12500, and below 12500 it needs a tier above standard. Got ${coalesce(var.control_plane.finished_pods, "null")} with tier ${var.control_plane.tier}."
   }
 }
 
@@ -292,7 +292,7 @@ variable "oidc_provider" {
 }
 
 variable "node_groups" {
-  description = "Groups of nodes by name, at least one. instance_types: one is easy to change later, several are good for spot. ami_type: null takes Amazon Linux 2023 for ARM or Intel as the first type needs. image_id is your own AMI, which then needs user_data that joins the cluster. newest_image follows new images of Amazon Linux 2023. desired_size counts only at the start. labels and taints decide which pods run here. disk: encryption is customer_key, aws_key or off, null as the module. metadata: imdsv2_only and hop_limit, where 2 lets every pod use the rights of the node. update_percent: how many nodes change at once. force_update removes pods that refuse to move. repair replaces broken nodes. warm_pool keeps prepared nodes."
+  description = "Groups of nodes by name, at least one. instance_types: one is easy to change later, several are good for spot. ami_type: null takes Amazon Linux 2023 for ARM or Intel as the first type needs. image_id is your own AMI, which then needs user_data that joins the cluster. user_data is MIME multi-part text for Amazon Linux and TOML for Bottlerocket, not a plain script. newest_image follows new images of Amazon Linux 2023. desired_size counts only at the start. labels and taints decide which pods run here. disk: encryption is customer_key, aws_key or off, null as the module. metadata: imdsv2_only and hop_limit, where 2 lets every pod use the rights of the node. update_percent: how many nodes change at once. force_update removes pods that refuse to move. repair replaces broken nodes. warm_pool keeps prepared nodes, not with spot or image_id."
   type = map(object({
     instance_types      = list(string)
     subnet_ids          = optional(list(string), null)
@@ -371,8 +371,8 @@ variable "node_groups" {
   }
 
   validation {
-    condition     = alltrue([for group in values(var.node_groups) : contains(["gp3", "io2"], group.disk.type) && group.disk.size >= 20 && group.disk.size <= 65536 && (group.disk.iops == null ? group.disk.type != "io2" : group.disk.iops >= (group.disk.type == "io2" ? 100 : 3000) && group.disk.iops <= (group.disk.type == "io2" ? 256000 : 80000)) && (group.disk.throughput == null ? true : group.disk.type == "gp3" && group.disk.throughput >= 125 && group.disk.throughput <= 2000)])
-    error_message = "node_groups disk must be gp3 or io2 with 20 to 65536 GiB. iops: 3000 to 80000 for gp3, and 100 to 256000 for io2, where it is required. throughput: 125 to 2000, only for gp3."
+    condition     = alltrue([for group in values(var.node_groups) : contains(["gp3", "io2"], group.disk.type) && group.disk.size >= 20 && group.disk.size <= 65536 && (group.disk.iops == null ? group.disk.type != "io2" : group.disk.iops >= (group.disk.type == "io2" ? 100 : 3000) && group.disk.iops <= (group.disk.type == "io2" ? 256000 : 80000)) && (group.disk.iops == null ? true : group.disk.iops <= (group.disk.type == "io2" ? 1000 : 500) * group.disk.size) && (group.disk.throughput == null ? true : group.disk.type == "gp3" && group.disk.throughput >= 125 && group.disk.throughput <= 2000 && group.disk.throughput <= 0.25 * coalesce(group.disk.iops, 3000))])
+    error_message = "node_groups disk must be gp3 or io2 with 20 to 65536 GiB. iops: 3000 to 80000 for gp3 and at most 500 for each GiB, and 100 to 256000 for io2 and at most 1000 for each GiB, where it is required. throughput: 125 to 2000 and at most a quarter of iops (3000 when left out), only for gp3."
   }
 
   validation {
@@ -393,6 +393,11 @@ variable "node_groups" {
   validation {
     condition     = alltrue([for group in values(var.node_groups) : group.warm_pool == null ? true : contains(["STOPPED", "RUNNING", "HIBERNATED"], group.warm_pool.state) && group.warm_pool.min_size >= 0 && !group.spot])
     error_message = "node_groups warm_pool.state must be STOPPED, RUNNING or HIBERNATED, min_size 0 or more, and it does not work with spot."
+  }
+
+  validation {
+    condition     = alltrue([for group in values(var.node_groups) : group.warm_pool == null ? true : group.image_id == null && !(startswith(coalesce(group.ami_type, "-"), "BOTTLEROCKET") && (group.warm_pool.state == "HIBERNATED" || group.warm_pool.reuse))])
+    error_message = "node_groups warm_pool does not work with image_id, and with Bottlerocket not with state HIBERNATED or reuse = true. Invalid: ${join(", ", [for name, group in var.node_groups : name if group.warm_pool == null ? false : !(group.image_id == null && !(startswith(coalesce(group.ami_type, "-"), "BOTTLEROCKET") && (group.warm_pool.state == "HIBERNATED" || group.warm_pool.reuse)))])}."
   }
 }
 

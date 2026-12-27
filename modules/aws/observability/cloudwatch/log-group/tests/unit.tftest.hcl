@@ -661,6 +661,40 @@ run "long_name_at_limit" {
   }
 }
 
+run "anomaly_detector_before_rename" {
+  state_key = "rename"
+  command   = apply
+
+  variables {
+    anomaly_detector = { create = true }
+  }
+
+  assert {
+    condition     = output.anomaly_detector_arn == "arn:aws:logs:us-east-1:111122223333:anomaly-detector:00000000-0000-0000-0000-000000000000"
+    error_message = "The detector must exist."
+  }
+}
+
+run "anomaly_detector_after_rename" {
+  state_key = "rename"
+  command   = apply
+
+  variables {
+    name             = "web"
+    anomaly_detector = { create = true }
+  }
+
+  override_resource {
+    target = aws_cloudwatch_log_anomaly_detector.this
+    values = { arn = "arn:aws:logs:us-east-1:111122223333:anomaly-detector:11111111-1111-1111-1111-111111111111" }
+  }
+
+  assert {
+    condition     = output.anomaly_detector_arn == "arn:aws:logs:us-east-1:111122223333:anomaly-detector:11111111-1111-1111-1111-111111111111"
+    error_message = "AWS cannot rename a detector, so a new name must make a new one."
+  }
+}
+
 run "anomaly_detector_name_at_limit" {
   command = plan
 
@@ -961,6 +995,17 @@ run "log_streams_asterisk" {
     log_streams = ["app*"]
   }
   expect_failures = [var.log_streams]
+}
+
+run "skip_destroy_with_log_streams" {
+  command = plan
+
+  variables {
+    log_streams = ["app"]
+    protection  = { skip_destroy = true }
+  }
+
+  expect_failures = [var.protection]
 }
 
 run "metric_filters_bad_key" {
@@ -2662,6 +2707,26 @@ run "transformer_twice_fails" {
   expect_failures = [var.transformer]
 }
 
+run "transformer_parse_aws_second_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_json = {} }, { parse_aws = "waf" }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
+run "transformer_parse_ocsf_second_fails" {
+  command = plan
+
+  variables {
+    transformer = [{ parse_aws = "vpc" }, { parse_ocsf = "VPCFlow" }]
+  }
+
+  expect_failures = [var.transformer]
+}
+
 run "transformer_too_many_fails" {
   command = plan
 
@@ -2857,6 +2922,16 @@ run "alarms_with_thresholds" {
   }
 
   assert {
+    condition     = [for key, alarm in local.alarms : key if length(alarm.metric_queries) > 0] == ["archive_delivery_errors", "archive_delivery_throttling", "archive_forwarded_bytes", "transformation_errors"]
+    error_message = "AWS allows 200 alarms with a query, so only these four may use one."
+  }
+
+  assert {
+    condition     = alltrue([for alarm in local.alarms : (alarm.statistic == "Sum") == (length(alarm.metric_queries) == 0)])
+    error_message = "Every alarm without a query must add up its metric."
+  }
+
+  assert {
     condition     = local.alarms["errors_count"].threshold == 11
     error_message = "The threshold must be used."
   }
@@ -3028,17 +3103,17 @@ run "alarms_values" {
   }
 
   assert {
-    condition     = local.alarms["errors_count"].metric_queries.q1.expression == "SELECT SUM(\"Error Count\") FROM \"Orders/Api\""
+    condition     = local.alarms["errors_count"].namespace == "Orders/Api" && local.alarms["errors_count"].metric_name == "Error Count" && length(local.alarms["errors_count"].dimensions) == 0 && local.alarms["errors_count"].period == 300
     error_message = "The alarm must read the metric of the filter."
   }
 
   assert {
-    condition     = local.alarms["transformation_errors"].metric_queries.q1.expression == "SELECT SUM(TransformationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'" && local.alarms["incoming_bytes"].metric_queries.q1.expression == "SELECT SUM(IncomingBytes) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'" && local.alarms["incoming_events"].metric_queries.q1.expression == "SELECT SUM(IncomingLogEvents) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'"
+    condition     = local.alarms["transformation_errors"].metric_queries.q1.expression == "SELECT SUM(TransformationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'" && alltrue([for key, metric in { incoming_bytes = "IncomingBytes", incoming_events = "IncomingLogEvents" } : local.alarms[key].namespace == "AWS/Logs" && local.alarms[key].metric_name == metric && local.alarms[key].dimensions == { LogGroupName = "/aws/lambda/orders-api" } && local.alarms[key].period == 3600])
     error_message = "The alarms must watch only this log group."
   }
 
   assert {
-    condition     = local.alarms["anomalies"].metric_queries.q1.expression == "SELECT SUM(AnomalyCount) FROM \"AWS/Logs\" WHERE LogAnomalyDetector = 'orders-dev-api-anomaly' AND LogAnomalyPriority = 'HIGH'"
+    condition     = local.alarms["anomalies"].namespace == "AWS/Logs" && local.alarms["anomalies"].metric_name == "AnomalyCount" && local.alarms["anomalies"].dimensions == { LogAnomalyDetector = "orders-dev-api-anomaly", LogAnomalyPriority = "HIGH" }
     error_message = "The alarm must watch only this detector."
   }
 
@@ -3098,7 +3173,7 @@ run "alarms_formats_and_volume" {
   }
 
   assert {
-    condition     = strcontains(local.alarms["emf_parsing_errors"].metric_queries.q1.expression, "SUM(EMFParsingErrors)") && strcontains(local.alarms["emf_validation_errors"].metric_queries.q1.expression, "SUM(EMFValidationErrors)") && strcontains(local.alarms["emf_parsing_errors"].metric_queries.q1.expression, "LogGroupName = '${var.log_group_name}'")
+    condition     = alltrue([for key, metric in { emf_parsing_errors = "EMFParsingErrors", emf_validation_errors = "EMFValidationErrors" } : local.alarms[key].metric_name == metric && local.alarms[key].dimensions == { LogGroupName = var.log_group_name }])
     error_message = "Only this log group may be counted."
   }
 }
@@ -3112,7 +3187,7 @@ run "metric_filter_own_namespace" {
   }
 
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.this["errors"].metric_transformation[0].namespace == local.rendered_name && strcontains(local.alarms["errors_count"].metric_queries.q1.expression, "FROM \"${local.rendered_name}\"")
+    condition     = aws_cloudwatch_log_metric_filter.this["errors"].metric_transformation[0].namespace == local.rendered_name && local.alarms["errors_count"].namespace == local.rendered_name
     error_message = "Each log group must have its own metric by default."
   }
 }

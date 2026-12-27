@@ -44,6 +44,10 @@ resource "aws_cloudwatch_log_delivery" "this" {
     suffix_path                 = "${var.logs.bucket.prefix == null ? "" : "${var.logs.bucket.prefix}/"}{DistributionId}/{yyyy}/{MM}/{dd}"
     enable_hive_compatible_path = false
   }]
+
+  lifecycle {
+    replace_triggered_by = [aws_cloudwatch_log_delivery_source.this[0].resource_arn]
+  }
 }
 
 module "realtime_role" {

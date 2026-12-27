@@ -1,3 +1,11 @@
+variable "sandbox_code_bucket" {
+  type = string
+}
+
+variable "sandbox_code_key" {
+  type = string
+}
+
 provider "aws" {
   region = "us-east-1"
 }

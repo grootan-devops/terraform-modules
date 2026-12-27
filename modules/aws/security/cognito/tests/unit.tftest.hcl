@@ -508,6 +508,20 @@ run "long_role_name" {
   }
 }
 
+run "one_list_of_addresses" {
+  command = plan
+
+  variables {
+    plan              = "plus"
+    threat_protection = { blocked_ip_ranges = ["198.51.100.0/24"] }
+  }
+
+  assert {
+    condition     = aws_cognito_risk_configuration.this[0].risk_exception_configuration[0].blocked_ip_range_list == toset(["198.51.100.0/24"]) && aws_cognito_risk_configuration.this[0].risk_exception_configuration[0].skipped_ip_range_list == null
+    error_message = "An empty list must not go to the provider, which refuses it."
+  }
+}
+
 run "plan_plus" {
   command   = apply
   state_key = "plan"

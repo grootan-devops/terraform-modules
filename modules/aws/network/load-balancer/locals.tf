@@ -37,7 +37,7 @@ locals {
       port             = var.type == "gateway" ? 6081 : group.port
       protocol         = var.type == "gateway" ? "GENEVE" : group.target_type == "lambda" ? null : coalesce(group.protocol, var.type == "application" ? "HTTP" : "TCP")
       protocol_version = var.type == "application" && group.target_type != "lambda" ? coalesce(group.protocol_version, "HTTP1") : null
-      ip_type          = group.target_type == "ip" ? coalesce(group.ip_type, "ipv4") : null
+      ip_type          = contains(["ip", "instance"], group.target_type) ? coalesce(group.ip_type, "ipv4") : null
       vpc_id           = group.target_type == "lambda" ? null : group.vpc_id == null ? var.vpc_id : group.vpc_id
       health_protocol  = group.target_type == "lambda" ? null : group.health_check.protocol != null ? group.health_check.protocol : var.type == "application" ? coalesce(group.protocol, "HTTP") : group.target_type == "alb" ? "HTTP" : "TCP"
     }
