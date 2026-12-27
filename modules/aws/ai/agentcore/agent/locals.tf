@@ -34,12 +34,12 @@ locals {
   browser_arn      = var.browser == null ? null : local.makes_browser ? aws_bedrockagentcore_browser.this[0].browser_arn : var.browser.existing == null ? "arn:${local.partition}:bedrock-agentcore:${local.region}:aws:browser/aws.browser.v1" : var.browser.existing.arn
   sandbox_arn      = var.code_interpreter == null ? null : local.makes_sandbox ? aws_bedrockagentcore_code_interpreter.this[0].code_interpreter_arn : var.code_interpreter.existing == null ? "arn:${local.partition}:bedrock-agentcore:${local.region}:aws:code-interpreter/aws.codeinterpreter.v1" : var.code_interpreter.existing.arn
   aws_tool_arn     = "arn:${local.partition}:bedrock-agentcore:${local.region}:aws:"
-  agent_id         = local.is_harness ? aws_bedrockagentcore_harness.this[0].harness_id : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_id
-  agent_arn        = local.is_harness ? aws_bedrockagentcore_harness.this[0].arn : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_arn
-  harness_runtime  = try(aws_bedrockagentcore_harness.this[0].environment_actual[0].agentcore_runtime_environment[0], null)
-  runtime_arn      = local.is_harness ? try(coalesce(local.harness_runtime.agent_runtime_arn), null) : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_arn
-  runtime_id       = local.is_harness ? try(coalesce(local.harness_runtime.agent_runtime_id), "harness_${local.agent_name}") : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_id
-  runtime_name     = local.is_harness ? try(coalesce(local.harness_runtime.agent_runtime_name), "harness_${local.agent_name}") : local.agent_name
+  agent_id         = local.is_harness ? element(split("/", aws_cloudcontrolapi_resource.harness[0].id), 1) : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_id
+  agent_arn        = local.is_harness ? aws_cloudcontrolapi_resource.harness[0].id : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_arn
+  harness_runtime  = one(terraform_data.harness_runtime[*].output)
+  runtime_arn      = local.is_harness ? try(coalesce(local.harness_runtime.arn), null) : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_arn
+  runtime_id       = local.is_harness ? try(coalesce(local.harness_runtime.id), "harness_${local.agent_name}") : aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_id
+  runtime_name     = local.is_harness ? try(coalesce(local.harness_runtime.name), "harness_${local.agent_name}") : local.agent_name
   endpoint_segment = local.is_harness ? "harness-endpoint" : "runtime-endpoint"
 
   endpoint_arns = merge(

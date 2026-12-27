@@ -9,6 +9,12 @@ locals {
     var.model == null ? {} : { AGENT_MODEL_ID = var.model.id },
     var.guardrail == null ? {} : { AGENT_GUARDRAIL_ARN = var.guardrail.arn, AGENT_GUARDRAIL_VERSION = var.guardrail.version },
     var.memory == null ? {} : { AGENT_MEMORY_ID = local.makes_memory ? aws_bedrockagentcore_memory.this[0].id : local.memory_arn },
+    length(local.memory_strategies) == 0 ? {} : { AGENT_MEMORY_STRATEGIES = jsonencode(local.memory_strategies) },
+    length(var.memories) == 0 ? {} : { AGENT_MEMORIES = jsonencode({ for label, memory in var.memories : label => {
+      id         = memory.arn
+      write      = memory.write
+      strategies = { for name, strategy in memory.strategies : name => { strategy_id = strategy.strategy_id, namespace = strategy.namespace } }
+    } }) },
     length(local.gateway_urls) == 0 ? {} : { AGENT_GATEWAYS = jsonencode(local.gateway_urls) },
     var.browser == null ? {} : { AGENT_BROWSER_ID = element(split("/", local.browser_arn), 1) },
     var.code_interpreter == null ? {} : { AGENT_CODE_INTERPRETER_ID = element(split("/", local.sandbox_arn), 1) },
@@ -121,7 +127,7 @@ resource "aws_bedrockagentcore_agent_runtime" "this" {
 
     precondition {
       condition     = sum([for name, value in merge(var.environment_variables, local.part_variables) : length(name) + length(value)]) <= 4096
-      error_message = "The runtime takes 4 KB of environment variables: names and values of environment_variables, and the AGENT_ variables of the module for ${join(", ", keys(local.part_variables))}. Use fewer or shorter environment_variables, or fewer mcp_servers, gateways and api_keys."
+      error_message = "The runtime takes 4 KB of environment variables: names and values of environment_variables, and the AGENT_ variables of the module for ${join(", ", keys(local.part_variables))}. Use fewer or shorter environment_variables, or fewer mcp_servers, gateways, memories and api_keys."
     }
   }
 

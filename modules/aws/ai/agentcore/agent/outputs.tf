@@ -64,6 +64,12 @@ output "memory_arn" {
   value       = local.memory_arn
 }
 
+output "memory_strategies" {
+  description = "Label of a strategy to its strategy_id and namespace. An episodic one has <label>-lessons too. For memory.existing.strategies and memories of another agent. Empty without strategies."
+  type        = map(object({ strategy_id = string, namespace = string }))
+  value       = local.memory_strategies
+}
+
 output "gateway_arn" {
   description = "ARN of the own gateway. Null without it. For gateways of another agent."
   type        = string

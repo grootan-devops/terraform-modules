@@ -86,7 +86,7 @@ run "smallest_harness_has_no_change" {
   command = plan
 
   assert {
-    condition     = output.id == run.smallest_harness.id && aws_bedrockagentcore_harness.this[0].max_tokens == null
+    condition     = output.id == run.smallest_harness.id && try(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).MaxTokens, null) == null
     error_message = "A second plan must not change the harness."
   }
 }
@@ -110,7 +110,6 @@ run "harness_with_parts" {
     memory = {
       retention_days = 7
       messages       = 10
-      search         = "facts"
       model          = { id = "amazon.nova-micro-v1:0" }
       shared_with    = { caller = { role_arn = run.setup_caller.arn, write = true } }
 
@@ -160,7 +159,7 @@ run "harness_with_parts" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].messages_count == 10 && length(aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter) == 3 && can(regex(":evaluator/", aws_bedrockagentcore_evaluator.this["polite"].evaluator_arn))
+    condition     = jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Memory.AgentCoreMemoryConfiguration.MessagesCount == 10 && length(aws_bedrockagentcore_online_evaluation_config.this[0].rule[0].filter) == 3 && can(regex(":evaluator/", aws_bedrockagentcore_evaluator.this["polite"].evaluator_arn))
     error_message = "AWS must keep the number of messages and the three filters, and take the settings of the model that scores."
   }
 }
@@ -186,7 +185,6 @@ run "harness_with_parts_has_no_change" {
     memory = {
       retention_days = 7
       messages       = 10
-      search         = "facts"
       model          = { id = "amazon.nova-micro-v1:0" }
       shared_with    = { caller = { role_arn = run.setup_caller.arn, write = true } }
 
@@ -234,19 +232,18 @@ run "harness_with_two_strategies" {
     encryption = "aws_key"
     memory = {
       retention_days = 7
-      search         = "facts"
       model          = { id = "amazon.nova-micro-v1:0" }
 
       strategies = {
-        facts    = { type = "semantic" }
+        facts    = { type = "semantic", top_k = 5, relevance_score = 0.4 }
         sessions = { type = "summary", prompts = { consolidation = "Write one sentence about the conversation." } }
       }
     }
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 1 && length(aws_bedrockagentcore_memory_strategy.this) == 2
-    error_message = "AWS must take the one strategy to search and add no other one."
+    condition     = length(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == 2 && length(aws_bedrockagentcore_memory_strategy.this) == 2
+    error_message = "AWS must search both strategies."
   }
 }
 
@@ -263,19 +260,18 @@ run "harness_with_two_strategies_has_no_change" {
     encryption = "aws_key"
     memory = {
       retention_days = 7
-      search         = "facts"
       model          = { id = "amazon.nova-micro-v1:0" }
 
       strategies = {
-        facts    = { type = "semantic" }
+        facts    = { type = "semantic", top_k = 5, relevance_score = 0.4 }
         sessions = { type = "summary", prompts = { consolidation = "Write one sentence about the conversation." } }
       }
     }
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 1 && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].map_block_key == "/strategies/${aws_bedrockagentcore_memory_strategy.this["facts"].memory_strategy_id}/actors/{actorId}/" && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].top_k == 10 && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].relevance_score == 0.25
-    error_message = "AWS must keep the entry as it was sent. Got ${jsonencode(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config)}."
+    condition     = keys(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == sort([for strategy in values(output.memory_strategies) : strategy.namespace]) && jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Memory.AgentCoreMemoryConfiguration.RetrievalConfig[output.memory_strategies["facts"].namespace].TopK == 5 && length(local.same_settings) == 13
+    error_message = "AWS must keep both entries as they were sent. Got ${jsonencode(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Memory.AgentCoreMemoryConfiguration.RetrievalConfig)}."
   }
 }
 

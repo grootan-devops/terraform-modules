@@ -14,7 +14,6 @@ locals {
   )
 
   gateway_arns = merge(var.gateway == null ? {} : { gateway = local.gateway_arn }, { for label, gateway in var.gateways : label => gateway.arn })
-  aws_tools    = toset(concat(var.browser == null ? [] : ["browser"], var.code_interpreter == null ? [] : ["code_interpreter"]))
 
   guardrail_params = var.guardrail == null ? {} : {
     guardrailConfig = { guardrailIdentifier = var.guardrail.arn, guardrailVersion = var.guardrail.version, trace = var.guardrail.trace }
@@ -24,306 +23,109 @@ locals {
 }
 
 resource "terraform_data" "new_agent" {
-  input = var.jwt == null ? "iam" : "jwt"
+  input = "${var.jwt == null ? "iam" : "jwt"}:${local.agent_name}"
 }
 
-resource "aws_bedrockagentcore_harness" "this" {
+locals {
+  model_kinds = { bedrock = "BedrockModelConfig", openai = "OpenAiModelConfig", gemini = "GeminiModelConfig", litellm = "LiteLlmModelConfig" }
+
+  harness_tools = concat(
+    [for label, arn in local.gateway_arns : { Type = "agentcore_gateway", Name = label, Config = { AgentCoreGateway = { GatewayArn = arn, OutboundAuth = { AwsIam = {} } } } }],
+    [for label, server in var.mcp_servers : {
+      Type = "remote_mcp"
+      Name = label
+      Config = { RemoteMcp = { for key, value in {
+        Url     = server.url
+        Headers = length(server.headers) == 0 ? null : { for header, api_key in server.headers : header => "$${${aws_bedrockagentcore_api_key_credential_provider.this[api_key].credential_provider_arn}}" }
+      } : key => value if value != null } }
+    }],
+    var.browser == null ? [] : [{ Type = "agentcore_browser", Name = "browser", Config = { AgentCoreBrowser = { BrowserArn = local.browser_arn } } }],
+    var.code_interpreter == null ? [] : [{ Type = "agentcore_code_interpreter", Name = "code_interpreter", Config = { AgentCoreCodeInterpreter = { CodeInterpreterArn = local.sandbox_arn } } }],
+    [for name, function in var.functions : { Type = "inline_function", Name = name, Config = { InlineFunction = { Description = function.description, InputSchema = jsondecode(function.parameters) } } }],
+  )
+
+  harness_skills = concat(
+    length(local.skills.aws) == 0 ? [] : [{ AwsSkills = { Paths = sort(local.skills.aws) } }],
+    [for skill in local.skills.s3 : { S3 = { Uri = "s3://${skill.bucket}/${skill.prefix}" } }],
+    [for skill in local.skills.git : { Git = { for key, value in {
+      Url  = skill.url
+      Path = skill.path
+      Auth = skill.api_key == null ? null : { for key, value in {
+        CredentialArn = aws_bedrockagentcore_api_key_credential_provider.this[skill.api_key].credential_provider_arn
+        Username      = skill.username
+      } : key => value if value != null }
+    } : key => value if value != null } }],
+    [for path in sort(local.skills.paths) : { Path = path }],
+  )
+
+  harness_login = var.jwt == null ? null : { CustomJWTAuthorizer = { for key, value in {
+    DiscoveryUrl    = var.jwt.discovery_url
+    AllowedAudience = length(var.jwt.audiences) == 0 ? null : sort(var.jwt.audiences)
+    AllowedClients  = length(var.jwt.clients) == 0 ? null : sort(var.jwt.clients)
+    AllowedScopes   = length(var.jwt.scopes) == 0 ? null : sort(var.jwt.scopes)
+    CustomClaims = length(var.jwt.claims) == 0 ? null : [for name, claim in var.jwt.claims : {
+      InboundTokenClaimName      = name
+      InboundTokenClaimValueType = claim.value == null ? "STRING_ARRAY" : "STRING"
+      AuthorizingClaimMatchValue = {
+        ClaimMatchOperator = claim.value == null ? "CONTAINS_ANY" : "EQUALS"
+        ClaimMatchValue    = { for key, value in { MatchValueString = claim.value, MatchValueStringList = claim.value == null ? sort(claim.any_of) : null } : key => value if value != null }
+      }
+    }]
+  } : key => value if value != null } }
+
+  harness_memory = { for key, value in {
+    Disabled = var.memory == null ? {} : null
+    AgentCoreMemoryConfiguration = var.memory == null ? null : { for key, value in {
+      Arn             = local.memory_arn
+      MessagesCount   = var.memory.messages
+      RetrievalConfig = length(local.known_strategies) == 0 ? null : local.memory_searches
+    } : key => value if value != null }
+  } : key => value if value != null }
+}
+
+resource "aws_cloudcontrolapi_resource" "harness" {
   count = local.is_harness ? 1 : 0
 
-  harness_name          = local.agent_name
-  execution_role_arn    = local.role_arn
-  allowed_tools         = local.allowed_tools
-  max_iterations        = coalesce(var.limits.max_iterations, 75)
-  max_tokens            = var.limits.max_tokens
-  timeout_seconds       = coalesce(var.limits.timeout_seconds, 3600)
-  environment_variables = merge(var.environment_variables, { AGENT_NAME = local.agent_name })
-  tags                  = local.tags
+  type_name = "AWS::BedrockAgentCore::Harness"
 
-  truncation = [{
-    strategy = "summarization"
-    config = [{
-      sliding_window = null
-      summarization  = [{ preserve_recent_messages = 10, summary_ratio = 0.25, summarization_system_prompt = null }]
-    }]
-  }]
+  desired_state = jsonencode({ for key, value in {
+    HarnessName          = local.agent_name
+    ExecutionRoleArn     = local.role_arn
+    SystemPrompt         = [{ Text = var.system_prompt }]
+    AllowedTools         = local.allowed_tools
+    Tools                = local.harness_tools
+    Skills               = local.harness_skills
+    MaxIterations        = coalesce(var.limits.max_iterations, 75)
+    MaxTokens            = var.limits.max_tokens
+    TimeoutSeconds       = coalesce(var.limits.timeout_seconds, 3600)
+    EnvironmentVariables = merge(var.environment_variables, { AGENT_NAME = local.agent_name })
+    Memory               = local.harness_memory
+    Truncation           = { Strategy = "summarization", Config = { Summarization = { PreserveRecentMessages = 10, SummaryRatio = 0.25 } } }
+    Tags                 = [for name, tag in merge(data.aws_default_tags.current.tags, local.tags) : { Key = name, Value = tag }]
 
-  system_prompt {
-    text = var.system_prompt
-  }
+    Model = { (local.model_kinds[var.model.provider]) = { for key, value in {
+      ModelId          = var.model.id
+      ApiKeyArn        = local.model_key == null ? null : aws_bedrockagentcore_api_key_credential_provider.this["model"].credential_provider_arn
+      ApiBase          = var.model.api_base
+      ApiFormat        = var.model.provider == "bedrock" ? coalesce(var.model.api_format, "converse_stream") : var.model.provider == "openai" ? coalesce(var.model.api_format, "responses") : null
+      MaxTokens        = var.model.max_tokens
+      Temperature      = var.model.temperature
+      TopP             = var.model.top_p
+      TopK             = var.model.top_k
+      AdditionalParams = local.model_params == null ? null : jsondecode(local.model_params)
+    } : key => value if value != null } }
 
-  model {
-    dynamic "bedrock_model_config" {
-      for_each = var.model.provider == "bedrock" ? [var.model] : []
+    Environment = { AgentCoreRuntimeEnvironment = {
+      LifecycleConfiguration = { IdleRuntimeSessionTimeout = var.limits.idle_seconds, MaxLifetime = var.limits.max_lifetime_seconds }
+      NetworkConfiguration = { for key, value in {
+        NetworkMode       = var.network == null ? "PUBLIC" : "VPC"
+        NetworkModeConfig = var.network == null ? null : { Subnets = sort(var.network.subnet_ids), SecurityGroups = sort(var.network.security_group_ids) }
+      } : key => value if value != null }
+    } }
 
-      content {
-        model_id          = bedrock_model_config.value.id
-        api_format        = coalesce(bedrock_model_config.value.api_format, "converse_stream")
-        max_tokens        = bedrock_model_config.value.max_tokens
-        temperature       = bedrock_model_config.value.temperature
-        top_p             = bedrock_model_config.value.top_p
-        additional_params = local.model_params
-      }
-    }
-
-    dynamic "openai_model_config" {
-      for_each = var.model.provider == "openai" ? [var.model] : []
-
-      content {
-        model_id          = openai_model_config.value.id
-        api_key_arn       = aws_bedrockagentcore_api_key_credential_provider.this["model"].credential_provider_arn
-        api_format        = coalesce(openai_model_config.value.api_format, "responses")
-        max_tokens        = openai_model_config.value.max_tokens
-        temperature       = openai_model_config.value.temperature
-        top_p             = openai_model_config.value.top_p
-        additional_params = local.model_params
-      }
-    }
-
-    dynamic "gemini_model_config" {
-      for_each = var.model.provider == "gemini" ? [var.model] : []
-
-      content {
-        model_id          = gemini_model_config.value.id
-        api_key_arn       = aws_bedrockagentcore_api_key_credential_provider.this["model"].credential_provider_arn
-        max_tokens        = gemini_model_config.value.max_tokens
-        temperature       = gemini_model_config.value.temperature
-        top_k             = gemini_model_config.value.top_k
-        top_p             = gemini_model_config.value.top_p
-        additional_params = local.model_params
-      }
-    }
-
-    dynamic "litellm_model_config" {
-      for_each = var.model.provider == "litellm" ? [var.model] : []
-
-      content {
-        model_id          = litellm_model_config.value.id
-        api_key_arn       = litellm_model_config.value.api_key == null ? null : aws_bedrockagentcore_api_key_credential_provider.this["model"].credential_provider_arn
-        api_base          = litellm_model_config.value.api_base
-        max_tokens        = litellm_model_config.value.max_tokens
-        temperature       = litellm_model_config.value.temperature
-        top_p             = litellm_model_config.value.top_p
-        additional_params = local.model_params
-      }
-    }
-  }
-
-  environment {
-    agentcore_runtime_environment {
-      lifecycle_configuration = [{ idle_runtime_session_timeout = var.limits.idle_seconds, max_lifetime = var.limits.max_lifetime_seconds }]
-
-      network_configuration {
-        network_mode = var.network == null ? "PUBLIC" : "VPC"
-
-        dynamic "network_mode_config" {
-          for_each = var.network == null ? [] : [var.network]
-
-          content {
-            subnets         = network_mode_config.value.subnet_ids
-            security_groups = network_mode_config.value.security_group_ids
-          }
-        }
-      }
-    }
-  }
-
-  dynamic "environment_artifact" {
-    for_each = var.container == null ? [] : [var.container]
-
-    content {
-      container_configuration {
-        container_uri = environment_artifact.value.image_uri
-      }
-    }
-  }
-
-  memory {
-    dynamic "disabled" {
-      for_each = var.memory == null ? [true] : []
-      content {}
-    }
-
-    dynamic "agentcore_memory_configuration" {
-      for_each = var.memory == null ? [] : [true]
-
-      content {
-        arn            = local.memory_arn
-        messages_count = var.memory.messages
-
-        dynamic "retrieval_config" {
-          for_each = local.memory_search
-
-          content {
-            map_block_key   = retrieval_config.value.namespace
-            strategy_id     = retrieval_config.value.strategy_id
-            top_k           = 10
-            relevance_score = 0.25
-          }
-        }
-      }
-    }
-  }
-
-  dynamic "tool" {
-    for_each = local.gateway_arns
-
-    content {
-      type = "agentcore_gateway"
-      name = tool.key
-
-      config {
-        agentcore_gateway {
-          gateway_arn = tool.value
-
-          outbound_auth {
-            aws_iam = true
-          }
-        }
-      }
-    }
-  }
-
-  dynamic "tool" {
-    for_each = var.mcp_servers
-
-    content {
-      type = "remote_mcp"
-      name = tool.key
-
-      config {
-        remote_mcp {
-          url     = tool.value.url
-          headers = length(tool.value.headers) == 0 ? null : { for header, label in tool.value.headers : header => "$${${aws_bedrockagentcore_api_key_credential_provider.this[label].credential_provider_arn}}" }
-        }
-      }
-    }
-  }
-
-  dynamic "tool" {
-    for_each = local.aws_tools
-
-    content {
-      type = "agentcore_${tool.key}"
-      name = tool.key
-
-      dynamic "config" {
-        for_each = [tool.key]
-
-        content {
-          dynamic "agentcore_browser" {
-            for_each = config.value == "browser" ? [local.browser_arn] : []
-
-            content {
-              browser_arn = agentcore_browser.value
-            }
-          }
-
-          dynamic "agentcore_code_interpreter" {
-            for_each = config.value == "code_interpreter" ? [local.sandbox_arn] : []
-
-            content {
-              code_interpreter_arn = agentcore_code_interpreter.value
-            }
-          }
-        }
-      }
-    }
-  }
-
-  dynamic "tool" {
-    for_each = var.functions
-
-    content {
-      type = "inline_function"
-      name = tool.key
-
-      config {
-        inline_function {
-          description  = tool.value.description
-          input_schema = tool.value.parameters
-        }
-      }
-    }
-  }
-
-  dynamic "skill" {
-    for_each = length(local.skills.aws) > 0 ? [sort(local.skills.aws)] : []
-
-    content {
-      aws_skills {
-        paths = skill.value
-      }
-    }
-  }
-
-  dynamic "skill" {
-    for_each = local.skills.s3
-
-    content {
-      s3 {
-        uri = "s3://${skill.value.bucket}/${skill.value.prefix}"
-      }
-    }
-  }
-
-  dynamic "skill" {
-    for_each = local.skills.git
-
-    content {
-      git {
-        url  = skill.value.url
-        path = skill.value.path
-
-        dynamic "auth" {
-          for_each = skill.value.api_key == null ? [] : [skill.value]
-
-          content {
-            credential_arn = aws_bedrockagentcore_api_key_credential_provider.this[auth.value.api_key].credential_provider_arn
-            username       = auth.value.username
-          }
-        }
-      }
-    }
-  }
-
-  dynamic "skill" {
-    for_each = sort(local.skills.paths)
-
-    content {
-      path = skill.value
-    }
-  }
-
-  dynamic "authorizer_configuration" {
-    for_each = var.jwt == null ? [] : [var.jwt]
-
-    content {
-      custom_jwt_authorizer {
-        discovery_url    = authorizer_configuration.value.discovery_url
-        allowed_audience = length(authorizer_configuration.value.audiences) == 0 ? null : authorizer_configuration.value.audiences
-        allowed_clients  = length(authorizer_configuration.value.clients) == 0 ? null : authorizer_configuration.value.clients
-        allowed_scopes   = length(authorizer_configuration.value.scopes) == 0 ? null : authorizer_configuration.value.scopes
-
-        dynamic "custom_claim" {
-          for_each = authorizer_configuration.value.claims
-
-          content {
-            inbound_token_claim_name       = custom_claim.key
-            inbound_token_claim_value_type = custom_claim.value.value == null ? "STRING_ARRAY" : "STRING"
-
-            authorizing_claim_match_value {
-              claim_match_operator = custom_claim.value.value == null ? "CONTAINS_ANY" : "EQUALS"
-
-              claim_match_value {
-                match_value_string      = custom_claim.value.value
-                match_value_string_list = custom_claim.value.value == null ? custom_claim.value.any_of : null
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+    EnvironmentArtifact     = var.container == null ? null : { ContainerConfiguration = { ContainerUri = var.container.image_uri } }
+    AuthorizerConfiguration = local.harness_login
+  } : key => value if value != null })
 
   lifecycle {
     replace_triggered_by = [terraform_data.new_agent]
@@ -339,12 +141,75 @@ resource "aws_bedrockagentcore_harness" "this" {
     }
 
     postcondition {
-      condition     = var.limits.max_tokens != null || self.max_tokens == null
-      error_message = "limits.max_tokens is empty, but the agent has a limit of ${coalesce(self.max_tokens, 0)}, and AWS cannot remove it. Set a high number."
+      condition     = var.limits.max_tokens != null || try(jsondecode(self.properties).MaxTokens, null) == null
+      error_message = "limits.max_tokens is empty, but the agent has a limit of ${try(jsondecode(self.properties).MaxTokens, 0)}, and AWS cannot remove it. Set a high number."
     }
   }
 
   depends_on = [module.role, aws_bedrockagentcore_memory_strategy.this]
+}
+
+resource "terraform_data" "harness_runtime" {
+  count = local.is_harness ? 1 : 0
+
+  input = {
+    arn  = try(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Environment.AgentCoreRuntimeEnvironment.AgentRuntimeArn, null)
+    id   = try(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Environment.AgentCoreRuntimeEnvironment.AgentRuntimeId, null)
+    name = try(jsondecode(aws_cloudcontrolapi_resource.harness[0].properties).Environment.AgentCoreRuntimeEnvironment.AgentRuntimeName, null)
+  }
+
+  lifecycle {
+    ignore_changes       = [input]
+    replace_triggered_by = [aws_cloudcontrolapi_resource.harness[0].id]
+
+    precondition {
+      condition     = length(local.other_settings) == 0
+      error_message = "The harness ${local.agent_name} has other settings in AWS than in the code: ${join(", ", local.other_settings)}. An apply failed, or somebody changed it by hand, and a new apply does not repair it. See \"When AWS and the code differ\" in the README. If AWS only writes a value in another way, set uncompared_settings = ${jsonencode(local.other_settings)}."
+    }
+  }
+}
+
+locals {
+  other_settings = [for key, same in local.same_settings : key if !same && !contains(var.uncompared_settings, key)]
+
+  wanted = local.is_harness ? jsondecode(aws_cloudcontrolapi_resource.harness[0].desired_state) : null
+  actual = local.is_harness ? jsondecode(aws_cloudcontrolapi_resource.harness[0].properties) : null
+
+  same_settings = !can(local.actual.HarnessName) ? {} : merge(
+    { for key in ["ExecutionRoleArn", "SystemPrompt", "AllowedTools", "MaxIterations", "MaxTokens", "TimeoutSeconds", "EnvironmentVariables", "EnvironmentArtifact"] : key =>
+      jsonencode(try(local.wanted[key], null)) == jsonencode(try(local.actual[key], null)) if key != "MaxTokens" || can(local.wanted.MaxTokens)
+    },
+    {
+      Tools = length(local.wanted.Tools) == length(try(local.actual.Tools, [])) && alltrue(flatten([for index, tool in local.wanted.Tools : [
+        for kind, config in tool.Config : [for key, value in config : try(tool.Name == local.actual.Tools[index].Name && jsonencode(value) == jsonencode(local.actual.Tools[index].Config[kind][key]), false)]
+      ]]))
+      Skills = length(local.wanted.Skills) == length(try(local.actual.Skills, [])) && alltrue(flatten([for index, skill in local.wanted.Skills : [
+        for kind, source in skill : kind == "Path" ? [try(source == local.actual.Skills[index].Path, false)] : [for key, value in source : try(jsonencode(value) == jsonencode(local.actual.Skills[index][kind][key]), false) if key != "Auth"]
+      ]]))
+      Model = alltrue(flatten([for kind, config in local.wanted.Model : [
+        for key, value in config : try(contains(["Temperature", "TopP"], key) ? abs(value - local.actual.Model[kind][key]) < 0.001 : jsonencode(value) == jsonencode(local.actual.Model[kind][key]), false)
+      ]]))
+      Memory = var.memory == null ? !can(local.actual.Memory.AgentCoreMemoryConfiguration.Arn) && !can(local.actual.Memory.ManagedMemoryConfiguration.Arn) : alltrue(concat(
+        [for key in ["Arn", "MessagesCount"] : jsonencode(try(local.wanted.Memory.AgentCoreMemoryConfiguration[key], null)) == jsonencode(try(local.actual.Memory.AgentCoreMemoryConfiguration[key], null)) if can(local.wanted.Memory.AgentCoreMemoryConfiguration[key])],
+        !can(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) ? [] : [
+          jsonencode(keys(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig)) == jsonencode(try(keys(local.actual.Memory.AgentCoreMemoryConfiguration.RetrievalConfig), [])),
+          alltrue([for namespace, search in try(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig, {}) : try(
+            search.TopK == local.actual.Memory.AgentCoreMemoryConfiguration.RetrievalConfig[namespace].TopK && abs(search.RelevanceScore - local.actual.Memory.AgentCoreMemoryConfiguration.RetrievalConfig[namespace].RelevanceScore) < 0.001, false
+          )]),
+        ],
+      ))
+      Environment = try(
+        jsonencode(local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration) == jsonencode(local.actual.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration)
+        && local.wanted.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkMode == local.actual.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkMode
+        && alltrue([for key in ["Subnets", "SecurityGroups"] : sort(try(local.wanted.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkModeConfig[key], [])) == sort(try(local.actual.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkModeConfig[key], []))])
+      , false)
+      AuthorizerConfiguration = var.jwt == null ? !can(local.actual.AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl) : try(
+        local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl == local.actual.AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl
+        && alltrue([for key in ["AllowedAudience", "AllowedClients", "AllowedScopes"] : sort(try(local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer[key], [])) == sort(try(local.actual.AuthorizerConfiguration.CustomJWTAuthorizer[key], []))])
+        && length(try(local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims, [])) == length(try(local.actual.AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims, []))
+      , false)
+    },
+  )
 }
 
 resource "aws_cloudcontrolapi_resource" "endpoint" {
@@ -354,15 +219,15 @@ resource "aws_cloudcontrolapi_resource" "endpoint" {
 
   desired_state = jsonencode(merge(
     {
-      HarnessId    = aws_bedrockagentcore_harness.this[0].harness_id
+      HarnessId    = local.agent_id
       EndpointName = each.key
-      Tags         = [for key, value in merge(local.tags, { Name = "${local.rendered_name}-${each.key}" }) : { Key = key, Value = value }]
+      Tags         = [for key, value in merge(data.aws_default_tags.current.tags, local.tags, { Name = "${local.rendered_name}-${each.key}" }) : { Key = key, Value = value }]
     },
     each.value.version == null ? {} : { TargetVersion = tostring(each.value.version) },
     each.value.description == null ? {} : { Description = each.value.description },
   ))
 
   lifecycle {
-    replace_triggered_by = [aws_bedrockagentcore_harness.this[0].harness_id]
+    replace_triggered_by = [aws_cloudcontrolapi_resource.harness[0].id]
   }
 }

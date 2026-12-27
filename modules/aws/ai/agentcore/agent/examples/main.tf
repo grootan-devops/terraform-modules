@@ -235,8 +235,8 @@ module "support_agent" {
     messages       = 20
 
     strategies = {
-      facts    = { type = "semantic" }
-      sessions = { type = "summary" }
+      facts    = { type = "semantic", top_k = 20, relevance_score = 0.4 }
+      sessions = { type = "summary", search = false }
 
       orders = {
         type = "semantic"
@@ -247,9 +247,12 @@ module "support_agent" {
       }
     }
 
-    search      = "facts"
-    model       = { id = "eu.amazon.nova-2-lite-v1:0" }
-    shared_with = { reports = { role_arn = "arn:aws:iam::777788889999:role/reports-prod-reader" } }
+    model  = { id = "eu.amazon.nova-2-lite-v1:0" }
+    access = { actor_ids = ["customer-*"], namespaces = ["/strategies/*/actors/customer-*"] }
+
+    shared_with = {
+      reports = { role_arn = "arn:aws:iam::777788889999:role/reports-prod-reader", namespaces = ["/strategies/*/actors/customer-*"], actor_ids = ["customer-*"] }
+    }
   }
 
   browser          = { recording = { bucket = "shop-prod-recordings", kms_key_arn = module.kms.arn }, signing = true, in_vpc = true }
@@ -290,6 +293,21 @@ module "support_agent" {
     sns_topic_arn = module.alarm_topic.arn
     disabled      = ["throttles"]
     thresholds    = { latency = 60000, invocations = 1000 }
+  }
+}
+
+module "sales_agent" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/agentcore/agent?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "sales"
+  system_prompt = "You help customers to find the right product. Use what you know about them."
+  model         = { id = "eu.anthropic.claude-sonnet-5-5" }
+
+  memory = {
+    existing = { arn = module.support_agent.memory_arn, strategies = module.support_agent.memory_strategies }
+    access   = { actor_ids = ["customer-*"], namespaces = ["/strategies/*/actors/customer-*"] }
   }
 }
 
@@ -351,9 +369,25 @@ module "reports_agent" {
     request_headers = ["X-Amzn-Bedrock-AgentCore-Runtime-Custom-Tenant"]
   }
 
-  model                 = { id = "eu.anthropic.claude-sonnet-5-5" }
-  memory                = { strategies = { facts = { type = "semantic" } } }
-  code_interpreter      = {}
+  model            = { id = "eu.anthropic.claude-sonnet-5-5" }
+  memory           = { strategies = { facts = { type = "semantic" } } }
+  code_interpreter = {}
+
+  memories = {
+    customers = {
+      arn        = module.support_agent.memory_arn
+      strategies = module.support_agent.memory_strategies
+      namespaces = ["/strategies/*/actors/customer-*"]
+      actor_ids  = ["customer-*"]
+    }
+
+    company = {
+      arn         = "arn:aws:bedrock-agentcore:${local.region}:777788889999:memory/company_prod_rules-a1b2c3d4e5"
+      kms_key_arn = "arn:aws:kms:${local.region}:777788889999:key/22222222-2222-4222-8222-222222222222"
+      write       = true
+    }
+  }
+
   gateways              = { tools = { arn = "arn:aws:bedrock-agentcore:${local.region}:${local.account_id}:gateway/shop-prod-tools-a1b2c3d4e5" } }
   api_keys              = { crm = { secret_arn = module.crm_key.arn, kms_key_arn = module.kms.arn } }
   environment_variables = { LOG_LEVEL = "info" }
@@ -383,6 +417,8 @@ module "portal_agent" {
   memory        = {}
   encryption    = "aws_key"
   role          = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-portal-agent" }
+
+  uncompared_settings = ["Model"]
 
   jwt = {
     discovery_url = "https://login.example.com/.well-known/openid-configuration"

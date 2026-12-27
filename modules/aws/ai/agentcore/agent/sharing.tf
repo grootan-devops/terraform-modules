@@ -1,17 +1,5 @@
 locals {
   shared_arns = length(var.shared_with) == 0 || local.is_harness ? {} : merge({ runtime = local.agent_arn }, { for name in concat(["DEFAULT"], keys(var.endpoints)) : "endpoint_${name}" => local.endpoint_arns[name] })
-
-  memory_actions = {
-    read = [
-      "bedrock-agentcore:GetEvent", "bedrock-agentcore:GetMemoryRecord", "bedrock-agentcore:ListActors", "bedrock-agentcore:ListEvents",
-      "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:ListSessions", "bedrock-agentcore:RetrieveMemoryRecords",
-    ]
-    write = [
-      "bedrock-agentcore:BatchCreateMemoryRecords", "bedrock-agentcore:BatchUpdateMemoryRecords", "bedrock-agentcore:CreateEvent", "bedrock-agentcore:DeleteEvent",
-    ]
-  }
-
-  memory_readers = local.makes_memory ? var.memory.shared_with : {}
 }
 
 resource "aws_bedrockagentcore_resource_policy" "agent" {
@@ -49,18 +37,30 @@ module "caller_role" {
 }
 
 resource "aws_bedrockagentcore_resource_policy" "memory" {
-  count = length(local.memory_readers) > 0 ? 1 : 0
+  count = length(local.memory_users) > 0 ? 1 : 0
 
   resource_arn = aws_bedrockagentcore_memory.this[0].arn
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [for access, actions in local.memory_actions : {
-      Sid       = access == "read" ? "ReadMemory" : "WriteMemory"
-      Effect    = "Allow"
-      Principal = { AWS = sort(distinct([for reader in values(local.memory_readers) : reader.role_arn if access == "read" || reader.write])) }
-      Action    = actions
-      Resource  = aws_bedrockagentcore_memory.this[0].arn
-    } if access == "read" || anytrue(values(local.memory_readers)[*].write)]
+    Statement = concat(
+      [for access, roles in {
+        read  = sort(distinct([for user in values(local.unlimited_users) : user.role_arn]))
+        write = sort(distinct([for user in values(local.unlimited_users) : user.role_arn if user.write]))
+        } : {
+        Sid       = access == "read" ? "ReadMemory" : "WriteMemory"
+        Effect    = "Allow"
+        Principal = { AWS = roles }
+        Action    = local.memory_actions[access]
+        Resource  = aws_bedrockagentcore_memory.this[0].arn
+      } if length(roles) > 0],
+      flatten([for index, label in sort([for label in keys(local.memory_users) : label if !contains(keys(local.unlimited_users), label)]) : [
+        for statement in local.memory_rights["shared:${label}"] : merge(statement, {
+          Sid       = "Limited${index}${statement.Sid}"
+          Principal = { AWS = [local.memory_users[label].role_arn] }
+          Resource  = aws_bedrockagentcore_memory.this[0].arn
+        })
+      ]]),
+    )
   })
 }

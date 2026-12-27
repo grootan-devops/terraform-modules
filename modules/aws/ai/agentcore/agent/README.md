@@ -38,6 +38,10 @@ nothing, may use no tool except a to-do list, and costs nothing while nobody cal
 | `api_keys[*].secret_arn` | `security/secrets-manager` `arn` | Logins of other systems. You write the value |
 | `api_keys[*].kms_key_arn` | `security/kms` `arn` | Reads these encrypted secrets |
 | `skills.s3[*].kms_key_arn` | `security/kms` `arn` | Reads encrypted skills |
+| `memory.existing.arn` | `ai/agentcore/agent` `memory_arn` | The memory of another agent |
+| `memory.existing.strategies` | `ai/agentcore/agent` `memory_strategies` | What a harness searches in it |
+| `memories[*].arn` | `ai/agentcore/agent` `memory_arn` | More memories for the code of a runtime |
+| `memories[*].strategies` | `ai/agentcore/agent` `memory_strategies` | Where the code finds the records in them |
 | `inline_policies` | `database/dynamodb` `writer_policy_json`, `storage/s3/standard` `reader_policy_json`, `integration/sqs` `producer_policy_json` | What the code or a call of the agent may use besides. Any output that ends with `_policy_json` fits |
 | `browser.recording.kms_key_arn` | `security/kms` `arn` | Encrypts the recordings |
 | `container.image_uri` | `compute/ecr` `repository_urls` | Your own image |
@@ -46,7 +50,10 @@ nothing, may use no tool except a to-do list, and costs nothing while nobody cal
 
 ## Used by
 
-No other module takes an output of this one yet.
+| Output | Goes to |
+| --- | --- |
+| `memory_arn` | `ai/agentcore/agent` `memories[*].arn`, `ai/agentcore/agent` `memory.existing.arn` |
+| `memory_strategies` | `ai/agentcore/agent` `memories[*].strategies`, `ai/agentcore/agent` `memory.existing.strategies` |
 
 ## Values by environment
 
@@ -63,7 +70,7 @@ Guardrail, tools and rights are the same in every environment, but the tools poi
 
 ```mermaid
 flowchart LR
-  app[Your app] -->|invoke_policy_json| agent["aws_bedrockagentcore_harness.this or aws_bedrockagentcore_agent_runtime.this"]
+  app[Your app] -->|invoke_policy_json| agent["aws_cloudcontrolapi_resource.harness or aws_bedrockagentcore_agent_runtime.this"]
   other[shared_with] -->|"caller_role_arn or policy"| agent
   role[module.role] --> agent
   model["ai/bedrock: model, guardrail"] -->|model, guardrail| agent
@@ -80,10 +87,11 @@ flowchart LR
 
 | Resource | Created | Controlled by |
 | --- | --- | --- |
-| `aws_bedrockagentcore_harness.this[0]` | By default | `type = "harness"` |
+| `aws_cloudcontrolapi_resource.harness[0]`, an `AWS::BedrockAgentCore::Harness`, see [How the harness is made](#how-the-harness-is-made) | By default | `type = "harness"` |
+| `terraform_data.harness_runtime[0]`. It remembers the runtime behind the harness, so that a change of the prompt does not touch alarms and scores. Nothing in AWS | With a harness | - |
 | `aws_bedrockagentcore_agent_runtime.this[0]` | In its place | `type = "runtime"` |
 | `module.role[0]` ([`security/iam/role`](../../../security/iam/role/README.md)), `terraform_data.region` | By default | `role`, and each part that needs a right |
-| `terraform_data.new_agent` | Always. It remembers the kind of login, because the module makes a new agent for another one. Nothing in AWS | `jwt` |
+| `terraform_data.new_agent` | Always. It remembers the kind of login and the name, because the module makes a new agent for another one. Nothing in AWS | `jwt`, `agent_name` |
 | `aws_bedrockagentcore_memory.this[0]`, `aws_bedrockagentcore_memory_strategy.this`, `module.memory_role[0]` | Off | `memory` |
 | `module.gateway[0]` ([`ai/agentcore/gateway`](../gateway/README.md)) | Off | `gateway` |
 | `aws_bedrockagentcore_api_key_credential_provider.this` | Off | `api_keys`, `model.api_key` |
@@ -114,6 +122,7 @@ flowchart LR
 | A person who says yes before something happens | `functions`. Your app gets the question and answers it |
 | The agent knows what was said in the last session | `memory = {}` |
 | The agent knows the user after weeks | `memory.strategies` |
+| Several agents know the same, or one agent knows more | [Memory for several agents](#memory-for-several-agents) |
 | Rules for questions and answers | `guardrail`, from [`ai/bedrock`](../../bedrock/README.md) |
 | Costs for each app | A model profile from [`ai/bedrock`](../../bedrock/README.md) as `model.id` |
 | Private databases and APIs | `network` |
@@ -143,7 +152,8 @@ All take `max_tokens` (for each answer), `temperature`, `top_p` and `additional_
 | Input | Fields |
 | --- | --- |
 | `model` | See [Model](#model). `api_key = { secret_arn, json_key, kms_key_arn }` |
-| `memory` | `existing = { arn, search = { namespace, strategy_id } }`, `name`, `search`, `retention_days` (7 to 365), `messages` (how many of the last ones a harness gets with each call), `strategies[*] = { type, namespace, reflection_namespace, prompts = { extraction, consolidation, reflection } }`, `model = { id, invoke_arns }`, `role.arn`, `managed_policy_arns`, `shared_with[*] = { role_arn, write }` |
+| `memory` | `existing = { arn, strategies[*] = { strategy_id, namespace, search, top_k, relevance_score }, kms_key_arn }`, `access = { write, actor_ids, namespaces }`, `name`, `retention_days` (7 to 365), `messages` (how many of the last ones a harness gets with each call), `strategies[*] = { type, namespace, reflection_namespace, search, top_k, relevance_score, prompts = { extraction, consolidation, reflection } }`, `model = { id, invoke_arns }`, `role.arn`, `managed_policy_arns`, `shared_with[*] = { role_arn, write, actor_ids, namespaces }` |
+| `memories` | `[*] = { arn, write, strategies, actor_ids, namespaces, kms_key_arn }` |
 | `browser` | `existing.arn`, `recording = { bucket, prefix, kms_key_arn }`, `signing` (tells web sites that it is a known bot), `in_vpc`, `role.arn`, `managed_policy_arns` |
 | `code_interpreter` | `existing.arn`, `internet`, `in_vpc`, `role.arn` |
 | `evaluation` | See [Scores](#scores). `role.arn` and `managed_policy_arns` are for `online` |
@@ -178,6 +188,8 @@ With `type = "runtime"` nothing is connected by itself. The role has the rights,
 | `AGENT_MODEL_ID` | `model.id` |
 | `AGENT_GUARDRAIL_ARN`, `AGENT_GUARDRAIL_VERSION` | Send both with each model call. Without that the guardrail does nothing |
 | `AGENT_MEMORY_ID` | ID of the memory, or the whole ARN with `memory.existing`. AWS takes both |
+| `AGENT_MEMORY_STRATEGIES` | JSON: label of a strategy to `strategy_id` and `namespace`. Your code puts the user in place of `{actorId}` |
+| `AGENT_MEMORIES` | JSON: label of `memories` to `id` (the whole ARN), `write` and `strategies` |
 | `AGENT_GATEWAYS` | JSON: label to the MCP address. The own gateway is `gateway`. Sign each call with the role (SigV4, service `bedrock-agentcore`) |
 | `AGENT_MCP_SERVERS` | JSON: label to `url` and `headers`, a header name to a label of `api_keys` |
 | `AGENT_API_KEYS` | JSON: label to the name of the saved key, for `GetResourceApiKey` or `@requires_api_key` of the AgentCore SDK |
@@ -214,13 +226,10 @@ AWS runs new runtimes on its platform version `V2` where it has it. Each change 
   and `reflection` too for `episodic`. Start from the [text of AWS](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/built-in-strategies.html). They run with
   `memory.model` in your account and a role of their own. Without `prompts` AWS chooses the model.
 - At most 6 strategies, and each type once without `prompts`.
-- **A harness searches only one strategy.** `search` is its label, needed as soon as there are two. AWS could search all of them, but the Terraform provider can set only one, and without
-  one the apply fails ([issue 49594](https://github.com/hashicorp/terraform-provider-aws/issues/49594)). The harness puts up to 10 results from it, with a score of at least 0.25, before each question.
-  **The other strategies are still written**, and you pay for them. Apps read them with `RetrieveMemoryRecords`, a runtime reads all by itself. So give a harness more than one only if an app uses them.
-- `summary` and `episodic` keep their records for one session. As `search` they find only the same session, and no lessons: take `semantic` or `user_preference` there, or give `episodic`
-  `/strategies/{memoryStrategyId}/actors/{actorId}/` as `namespace` and `reflection_namespace`.
-- `existing` with strategies needs `existing.search` for a harness: `namespace`, with the ID in place of `{memoryStrategyId}`, and `strategy_id`. Leave it out only for a memory without strategies, or the apply fails.
-  `aws bedrock-agentcore-control get-memory --memory-id <id>` shows both.
+- **A harness searches every strategy** before each question. From each one it gets up to `top_k` results (10), with a score of at least `relevance_score` (0.25). `search = false` leaves
+  one out: it is still written, and apps can read it. A runtime searches by itself.
+- `summary` and `episodic` keep their records for one session, so a harness finds only those of the same session. From `episodic` it also searches the lessons, which are for the user.
+- Two strategies with the same `namespace` are one search: AWS takes one entry for a namespace. It gets the higher `top_k` and the lower `relevance_score` of both.
 
 **The memory is the only data here that nobody can make again, and AWS has no deletion protection for it.** So the module stops the plan when a change would make a new one:
 
@@ -235,6 +244,75 @@ AWS runs new runtimes on its platform version `V2` where it has it. Each change 
 | `type` of the agent | The memory stays |
 
 To keep a copy, read it with `ListMemoryRecords` and `ListEvents` first. AWS Backup does not support it.
+
+### Memory for several agents
+
+```mermaid
+flowchart LR
+  support["Harness support"] -->|memory| shared[(Memory of support)]
+  sales["Harness sales"] -->|memory.existing| shared
+  reports["Runtime reports"] -->|"memories.customers, read"| shared
+  reports -->|"memories.company, read and write"| company[(Memory of the company)]
+  partner["Agent in another account"] -->|"memory.shared_with, memory.existing"| shared
+```
+
+| You want | Harness | Runtime |
+| --- | --- | --- |
+| One memory for many agents | Yes, `memory.existing` | Yes, `memory.existing` or `memories` |
+| Only read it | No. **A harness saves every message in its memory** | Yes, `memory.access.write = false` or `memories` |
+| Many memories for one agent | No, [AWS takes one](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-memory.html). A tool can search the others, see below | Yes, `memories` |
+| Search all strategies | Yes, by default | Your code does it |
+
+**One memory, many agents.** One agent makes it, the others take its outputs:
+
+```hcl
+memory = {
+  existing = { arn = module.support_agent.memory_arn, strategies = module.support_agent.memory_strategies }
+}
+```
+
+Without `strategies` AWS searches all of them with its own settings (10 results, a score of 0.2), and it looks for new ones only when the harness changes.
+In another account the owner names the role in `shared_with`, with `write = true` for a harness. The other side sets `existing` with the ARN, and copies `memory_strategies` from the owner. The key of the memory
+needs nothing: AWS documents rights on it only for the role that makes the memory. If a call still fails because of the key, set `kms_key_arn`, and let the role in through the key policy of the other account.
+
+**Many memories, one runtime.** Each gets only the rights that you give, and the code finds them in `AGENT_MEMORIES`:
+
+```hcl
+memories = {
+  customers = { arn = module.support_agent.memory_arn, strategies = module.support_agent.memory_strategies }
+  rules     = { arn = module.rules_agent.memory_arn, write = true }
+}
+```
+
+**Settings for each strategy** of a harness:
+
+```hcl
+memory = {
+  strategies = {
+    facts    = { type = "semantic", top_k = 20, relevance_score = 0.4 }
+    likes    = { type = "user_preference" }
+    sessions = { type = "summary", search = false }
+  }
+}
+```
+
+**More memories for a harness.** Make a Lambda function that calls `RetrieveMemoryRecords`, and give it as a tool in `gateway.targets`. The model then decides when to search. Let the function search only what every
+user may see: the model chooses the arguments, so it could name another user. The memory connector of AgentCore Gateway does not help: it is an HTTP target, and
+[HTTP targets give no tools](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-core-concepts.html).
+
+**What two agents share** depends on what your apps send with a call:
+
+| `actorId` | Session | What happens |
+| --- | --- | --- |
+| The same | The same | One conversation. Each agent gets the messages of the other one as if they were its own. Only for agents that take turns |
+| The same | Different | The messages stay apart. **The long-term memory of the user is one**: what one agent learns, the other one finds some time later. This is the usual way to share |
+| Different, such as `support_1042` and `sales_1042` | Any | Nothing is shared, except in a `namespace` without `{actorId}` |
+
+- AWS joins what it learns from both agents, and a newer fact can replace an older one. **A wrong or bad fact from one agent reaches all of them.** Share only between agents that you trust in the same way.
+- `actor_ids` and `namespaces` in `access`, `memories` and `shared_with` are a wall in IAM: `actor_ids = ["sales_*"]` for messages, `namespaces = ["/strategies/*/actors/sales_*"]` for records. **Set both**: each one limits only
+  its part. With `actor_ids` nobody can list all actors. With `namespaces` a program must name the namespace in each call, and cannot change records (`BatchUpdateMemoryRecords`), because it could move them from another part.
+- They separate agents, not users: an agent serves all its users with one role. Your app must send the right `actorId`.
+- When the agent that owns the memory goes, the memory goes too. Make it with the agent that lives longest.
 
 ### Endpoints
 
@@ -325,7 +403,7 @@ A new agent has a new ID, and so a new log group; the old one stays.
 | Need | How |
 | --- | --- |
 | Create it in another account | `providers = { aws = aws.<alias> }` |
-| Use it from another account | `shared_with` with exact roles. Harness: they assume `caller_role_arn`. Runtime: they call it directly, and their own policy must allow it too. Memory: `memory.shared_with`, with the whole ARN as the memory ID. With `jwt` no AWS account is needed |
+| Use it from another account | `shared_with` with exact roles. Harness: they assume `caller_role_arn`. Runtime: they call it directly, and their own policy must allow it too. Memory: `memory.shared_with`, and `memory.existing` or `memories` there, see [Memory for several agents](#memory-for-several-agents). With `jwt` no AWS account is needed |
 | Create it in another Region | `providers = { aws = aws.<alias> }`, with a key, model and gateways of that Region. Not every part is in every Region, see the [list](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html) |
 | Copy it to other Regions | Not supported by AWS. Make one in each Region. The memory is not copied |
 
@@ -335,7 +413,7 @@ A new agent has a new ID, and so a new log group; the old one stays.
 
 ### One for many, or one each?
 
-An agent has no fixed price, so make one for each job. That keeps its rights and its prompt small. Several agents can share a gateway (`gateways`) and a memory (`memory.existing`): make
+An agent has no fixed price, so make one for each job. That keeps its rights and its prompt small. Several agents can share a gateway (`gateways`) and a [memory](#memory-for-several-agents): make
 the gateway with its own module, and the memory with the agent that lives longest.
 
 ### Names
@@ -353,11 +431,11 @@ the gateway with its own module, and the memory with the agent that lives longes
 | --- | --- |
 | `application`, `environment`, `name`, `agent_name`, `type` | **New agent with a new ID and ARN** |
 | `jwt` on or off | New agent. AWS documents that the login can change in place, but that is not confirmed |
-| `memory` on, off or to another one, strategies, `search` | In place. See [Memory](#memory) for what is deleted |
+| `memory` on, off or to another one, strategies, `search`, `top_k` | In place. See [Memory](#memory) for what is deleted |
 | `runtime`: from `image_uri` to `code` or back | New runtime |
 | Everything else of the agent | In place, as a new version. Open sessions keep the old one until they end |
-| **Remove the last tool, all `skills` or `container` of a harness** | The provider cannot empty these, and the apply fails with "inconsistent result after apply" ([51009](https://github.com/hashicorp/terraform-provider-aws/issues/51009)). See [below](#empty-the-tools-of-a-harness) |
-| `limits.max_tokens` removed | The plan stops. AWS keeps the old value: set a high number |
+| Remove the last tool or all `skills` of a harness | In place: the module sends an empty list. Removing `container` is [not confirmed](#known-caveats) |
+| `limits.max_tokens` removed | AWS documents that it keeps the old value. Then the apply fails and says so: set a high number |
 | Any setting of `browser` or `code_interpreter`, also `network` with `in_vpc` | New browser or code interpreter. Open sessions of it end |
 | `encryption = "aws_key"` with own evaluators | AWS cannot take a key away from an evaluator. Use new labels |
 | `endpoints`: name | New endpoint. `version` and `description` in place |
@@ -365,20 +443,33 @@ the gateway with its own module, and the memory with the agent that lives longes
 - A new agent has a new ARN: callers in the same stack get it in the same apply, others need it from you. Open sessions end, and the agent is away for some minutes.
 - **A new agent starts again at version 1. Set `version` of every endpoint to 1 or leave it out in the same change.** With an old number the apply fails when the old agent is already gone.
 
-#### Empty the tools of a harness
+### How the harness is made
 
-Clear the field in AWS, then let Terraform read it. The harness keeps its ARN:
+The module makes the harness with the Cloud Control API of AWS (`AWS::BedrockAgentCore::Harness`), not with `aws_bedrockagentcore_harness`. That resource can search only one strategy
+([49594](https://github.com/hashicorp/terraform-provider-aws/issues/49594)), cannot remove the last tool ([51009](https://github.com/hashicorp/terraform-provider-aws/issues/51009)) and fails when only tags change
+([51711](https://github.com/hashicorp/terraform-provider-aws/issues/51711)), checked with 6.75.0 on 2026-12-27. What is different for you:
 
-```bash
-aws bedrock-agentcore-control update-harness --harness-id <id> --tools '[]'                  # the last tool
-aws bedrock-agentcore-control update-harness --harness-id <id> --skills '[]'                 # all skills
-aws bedrock-agentcore-control update-harness --harness-id <id> --environment-artifact '{}'   # the image
-terraform apply -refresh-only
-```
+- The role that runs Terraform also needs `cloudformation:DescribeType`, `CreateResource`, `GetResource`, `GetResourceRequestStatus`, `UpdateResource` and `DeleteResource`.
+- **The prompt and `environment_variables` are readable in the plan.** They were always in the state. No key is there: `api_keys` stay references. The first plan shows
+  the settings only as `(known after apply)`.
+- CloudFormation takes fewer kinds of `jwt`: the address must end with `/.well-known/openid-configuration`, names of claims have no `-`, and values no colon. The module checks it. A runtime takes all.
+- A plan does not repair what somebody changed by hand. It stops, see the next part.
+
+#### When AWS and the code differ
+
+Terraform sends only what changed in the code since the last apply. **When an apply of a harness fails, Terraform still remembers the new settings and does not send them again**, although AWS has the old ones. The same goes for a
+change by hand. So the module compares both in each plan and apply, and stops with `The harness ... has other settings in AWS than in the code` and the names of the settings. It compares everything except the summary of long conversations, the login of private skills,
+the values of `jwt.claims` and tags.
+
+1. Find the reason of the error, but do not change more in the code yet.
+2. Go back to the code of the last good apply, and apply it. This apply can fail too. That is fine.
+3. Apply the new code, with the mistake corrected. It must end without this error.
+
+After a change by hand, set it back by hand, for example with `aws bedrock-agentcore-control update-harness`. **Is nothing wrong, and AWS only writes a value in another way?** Then name it in `uncompared_settings`, such as `["Model"]`. The error message has the line to copy. If nothing else helps, `terraform apply -replace` makes a new agent with a new ARN; the memory stays.
 
 ### Why the plan stays empty
 
-- The module always sends what AWS would fill in: network, limits, tools with their ARN, the summary of long conversations, the format of the model, the one strategy to search, and `memory` off.
+- The module always sends what AWS would fill in: network, limits, tools with their ARN, the summary of long conversations, the format of the model, the strategies to search, and `memory` off.
 - An endpoint without `version` keeps the number that AWS chose.
 
 ### Argument coverage
@@ -387,14 +478,14 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 
 | Resource | Argument | Input |
 | --- | --- | --- |
-| `aws_bedrockagentcore_harness` | `harness_name`, `execution_role_arn`, `tags` | `agent_name`, `role`, `tags` |
-| | `model` | `model`, `guardrail` |
-| | `system_prompt`, `allowed_tools`, `tool`, `skill` | `system_prompt`, `tools`, `gateway`, `gateways`, `mcp_servers`, `browser`, `code_interpreter`, `functions`, `skills` |
-| | `memory.agentcore_memory_configuration.arn`, `messages_count`, `retrieval_config`, `memory.disabled` | `memory`, `memory.messages`, `memory.search`, `memory.existing.search` |
-| | `max_iterations`, `max_tokens`, `timeout_seconds`, `lifecycle_configuration` | `limits` |
-| | `truncation` | Not an input: old messages become a summary, the last 10 stay |
-| | `environment_artifact`, `environment_variables`, `network_configuration`, `authorizer_configuration` | `container`, `environment_variables`, `network`, `jwt` |
-| | Not used: `managed_memory_configuration`, `actor_id`, `outbound_auth.oauth`, `filesystem_configuration`, `private_endpoint`, `allowed_workload_configuration` | See [Not covered](#not-covered) |
+| `aws_cloudcontrolapi_resource` (harness) | `desired_state`: `HarnessName`, `ExecutionRoleArn`, `Tags` | `agent_name`, `role`, `tags` |
+| | `Model` | `model`, `guardrail` |
+| | `SystemPrompt`, `AllowedTools`, `Tools`, `Skills` | `system_prompt`, `tools`, `gateway`, `gateways`, `mcp_servers`, `browser`, `code_interpreter`, `functions`, `skills` |
+| | `Memory` | `memory` |
+| | `MaxIterations`, `MaxTokens`, `TimeoutSeconds`, `LifecycleConfiguration` | `limits` |
+| | `Truncation` | Not an input: old messages become a summary, the last 10 stay |
+| | `EnvironmentArtifact`, `EnvironmentVariables`, `NetworkConfiguration`, `AuthorizerConfiguration` | `container`, `environment_variables`, `network`, `jwt` |
+| | Not used: `Hooks`, `ManagedMemoryConfiguration`, `ActorId`, `OutboundAuth` of MCP servers, `FilesystemConfigurations`, `PrivateEndpoint`, `AdvertisedScopeMapping`; `role_arn`, `schema` | See [Not covered](#not-covered) |
 | `aws_bedrockagentcore_agent_runtime` | `agent_runtime_artifact`, `protocol_configuration`, `request_header_configuration` | `runtime` |
 | | `description`, `environment_variables`, `lifecycle_configuration`, `network_configuration`, `authorizer_configuration` | Set by the module, `environment_variables`, `limits`, `network`, `jwt` |
 | `aws_bedrockagentcore_agent_runtime_endpoint` | All | `endpoints` |
@@ -411,19 +502,23 @@ Every argument of the resources in `hashicorp/aws` v6.75.0.
 
 | Left out | Reason |
 | --- | --- |
-| Memory that AWS makes with the harness (`managed_memory_configuration`) | It is deleted with the harness, takes no own prompts, and cannot be shared by this module |
-| `actor_id` of the harness, number and score of the results | AWS chooses the first one. The module sends 10 results and 0.25 |
+| Memory that AWS makes with the harness (`ManagedMemoryConfiguration`) | It is deleted with the harness, takes no own prompts, and cannot be shared by this module |
+| `ActorId` of the harness | Your app sends it with each call, or all users would share one memory |
 | `truncation` | The summary fits most agents. A call can bring its own setting |
 | `runtime.platform_version` | AWS chooses the newest one of the Region |
 | Gateways with a login by token | The own gateway and `gateways` use IAM. The role is the safer login |
 | Headers of MCP servers as text | They would tempt to write a key into the state |
-| Files that stay between sessions | The storage of AWS for this is in preview. EFS and S3 Files need more rights, and for a harness a VPC. Use S3 through a tool |
+| Files that stay between sessions (`filesystem_configuration`) | The storage of AWS for this is in preview. EFS and S3 Files need more rights, and for a harness a VPC. Use S3 through a tool |
 | Login service in a private network (`private_endpoint`, `private_endpoint_overrides`), `allowed_workload_configuration` | Rare. Use IAM or a gateway |
 | Memory: `indexed_key`, `memory_record_schema`, `stream_delivery_resources`, self-managed strategies (`self_managed_configuration`) | Rare: a self-managed one needs a bucket, a topic and your own program, and a removed `indexed_key` deletes the memory |
 | Browser: `certificate`, `enterprise_policy`, profiles (`aws_bedrockagentcore_browser_profile`). Code interpreter: `certificate` | Rare |
 | `stop_sequences`, `additional_model_request_fields` of an evaluator | They belong to one model, and AWS expects its own format of the answer |
 | `api_key_wo`, `api_key_wo_version` | AWS would make a secret of its own. Here the key stays in your secret |
-| `type_version_id` of the Cloud Control API | AWS uses its current version |
+| `role_arn`, `schema` and `type_version_id` of the Cloud Control API | AWS uses the login of Terraform and the current version of the type |
+| Hooks of a harness: a function that checks each call or tool (`Hooks`) | Use policies and interceptors of the gateway |
+| MCP server with IAM login (`OutboundAuth`) | Put the server behind the gateway |
+| Own address for OpenAI (`ApiBase`) | `provider = "litellm"` with `api_base` |
+| Own variables in a `namespace` (`namespaceKeys`) | The Terraform provider has no argument for them. A harness cannot send values for them |
 
 ### What this module cannot set
 
@@ -431,10 +526,6 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| **Search in more than one memory strategy of a harness** (`retrievalConfig`) | `update-harness --memory`, but then every plan shows a change and an apply can fail | Wait for [issue 49594](https://github.com/hashicorp/terraform-provider-aws/issues/49594). One `semantic` strategy is enough for most agents |
-| Hooks of a harness: a function that checks each call or tool (`hooks`) | `aws bedrock-agentcore-control update-harness --hooks` | Use policies and interceptors of the gateway |
-| MCP server with IAM login (`remoteMcp.outboundAuth`) | The same, with `--tools` | Put the server behind the gateway |
-| Own address for OpenAI (`apiBase`) | `update-harness --model` | `provider = "litellm"` with `api_base` |
 | End date of long-term memory (`recordExpirySpecification`, 31 days or more) | `aws bedrock-agentcore-control update-memory` | **Set it when conversations hold personal data** |
 | Platform version of a harness | AWS decides | - |
 | Size, x86, servers of your own (`resourceConfigurations`, `cpuConfigurations`, `capacityProviderConfiguration`), port and path, warm-up hook, workload identity template (preview) of a runtime | `aws bedrock-agentcore-control update-agent-runtime`. x86 only at the start | The default size is 2 vCPU and 8 GB |
@@ -442,7 +533,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 ### What Terraform does not show
 
-- A change by hand of the fields in the table above, and of the retention of the log group that AWS makes.
+- A change by hand of the fields in the table above, and of the retention of the log group that AWS makes. For a harness a change by hand [stops the plan](#when-aws-and-the-code-differ).
 - What a caller sends with a call of a harness: an own model, prompt or tools for this one call.
 
 ### What can fail
@@ -450,7 +541,9 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | What | How you notice it | What to do |
 | --- | --- | --- |
 | No access to the model | The call ends with `AccessDeniedException` | [`account-settings/bedrock`](../../../account-settings/bedrock) |
-| Only the tags of a harness change, also `default_tags` | The apply fails with `invalid result object after apply`, but the tags are written | Apply again. Error of the provider, [51711](https://github.com/hashicorp/terraform-provider-aws/issues/51711) |
+| An apply of a harness failed | The next plan stops and names the settings that AWS does not have | [When AWS and the code differ](#when-aws-and-the-code-differ) |
+| The new role is not known everywhere yet | The first apply ends with `Role validation failed` | Apply again |
+| A role of `memories` or `access` calls outside its `actor_ids` or `namespaces` | `AccessDeniedException` in the log of the agent | Send the namespace in every call, with `/` at both ends |
 | The model refuses a setting | The call ends with `ValidationException`, such as for `temperature` | Leave `temperature`, `top_p` and `top_k` out |
 | The model is not in your Region | `ValidationException` in the call | Use a profile such as `eu.<model>` |
 | An MCP server or gateway does not answer | The tools are missing. The error is in the log group of the agent | Address, key, `network` |
@@ -527,6 +620,7 @@ The agent itself takes no key in the provider. TLS is always on.
 | The role that runs Terraform | `kms:CreateGrant`, `kms:Decrypt`, `kms:DescribeKey`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:ReEncrypt*` | `memory`, `evaluation` |
 | `bedrock-agentcore.amazonaws.com`, with `aws:SourceArn` of the evaluators | `kms:Decrypt` | Own evaluators with `online` |
 | `logs.<region>.amazonaws.com`, `delivery.logs.amazonaws.com` | As in the complete example | `logs` |
+| The agent, only with `memory.existing.kms_key_arn` or `memories[*].kms_key_arn` | `kms:Decrypt`, `kms:GenerateDataKey`, through AgentCore only. The module adds them to the role | AWS does not document that it needs them |
 | The gateway | See [its README](../gateway/README.md) | `gateway` |
 
 A key of `security/kms` lets IAM policies of the account decide, so only the services need a statement. **Do not name `role_arn` of this module in the policy of the same key**: Terraform would
@@ -583,6 +677,12 @@ You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). The
 - That the browser needs its right on logs (`/aws/bedrock-agentcore/*`). AWS lists it for recordings with `*`.
 - That AWS makes the log group of the agent before `online` looks for it. If the apply fails there, call the agent once and apply again.
 - That a harness reads a memory or a gateway of another account.
+- That the Cloud Control API waits until a new role is known, as the resource of the provider does. If not, the first apply fails and the second one works.
+- That removing `container` in the code removes it in AWS. If not, the plan stops: set `uncompared_settings = ["EnvironmentArtifact"]`.
+- That a harness with `search = false` for every strategy searches nothing. The module sends an empty list.
+- That AWS gives back the settings of a harness as they were sent. If not, the plan stops without a reason: name the setting in `uncompared_settings`, and tell DevOps. The sandbox test shows it.
+- That the Cloud Control API takes `AWS::BedrockAgentCore::Harness`: its schema has every handler, but the page of supported types does not list it.
+- That AWS checks `namespaces` for each record when one call writes several.
 - That a removed strategy also deletes its records.
 - That the metrics have the ARN of the runtime in the dimension `Resource`, also for a harness. AWS shows this only for the usage metrics. If one metric comes with several sets of dimensions, an alarm counts a call more than once. Look once in CloudWatch after the first calls.
 
@@ -599,14 +699,16 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A harness with everything that works together: a model profile and guardrail, a gateway of its own and one of another account, an MCP server with a key, memory, browser, code interpreter, scores,
+`support_agent` is a harness with everything that works together: a model profile and guardrail, a gateway of its own and one of another account, an MCP server with a key, memory, browser, code interpreter, scores,
 an endpoint, and a partner in another account.
 
-`reports_agent` is the second agent, with your own code as an image: one that other agents call with A2A, with memory, a shared gateway and a key for an API.
+`sales_agent` is a second harness with the memory of `support_agent`: both know the same customers.
+
+`reports_agent` has your own code as an image: one that other agents call with A2A, with an own memory and two more, a shared gateway and a key for an API.
 
 `portal_agent` is for customers who sign in at your login service: `jwt`, an own `role`, an own `agent_name` and keys of AWS. The role and the login service must exist.
 
-These cannot be combined: `jwt` with `shared_with`; `role` with `managed_policy_arns` or `inline_policies`; `kms_key_arn` with `encryption = "aws_key"`; `existing` parts with the fields of new ones.
+These cannot be combined: `jwt` with `shared_with`; `role` with `managed_policy_arns` or `inline_policies`; `kms_key_arn` with `encryption = "aws_key"`; `existing` parts with the fields of new ones; `memories` with a harness.
 
 ## Inputs Specification
 
@@ -634,12 +736,14 @@ These cannot be combined: `jwt` with `shared_with`; `role` with `managed_policy_
 | `gateway` | Turns on a gateway of its own for this agent: tools from Lambda, OpenAPI, MCP servers, knowledge bases and others behind one address. The fields are the inputs of ai/agentcore/gateway with the same names, see its README. It takes only IAM, and only protocol mcp. Null is off. | `object({...})` | `null` | No |
 | `gateways` | Gateways that exist already, by label, also of another account that shares them with this agent. They must take IAM. tools allows only some tools of a harness, by name or pattern; empty allows all of them. | `map(object({...}))` | `{}` | No |
 | `mcp_servers` | MCP servers by address, by label. headers: name of a header to a label of api_keys; the secret holds the whole value, such as Bearer abc. tools allows only some tools of a harness, by name or pattern; empty allows all of them. | `map(object({...}))` | `{}` | No |
-| `memory` | Memory of conversations. Null is off. {} keeps the messages for 30 days. messages is how many of the last ones a harness gets with each call, null lets AWS choose. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. search is the one strategy that a harness searches. prompts are your own instructions and need model. existing takes a memory that you have. The README has every field. | `object({...})` | `null` | No |
+| `memory` | Memory of conversations. Null is off. {} keeps the messages for 30 days. messages is how many of the last ones a harness gets with each call, null lets AWS choose. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. A harness searches all of them; search = false leaves one out, top_k and relevance_score set how much it finds. prompts are your own instructions and need model. existing takes a memory that you have, also of another agent. access limits what this agent may do with it, shared_with lets other accounts in. The README has every field. | `object({...})` | `null` | No |
+| `memories` | More memories for the code of a runtime, by label, also of other accounts. The role may read them, and with write = true also write. The code finds them in AGENT_MEMORIES. strategies is the output memory_strategies of the agent that made the memory. actor_ids and namespaces limit the rights. kms_key_arn is the key of the memory, only if a call asks for it. AWS lets a harness have only one memory, see the README. | `map(object({...}))` | `{}` | No |
 | `browser` | A browser for web pages. Null is off, {} is the one of AWS. recording (S3), signing or in_vpc makes an own one. existing takes one that you have. Changing a setting makes a new browser. | `object({...})` | `null` | No |
 | `code_interpreter` | A sandbox that runs code. Null is off, {} is the one of AWS. internet, in_vpc or role makes an own one. role is a role of yours for code that uses AWS. existing takes one that you have. Changing a setting makes a new one. | `object({...})` | `null` | No |
 | `endpoints` | Named addresses that stay on one version of the agent, by name, next to DEFAULT, which always runs the newest one. version null takes the newest version at the first apply and stays there. | `map(object({...}))` | `{}` | No |
 | `evaluation` | Scores for the answers. evaluators are your own, by label: a model with instructions and ratings, or a Lambda function. online scores real conversations all the time: builtin evaluators of AWS and all of your own. Each score costs a model call. The README has every field. | `object({...})` | `null` | No |
 | `shared_with` | Roles of other accounts that may call this agent, by label. A runtime gets a policy. For a harness the module makes a role in this account that they assume, in caller_role_arn. Does not work with jwt. | `map(object({...}))` | `{}` | No |
+| `uncompared_settings` | Settings of a harness that the module does not compare with AWS, by their name in AWS, such as `Model`. See [When AWS and the code differ](#when-aws-and-the-code-differ). | `set(string)` | `[]` | No |
 | `encryption` | Key for the memory, own evaluators, own gateway and logs: customer_key uses kms_key_arn, aws_key uses a key of AWS. The agent itself takes no key. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your KMS key. Needed as soon as something is stored: memory, own evaluators, own gateway or logs. The key of a memory cannot be changed later. | `string` | `null` | No |
 | `role` | Own role for the agent, in place of the one that the module makes. The README lists the rights that it needs. | `object({...})` | `null` | No |
@@ -664,6 +768,7 @@ These cannot be combined: `jwt` with `shared_with`; `role` with `managed_policy_
 | `endpoint_arns` | Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them, together with the output arn: AWS checks both. | No |
 | `memory_id` | ID of the memory that the module made. Null without it. For apps that read the memory. | No |
 | `memory_arn` | ARN of the memory that the agent uses. Null without memory. For memory.existing of another agent. | No |
+| `memory_strategies` | Label of a strategy to its strategy_id and namespace. An episodic one has `<label>-lessons` too. For memory.existing.strategies and memories of another agent. Empty without strategies. | No |
 | `gateway_arn` | ARN of the own gateway. Null without it. For gateways of another agent. | No |
 | `gateway_url` | Address of the own gateway for other MCP clients. Null without it. | No |
 | `browser_arn` | ARN of the browser that the agent uses. Null without it. For browser.existing of another agent. | No |
@@ -677,13 +782,15 @@ These cannot be combined: `jwt` with `shared_with`; `role` with `managed_policy_
 - Access to `amazon.nova-micro-v1:0`, and Transaction Search turned on.
 - Look after the run for log groups that start with `/aws/bedrock-agentcore/` and `agent_sbx` in the name, and for the KMS key, which AWS deletes after 7 days.
 
-It checks what a mock cannot show: that AWS takes every policy and part, the ARNs of endpoints, and that a second plan is empty. Among the parts are `memory.messages`, a policy in `inline_policies`,
+It checks what a mock cannot show: that AWS takes every policy and part, the ARNs of endpoints, and that a second plan is empty. Among the parts are a harness that searches two strategies, with the settings that AWS gives back, `memory.messages`, a policy in `inline_policies`,
 and scores with settings of the model, with each kind of filter, and with `service_name` for the traces of an own app. The scores are paused, so it does not show if a filter finds the right traces. The own code of the test is in `tests/sandbox/agent-code`.
 
 Run it with `-verbose`: Terraform does not fail a test when a plan has changes, so read that each run with `has_no_change` in its name says "No changes".
 
 **It does not call the agent.** Check the memory once by hand, with an agent that has only the required inputs and `memory = { strategies = { facts = { type = "semantic" } } }`: tell the agent a fact with an `actorId`, wait some minutes, and ask
 for it in a new session with the same `actorId`. A right answer shows that the namespace with the ID of the strategy works.
+
+It has no memory of another account, no `memories` and no limits by `actor_ids` and `namespaces`: only calls show if they work, and the test makes none.
 
 ```bash
 cd modules/aws/ai/agentcore/agent

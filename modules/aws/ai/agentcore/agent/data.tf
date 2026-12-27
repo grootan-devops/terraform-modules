@@ -4,6 +4,8 @@ data "aws_partition" "current" {}
 
 data "aws_region" "current" {}
 
+data "aws_default_tags" "current" {}
+
 data "aws_kms_key" "this" {
   count = var.encryption == "customer_key" && local.stores_data ? 1 : 0
 

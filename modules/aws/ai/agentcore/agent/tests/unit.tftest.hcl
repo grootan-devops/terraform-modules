@@ -27,22 +27,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::111122223333:role/mocked" }
   }
 
-  mock_resource "aws_bedrockagentcore_harness" {
+  mock_resource "aws_cloudcontrolapi_resource" {
     defaults = {
-      arn        = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5"
-      harness_id = "shop_prod_support-a1b2c3d4e5"
-      max_tokens = null
-
-      environment_actual = [{
-        agentcore_runtime_environment = [{
-          agent_runtime_arn        = "arn:aws:bedrock-agentcore:us-east-1:111122223333:runtime/harness_shop_prod_support-f6g7h8i9j0"
-          agent_runtime_id         = "harness_shop_prod_support-f6g7h8i9j0"
-          agent_runtime_name       = "harness_shop_prod_support"
-          filesystem_configuration = []
-          lifecycle_configuration  = []
-          network_configuration    = []
-        }]
-      }]
+      id         = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5"
+      properties = "{\"Environment\":{\"AgentCoreRuntimeEnvironment\":{\"AgentRuntimeArn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:runtime/harness_shop_prod_support-f6g7h8i9j0\",\"AgentRuntimeId\":\"harness_shop_prod_support-f6g7h8i9j0\",\"AgentRuntimeName\":\"harness_shop_prod_support\"}}}"
     }
   }
 
@@ -118,8 +106,11 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws-us-gov:iam::111122223333:role/mocked" }
   }
 
-  mock_resource "aws_bedrockagentcore_harness" {
-    defaults = { arn = "arn:aws-us-gov:bedrock-agentcore:us-gov-west-1:111122223333:harness/shop_prod_support-a1b2c3d4e5", harness_id = "shop_prod_support-a1b2c3d4e5", max_tokens = null }
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = {
+      id         = "arn:aws-us-gov:bedrock-agentcore:us-gov-west-1:111122223333:harness/shop_prod_support-a1b2c3d4e5"
+      properties = "{}"
+    }
   }
 }
 
@@ -128,47 +119,47 @@ run "defaults" {
   state_key = "defaults"
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].harness_name == "shop_prod_support" && aws_bedrockagentcore_harness.this[0].execution_role_arn == "arn:aws:iam::111122223333:role/mocked" && length(aws_bedrockagentcore_agent_runtime.this) == 0
+    condition     = local.wanted.HarnessName == "shop_prod_support" && local.wanted.ExecutionRoleArn == "arn:aws:iam::111122223333:role/mocked" && length(aws_bedrockagentcore_agent_runtime.this) == 0
     error_message = "The default is a harness with the base name and the role of the module."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].allowed_tools == tolist(["todo_write"]) && length(aws_bedrockagentcore_harness.this[0].tool) == 0 && length(aws_bedrockagentcore_harness.this[0].skill) == 0
+    condition     = local.wanted.AllowedTools == ["todo_write"] && length(local.wanted.Tools) == 0 && length(local.wanted.Skills) == 0
     error_message = "Only todo_write is allowed, and there are no tools and skills."
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].disabled) == 1 && length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration) == 0 && length(aws_bedrockagentcore_harness.this[0].memory[0].managed_memory_configuration) == 0
+    condition     = jsonencode(local.wanted.Memory) == jsonencode({ Disabled = {} })
     error_message = "Memory must be off by name, because AWS turns it on when it is left out."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].max_iterations == 75 && aws_bedrockagentcore_harness.this[0].timeout_seconds == 3600 && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].lifecycle_configuration[0].idle_runtime_session_timeout == 900 && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].lifecycle_configuration[0].max_lifetime == 28800
+    condition     = local.wanted.MaxIterations == 75 && local.wanted.TimeoutSeconds == 3600 && local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration.IdleRuntimeSessionTimeout == 900 && local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration.MaxLifetime == 28800
     error_message = "The limits are the ones of AWS."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].truncation[0].strategy == "summarization" && aws_bedrockagentcore_harness.this[0].truncation[0].config[0].summarization[0].preserve_recent_messages == 10 && aws_bedrockagentcore_harness.this[0].truncation[0].config[0].summarization[0].summary_ratio == 0.25 && aws_bedrockagentcore_harness.this[0].truncation[0].config[0].sliding_window == null
+    condition     = local.wanted.Truncation.Strategy == "summarization" && local.wanted.Truncation.Config.Summarization.PreserveRecentMessages == 10 && local.wanted.Truncation.Config.Summarization.SummaryRatio == 0.25 && !can(local.wanted.Truncation.Config.SlidingWindow)
     error_message = "A long conversation becomes a summary."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].network_configuration[0].network_mode == "PUBLIC" && length(aws_bedrockagentcore_harness.this[0].environment_artifact) == 0 && length(aws_bedrockagentcore_harness.this[0].authorizer_configuration) == 0
+    condition     = local.wanted.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkMode == "PUBLIC" && !can(local.wanted.EnvironmentArtifact) && !can(local.wanted.AuthorizerConfiguration)
     error_message = "Network of AWS, no own image, login with IAM."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].model_id == "eu.anthropic.claude-sonnet-5-5" && aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].api_format == "converse_stream" && aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].additional_params == null && aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].max_tokens == null
+    condition     = local.wanted.Model.BedrockModelConfig.ModelId == "eu.anthropic.claude-sonnet-5-5" && local.wanted.Model.BedrockModelConfig.ApiFormat == "converse_stream" && !can(local.wanted.Model.BedrockModelConfig.AdditionalParams) && !can(local.wanted.Model.BedrockModelConfig.MaxTokens)
     error_message = "The model must reach the harness."
   }
 
   assert {
-    condition     = nonsensitive(aws_bedrockagentcore_harness.this[0].system_prompt[0].text) == "You answer questions about orders." && nonsensitive(aws_bedrockagentcore_harness.this[0].environment_variables) == tomap({ AGENT_NAME = "shop_prod_support" })
+    condition     = local.wanted.SystemPrompt[0].Text == "You answer questions about orders." && local.wanted.EnvironmentVariables == { AGENT_NAME = "shop_prod_support" }
     error_message = "The prompt and the name of the agent must reach the harness."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].tags == tomap({ Application = "shop", Environment = "prod", Name = "shop-prod-support", ManagedBy = "Terraform" })
+    condition     = { for tag in local.wanted.Tags : tag.Key => tag.Value } == { Application = "shop", Environment = "prod", Name = "shop-prod-support", ManagedBy = "Terraform" }
     error_message = "The harness must have the governance tags."
   }
 
@@ -264,62 +255,62 @@ run "harness_with_every_part" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].harness_name == "orders_agent" && output.name == "orders_agent" && aws_bedrockagentcore_memory.this[0].name == "orders_agent"
+    condition     = local.wanted.HarnessName == "orders_agent" && output.name == "orders_agent" && aws_bedrockagentcore_memory.this[0].name == "orders_agent"
     error_message = "agent_name must name the agent and its memory."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].max_tokens == 2048 && aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].temperature == 0.2 && aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].top_p == 0.9 && jsondecode(aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].additional_params) == { top = "value", guardrailConfig = { guardrailIdentifier = "arn:aws:bedrock:us-east-1:111122223333:guardrail/abc123def456", guardrailVersion = "3", trace = "enabled" } }
+    condition     = local.wanted.Model.BedrockModelConfig.MaxTokens == 2048 && local.wanted.Model.BedrockModelConfig.Temperature == 0.2 && local.wanted.Model.BedrockModelConfig.TopP == 0.9 && local.wanted.Model.BedrockModelConfig.AdditionalParams == { top = "value", guardrailConfig = { guardrailIdentifier = "arn:aws:bedrock:us-east-1:111122223333:guardrail/abc123def456", guardrailVersion = "3", trace = "enabled" } }
     error_message = "Settings of the model and the guardrail must go with each call."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].allowed_tools == tolist(["read", "shell", "@approve", "@browser", "@code_interpreter", "@docs/search", "@free", "@open", "@shared/orders___*"])
-    error_message = "Only the listed tools are allowed. Got ${jsonencode(aws_bedrockagentcore_harness.this[0].allowed_tools)}."
+    condition     = local.wanted.AllowedTools == ["read", "shell", "@approve", "@browser", "@code_interpreter", "@docs/search", "@free", "@open", "@shared/orders___*"]
+    error_message = "Only the listed tools are allowed. Got ${jsonencode(local.wanted.AllowedTools)}."
   }
 
   assert {
-    condition     = { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["shared"].config[0].agentcore_gateway[0].gateway_arn == "arn:aws:bedrock-agentcore:us-east-1:444455556666:gateway/tools-a1b2c3d4e5" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["shared"].config[0].agentcore_gateway[0].outbound_auth[0].aws_iam && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["shared"].type == "agentcore_gateway"
+    condition     = { for t in local.wanted.Tools : t.Name => t }["shared"].Config.AgentCoreGateway.GatewayArn == "arn:aws:bedrock-agentcore:us-east-1:444455556666:gateway/tools-a1b2c3d4e5" && { for t in local.wanted.Tools : t.Name => t }["shared"].Config.AgentCoreGateway.OutboundAuth == { AwsIam = {} } && { for t in local.wanted.Tools : t.Name => t }["shared"].Type == "agentcore_gateway"
     error_message = "An existing gateway must be a tool with IAM."
   }
 
   assert {
-    condition     = nonsensitive({ for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["docs"].config[0].remote_mcp[0].url) == "https://mcp.example.com/mcp" && nonsensitive({ for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["docs"].config[0].remote_mcp[0].headers) == tomap({ Authorization = "$${arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default/apikeycredentialprovider/shop-prod-support-docs}" }) && nonsensitive({ for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["free"].config[0].remote_mcp[0].headers) == null
+    condition     = { for t in local.wanted.Tools : t.Name => t }["docs"].Config.RemoteMcp.Url == "https://mcp.example.com/mcp" && { for t in local.wanted.Tools : t.Name => t }["docs"].Config.RemoteMcp.Headers == ({ Authorization = "$${arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default/apikeycredentialprovider/shop-prod-support-docs}" }) && !can({ for t in local.wanted.Tools : t.Name => t }["free"].Config.RemoteMcp.Headers)
     error_message = "An MCP server gets a reference to the saved key, never the key."
   }
 
   assert {
-    condition     = { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["browser"].config[0].agentcore_browser[0].browser_arn == "arn:aws:bedrock-agentcore:us-east-1:aws:browser/aws.browser.v1" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["code_interpreter"].config[0].agentcore_code_interpreter[0].code_interpreter_arn == "arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/aws.codeinterpreter.v1" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["browser"].type == "agentcore_browser" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["code_interpreter"].type == "agentcore_code_interpreter"
+    condition     = { for t in local.wanted.Tools : t.Name => t }["browser"].Config.AgentCoreBrowser.BrowserArn == "arn:aws:bedrock-agentcore:us-east-1:aws:browser/aws.browser.v1" && { for t in local.wanted.Tools : t.Name => t }["code_interpreter"].Config.AgentCoreCodeInterpreter.CodeInterpreterArn == "arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/aws.codeinterpreter.v1" && { for t in local.wanted.Tools : t.Name => t }["browser"].Type == "agentcore_browser" && { for t in local.wanted.Tools : t.Name => t }["code_interpreter"].Type == "agentcore_code_interpreter"
     error_message = "The ARN of the browser and code interpreter of AWS must be sent, so that AWS fills in nothing."
   }
 
   assert {
-    condition     = { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["approve"].type == "inline_function" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["approve"].config[0].inline_function[0].description == "Ask a person" && jsondecode(nonsensitive({ for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["approve"].config[0].inline_function[0].input_schema)).type == "object"
+    condition     = { for t in local.wanted.Tools : t.Name => t }["approve"].Type == "inline_function" && { for t in local.wanted.Tools : t.Name => t }["approve"].Config.InlineFunction.Description == "Ask a person" && { for t in local.wanted.Tools : t.Name => t }["approve"].Config.InlineFunction.InputSchema.type == "object"
     error_message = "A function must have its description and schema."
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].skill) == 5 && aws_bedrockagentcore_harness.this[0].skill[0].aws_skills[0].paths == tolist(["core-skills/*"]) && aws_bedrockagentcore_harness.this[0].skill[1].s3[0].uri == "s3://shop-skills/style/" && aws_bedrockagentcore_harness.this[0].skill[2].git[0].auth[0].username == "bot" && aws_bedrockagentcore_harness.this[0].skill[2].git[0].auth[0].credential_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default/apikeycredentialprovider/shop-prod-support-docs" && aws_bedrockagentcore_harness.this[0].skill[3].git[0].path == "docx" && length(aws_bedrockagentcore_harness.this[0].skill[3].git[0].auth) == 0 && aws_bedrockagentcore_harness.this[0].skill[4].path == ".agents/skills/xlsx"
+    condition     = length(local.wanted.Skills) == 5 && local.wanted.Skills[0].AwsSkills.Paths == ["core-skills/*"] && local.wanted.Skills[1].S3.Uri == "s3://shop-skills/style/" && local.wanted.Skills[2].Git.Auth.Username == "bot" && local.wanted.Skills[2].Git.Auth.CredentialArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default/apikeycredentialprovider/shop-prod-support-docs" && local.wanted.Skills[3].Git.Path == "docx" && !can(local.wanted.Skills[3].Git.Auth) && local.wanted.Skills[4].Path == ".agents/skills/xlsx"
     error_message = "All four kinds of skills must reach the harness."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].environment_artifact[0].container_configuration[0].container_uri == "444455556666.dkr.ecr.eu-west-1.amazonaws.com/team/agent:1.2.0" && nonsensitive(aws_bedrockagentcore_harness.this[0].environment_variables)["LOG_LEVEL"] == "debug"
+    condition     = local.wanted.EnvironmentArtifact.ContainerConfiguration.ContainerUri == "444455556666.dkr.ecr.eu-west-1.amazonaws.com/team/agent:1.2.0" && local.wanted.EnvironmentVariables["LOG_LEVEL"] == "debug"
     error_message = "The image and the settings must reach the harness."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].max_iterations == 5 && aws_bedrockagentcore_harness.this[0].timeout_seconds == 120 && aws_bedrockagentcore_harness.this[0].max_tokens == 4000 && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].lifecycle_configuration[0].idle_runtime_session_timeout == 60 && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].lifecycle_configuration[0].max_lifetime == 600
+    condition     = local.wanted.MaxIterations == 5 && local.wanted.TimeoutSeconds == 120 && local.wanted.MaxTokens == 4000 && local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration.IdleRuntimeSessionTimeout == 60 && local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration.MaxLifetime == 600
     error_message = "All limits must reach the harness."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].network_configuration[0].network_mode == "VPC" && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].network_configuration[0].network_mode_config[0].subnets == toset(["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]) && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].network_configuration[0].network_mode_config[0].security_groups == toset(["sg-0a1b2c3d4e5f60001"])
+    condition     = local.wanted.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkMode == "VPC" && local.wanted.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkModeConfig.Subnets == ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] && local.wanted.Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkModeConfig.SecurityGroups == ["sg-0a1b2c3d4e5f60001"]
     error_message = "The agent must run in your subnets."
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shop_prod_support-a1b2c3d4e5" && length(aws_bedrockagentcore_harness.this[0].memory[0].disabled) == 0 && aws_bedrockagentcore_memory.this[0].event_expiry_duration == 90 && aws_bedrockagentcore_memory.this[0].encryption_key_arn == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
+    condition     = local.wanted.Memory.AgentCoreMemoryConfiguration.Arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shop_prod_support-a1b2c3d4e5" && !can(local.wanted.Memory.Disabled) && aws_bedrockagentcore_memory.this[0].event_expiry_duration == 90 && aws_bedrockagentcore_memory.this[0].encryption_key_arn == "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     error_message = "The harness must use the memory of the module, with your key."
   }
 
@@ -389,7 +380,7 @@ run "harness_with_every_part" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 1 && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].map_block_key == "/strategies/facts-a1b2c3d4e5/actors/{actorId}/" && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].strategy_id == "facts-a1b2c3d4e5" && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].top_k == 10 && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].relevance_score == 0.25
+    condition     = jsonencode(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == jsonencode({ "/strategies/facts-a1b2c3d4e5/actors/{actorId}/" = { StrategyId = "facts-a1b2c3d4e5", TopK = 10, RelevanceScore = 0.25 } })
     error_message = "The harness must search the only strategy, with every field set. Otherwise AWS fills it in and the apply fails."
   }
 }
@@ -404,7 +395,7 @@ run "every_part_off_again" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].harness_name == "orders_agent" && length(aws_bedrockagentcore_harness.this[0].tool) == 0 && length(aws_bedrockagentcore_harness.this[0].skill) == 0 && length(aws_bedrockagentcore_harness.this[0].environment_artifact) == 0 && length(aws_bedrockagentcore_harness.this[0].memory[0].disabled) == 1
+    condition     = local.wanted.HarnessName == "orders_agent" && length(local.wanted.Tools) == 0 && length(local.wanted.Skills) == 0 && !can(local.wanted.EnvironmentArtifact) && keys(local.wanted.Memory) == ["Disabled"]
     error_message = "The harness stays and has no part any more."
   }
 
@@ -423,7 +414,7 @@ run "other_model_providers_openai" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].model_id == "gpt-5.4" && aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].api_format == "responses" && aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].max_tokens == 100 && aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].temperature == 1 && aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].top_p == 0.5 && jsondecode(aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].additional_params) == { a = 1 } && aws_bedrockagentcore_harness.this[0].model[0].openai_model_config[0].api_key_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default/apikeycredentialprovider/shop-prod-support-docs"
+    condition     = local.wanted.Model.OpenAiModelConfig.ModelId == "gpt-5.4" && local.wanted.Model.OpenAiModelConfig.ApiFormat == "responses" && local.wanted.Model.OpenAiModelConfig.MaxTokens == 100 && local.wanted.Model.OpenAiModelConfig.Temperature == 1 && local.wanted.Model.OpenAiModelConfig.TopP == 0.5 && local.wanted.Model.OpenAiModelConfig.AdditionalParams == { a = 1 } && local.wanted.Model.OpenAiModelConfig.ApiKeyArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:token-vault/default/apikeycredentialprovider/shop-prod-support-docs"
     error_message = "OpenAI must get its settings and the saved key."
   }
 
@@ -442,7 +433,7 @@ run "other_model_providers_gemini" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].model_id == "gemini-3.8-flash" && aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].top_k == 40 && aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].max_tokens == 10 && aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].temperature == 0.1 && aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].top_p == 0.2 && aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].additional_params != null && aws_bedrockagentcore_harness.this[0].model[0].gemini_model_config[0].api_key_arn != null
+    condition     = local.wanted.Model.GeminiModelConfig.ModelId == "gemini-3.8-flash" && local.wanted.Model.GeminiModelConfig.TopK == 40 && local.wanted.Model.GeminiModelConfig.MaxTokens == 10 && local.wanted.Model.GeminiModelConfig.Temperature == 0.1 && local.wanted.Model.GeminiModelConfig.TopP == 0.2 && can(local.wanted.Model.GeminiModelConfig.AdditionalParams) && can(local.wanted.Model.GeminiModelConfig.ApiKeyArn)
     error_message = "Gemini must get its settings."
   }
 }
@@ -456,7 +447,7 @@ run "other_model_providers_litellm" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].model_id == "bedrock/amazon.nova-micro-v1:0" && aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].api_base == "https://llm.example.com/v1" && aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].api_key_arn == null && aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].max_tokens == 10 && aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].temperature == 0.1 && aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].top_p == 0.2 && jsondecode(aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].additional_params) == { timeout = 30 }
+    condition     = local.wanted.Model.LiteLlmModelConfig.ModelId == "bedrock/amazon.nova-micro-v1:0" && local.wanted.Model.LiteLlmModelConfig.ApiBase == "https://llm.example.com/v1" && !can(local.wanted.Model.LiteLlmModelConfig.ApiKeyArn) && local.wanted.Model.LiteLlmModelConfig.MaxTokens == 10 && local.wanted.Model.LiteLlmModelConfig.Temperature == 0.1 && local.wanted.Model.LiteLlmModelConfig.TopP == 0.2 && local.wanted.Model.LiteLlmModelConfig.AdditionalParams == { timeout = 30 }
     error_message = "LiteLLM must get its settings."
   }
 
@@ -475,7 +466,7 @@ run "litellm_with_a_key" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].litellm_model_config[0].api_key_arn != null && !contains([for s in local.role_statements : s.Sid], "CallModel")
+    condition     = can(local.wanted.Model.LiteLlmModelConfig.ApiKeyArn) && !contains([for s in local.role_statements : s.Sid], "CallModel")
     error_message = "LiteLLM must get the saved key."
   }
 }
@@ -489,7 +480,7 @@ run "bedrock_with_the_openai_format" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].model[0].bedrock_model_config[0].api_format == "responses" && !contains([for s in local.role_statements : s.Sid], "CallModel") && jsonencode(one([for s in local.role_statements : s if s.Sid == "CallMantle"]).Resource) == jsonencode(["arn:aws:bedrock-mantle:us-east-1:111122223333:project/default"]) && jsonencode(one([for s in local.role_statements : s if s.Sid == "LogInToMantle"]).Action) == jsonencode(["bedrock-mantle:CallWithBearerToken"])
+    condition     = local.wanted.Model.BedrockModelConfig.ApiFormat == "responses" && !contains([for s in local.role_statements : s.Sid], "CallModel") && jsonencode(one([for s in local.role_statements : s if s.Sid == "CallMantle"]).Resource) == jsonencode(["arn:aws:bedrock-mantle:us-east-1:111122223333:project/default"]) && jsonencode(one([for s in local.role_statements : s if s.Sid == "LogInToMantle"]).Action) == jsonencode(["bedrock-mantle:CallWithBearerToken"])
     error_message = "This format uses another endpoint with its own rights."
   }
 }
@@ -503,17 +494,17 @@ run "login_with_a_token" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].discovery_url == "https://login.example.com/.well-known/openid-configuration" && aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].allowed_audience == toset(["shop"]) && aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].allowed_clients == toset(["web"]) && aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].allowed_scopes == toset(["ask"])
+    condition     = local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl == "https://login.example.com/.well-known/openid-configuration" && local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.AllowedAudience == ["shop"] && local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.AllowedClients == ["web"] && local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.AllowedScopes == ["ask"]
     error_message = "The login must check audience, client and scope."
   }
 
   assert {
-    condition     = jsonencode({ for claim in aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].custom_claim : claim.inbound_token_claim_name => [claim.inbound_token_claim_value_type, claim.authorizing_claim_match_value[0].claim_match_operator, coalesce(claim.authorizing_claim_match_value[0].claim_match_value[0].match_value_string, join(" ", coalesce(claim.authorizing_claim_match_value[0].claim_match_value[0].match_value_string_list, [])))] }) == jsonencode({ groups = ["STRING_ARRAY", "CONTAINS_ANY", "admins agents"], team = ["STRING", "EQUALS", "support"] })
+    condition     = jsonencode({ for claim in local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims : claim.InboundTokenClaimName => [claim.InboundTokenClaimValueType, claim.AuthorizingClaimMatchValue.ClaimMatchOperator, try(claim.AuthorizingClaimMatchValue.ClaimMatchValue.MatchValueString, join(" ", claim.AuthorizingClaimMatchValue.ClaimMatchValue.MatchValueStringList))] }) == jsonencode({ groups = ["STRING_ARRAY", "CONTAINS_ANY", "admins agents"], team = ["STRING", "EQUALS", "support"] })
     error_message = "Claims must be checked."
   }
 
   assert {
-    condition     = output.invoke_policy_json == null && terraform_data.new_agent.input == "jwt"
+    condition     = output.invoke_policy_json == null && terraform_data.new_agent.input == "jwt:shop_prod_support"
     error_message = "With a token there is no IAM policy, and the login change makes a new agent."
   }
 }
@@ -523,11 +514,14 @@ run "login_with_an_oauth_server" {
   state_key = "login_with_an_oauth_server"
 
   variables {
-    jwt = { discovery_url = "https://login.example.com/.well-known/oauth-authorization-server/shop", clients = ["web"] }
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    jwt           = { discovery_url = "https://login.example.com/.well-known/oauth-authorization-server/shop", clients = ["web"] }
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].discovery_url == "https://login.example.com/.well-known/oauth-authorization-server/shop"
+    condition     = aws_bedrockagentcore_agent_runtime.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].discovery_url == "https://login.example.com/.well-known/oauth-authorization-server/shop"
     error_message = "The address of an OAuth server must work too."
   }
 }
@@ -541,7 +535,7 @@ run "login_with_one_claim" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].allowed_audience == null && aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].allowed_clients == null && aws_bedrockagentcore_harness.this[0].authorizer_configuration[0].custom_jwt_authorizer[0].allowed_scopes == null
+    condition     = !can(local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.AllowedAudience) && !can(local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.AllowedClients) && !can(local.wanted.AuthorizerConfiguration.CustomJWTAuthorizer.AllowedScopes)
     error_message = "Empty lists must not reach AWS."
   }
 }
@@ -566,7 +560,7 @@ run "memory_for_messages_only" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 0
+    condition     = !can(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig)
     error_message = "Without a strategy there is nothing to search."
   }
 }
@@ -581,7 +575,7 @@ run "memory_with_the_last_messages" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].messages_count == 24
+    condition     = local.wanted.Memory.AgentCoreMemoryConfiguration.MessagesCount == 24
     error_message = "The harness must get as many messages as you say."
   }
 }
@@ -593,8 +587,7 @@ run "memory_with_strategies" {
   variables {
     kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     memory = {
-      name   = "shop_memory"
-      search = "likes"
+      name = "shop_memory"
       strategies = {
         facts    = { type = "semantic" }
         sessions = { type = "summary" }
@@ -649,7 +642,7 @@ run "memory_with_strategies" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 1 && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].map_block_key == "/likes/{actorId}/"
+    condition     = length(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == 5
     error_message = "The harness must search the strategy that search names, in its own namespace."
   }
 }
@@ -661,8 +654,7 @@ run "memory_name_change_is_refused" {
   variables {
     kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     memory = {
-      name   = "other_memory"
-      search = "likes"
+      name = "other_memory"
       strategies = {
         facts    = { type = "semantic" }
         sessions = { type = "summary" }
@@ -686,8 +678,7 @@ run "memory_key_change_is_refused" {
   variables {
     kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"
     memory = {
-      name   = "shop_memory"
-      search = "likes"
+      name = "shop_memory"
       strategies = {
         facts    = { type = "semantic" }
         sessions = { type = "summary" }
@@ -711,8 +702,7 @@ run "memory_aws_key_change_is_refused" {
   variables {
     encryption = "aws_key"
     memory = {
-      name   = "shop_memory"
-      search = "likes"
+      name = "shop_memory"
       strategies = {
         facts    = { type = "semantic" }
         sessions = { type = "summary" }
@@ -736,8 +726,7 @@ run "strategy_type_change_is_refused" {
   variables {
     kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     memory = {
-      name   = "shop_memory"
-      search = "likes"
+      name = "shop_memory"
       strategies = {
         facts    = { type = "semantic" }
         sessions = { type = "summary" }
@@ -761,8 +750,7 @@ run "strategy_with_new_prompts_is_refused" {
   variables {
     kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     memory = {
-      name   = "shop_memory"
-      search = "likes"
+      name = "shop_memory"
       strategies = {
         facts    = { type = "semantic" }
         sessions = { type = "summary", prompts = { consolidation = "x" } }
@@ -818,12 +806,12 @@ run "memory_that_exists" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_memory.this) == 0 && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" && output.memory_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" && output.memory_id == null && jsonencode(one([for s in local.role_statements : s if s.Sid == "UseMemory"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5"])
+    condition     = length(aws_bedrockagentcore_memory.this) == 0 && local.wanted.Memory.AgentCoreMemoryConfiguration.Arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" && output.memory_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" && output.memory_id == null && jsonencode(one([for s in local.role_statements : s if s.Sid == "UseMemory"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5"])
     error_message = "The agent must use the memory that you have."
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 0
+    condition     = !can(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig)
     error_message = "Without search the harness searches nothing."
   }
 }
@@ -854,7 +842,7 @@ run "own_browser_and_code_interpreter" {
   }
 
   assert {
-    condition     = { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["browser"].config[0].agentcore_browser[0].browser_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:browser-custom/shop_prod_support-a1b2c3d4e5" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["code_interpreter"].config[0].agentcore_code_interpreter[0].code_interpreter_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter-custom/shop_prod_support-a1b2c3d4e5"
+    condition     = { for t in local.wanted.Tools : t.Name => t }["browser"].Config.AgentCoreBrowser.BrowserArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:browser-custom/shop_prod_support-a1b2c3d4e5" && { for t in local.wanted.Tools : t.Name => t }["code_interpreter"].Config.AgentCoreCodeInterpreter.CodeInterpreterArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter-custom/shop_prod_support-a1b2c3d4e5"
     error_message = "The harness must use its own tools."
   }
 
@@ -904,7 +892,7 @@ run "tools_that_exist" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_browser.this) + length(aws_bedrockagentcore_code_interpreter.this) == 0 && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["browser"].config[0].agentcore_browser[0].browser_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:browser-custom/team-a1b2c3d4e5" && { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["code_interpreter"].config[0].agentcore_code_interpreter[0].code_interpreter_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter-custom/team-a1b2c3d4e5" && jsonencode(one([for s in local.role_statements : s if s.Sid == "UseBrowser"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:browser-custom/team-a1b2c3d4e5"]) && jsonencode(one([for s in local.role_statements : s if s.Sid == "RunCode"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter-custom/team-a1b2c3d4e5"])
+    condition     = length(aws_bedrockagentcore_browser.this) + length(aws_bedrockagentcore_code_interpreter.this) == 0 && { for t in local.wanted.Tools : t.Name => t }["browser"].Config.AgentCoreBrowser.BrowserArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:browser-custom/team-a1b2c3d4e5" && { for t in local.wanted.Tools : t.Name => t }["code_interpreter"].Config.AgentCoreCodeInterpreter.CodeInterpreterArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter-custom/team-a1b2c3d4e5" && jsonencode(one([for s in local.role_statements : s if s.Sid == "UseBrowser"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:browser-custom/team-a1b2c3d4e5"]) && jsonencode(one([for s in local.role_statements : s if s.Sid == "RunCode"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter-custom/team-a1b2c3d4e5"])
     error_message = "The agent must use the tools that you have."
   }
 }
@@ -921,7 +909,7 @@ run "runtime_with_defaults" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this) == 0 && aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_name == "shop_prod_support" && aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_artifact[0].container_configuration[0].container_uri == "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" && length(aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_artifact[0].code_configuration) == 0
+    condition     = length(aws_cloudcontrolapi_resource.harness) == 0 && aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_name == "shop_prod_support" && aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_artifact[0].container_configuration[0].container_uri == "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" && length(aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_artifact[0].code_configuration) == 0
     error_message = "The runtime must run your image."
   }
 
@@ -1030,7 +1018,7 @@ run "runtime_with_every_part" {
   }
 
   assert {
-    condition     = output.invoke_policy_json == null && terraform_data.new_agent.input == "jwt"
+    condition     = output.invoke_policy_json == null && terraform_data.new_agent.input == "jwt:shop_prod_support"
     error_message = "With a token there is no IAM policy, and the login change makes a new agent."
   }
 }
@@ -1162,7 +1150,7 @@ run "evaluation_off_again" {
   }
 
   assert {
-    condition     = length(aws_bedrockagentcore_evaluator.this) + length(aws_bedrockagentcore_online_evaluation_config.this) + length(module.evaluation_role) == 0 && length(aws_bedrockagentcore_harness.this) == 1
+    condition     = length(aws_bedrockagentcore_evaluator.this) + length(aws_bedrockagentcore_online_evaluation_config.this) + length(module.evaluation_role) == 0 && length(aws_cloudcontrolapi_resource.harness) == 1
     error_message = "The scores go and the agent stays."
   }
 }
@@ -1255,7 +1243,7 @@ run "own_role" {
   }
 
   assert {
-    condition     = length(module.role) == 0 && aws_bedrockagentcore_harness.this[0].execution_role_arn == "arn:aws:iam::111122223333:role/agent" && output.role_arn == "arn:aws:iam::111122223333:role/agent"
+    condition     = length(module.role) == 0 && local.wanted.ExecutionRoleArn == "arn:aws:iam::111122223333:role/agent" && output.role_arn == "arn:aws:iam::111122223333:role/agent"
     error_message = "The agent must use your role."
   }
 }
@@ -1290,6 +1278,7 @@ run "null_inputs" {
     jwt                      = null
     gateway                  = null
     memory                   = null
+    memories                 = null
     browser                  = null
     code_interpreter         = null
     evaluation               = null
@@ -1315,7 +1304,7 @@ run "null_inputs" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].allowed_tools == tolist(["todo_write"]) && aws_bedrockagentcore_harness.this[0].max_iterations == 75 && aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].lifecycle_configuration[0].idle_runtime_session_timeout == 900
+    condition     = local.wanted.AllowedTools == ["todo_write"] && local.wanted.MaxIterations == 75 && local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration.IdleRuntimeSessionTimeout == 900
     error_message = "Null must be the same as left out."
   }
 }
@@ -1336,7 +1325,7 @@ run "govcloud" {
 }
 
 run "smallest_limits" {
-  command   = plan
+  command   = apply
   state_key = "smallest_limits"
 
   variables {
@@ -1344,7 +1333,7 @@ run "smallest_limits" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].max_tokens == 1
+    condition     = local.wanted.MaxTokens == 1
     error_message = "The smallest limits must work."
   }
 }
@@ -1358,7 +1347,7 @@ run "largest_limits" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].environment[0].agentcore_runtime_environment[0].lifecycle_configuration[0].idle_runtime_session_timeout == 28800
+    condition     = local.wanted.Environment.AgentCoreRuntimeEnvironment.LifecycleConfiguration.IdleRuntimeSessionTimeout == 28800
     error_message = "The largest limits must work."
   }
 }
@@ -1372,7 +1361,7 @@ run "longest_harness_name" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].harness_name == "a234567890123456789012345678901234567890"
+    condition     = local.wanted.HarnessName == "a234567890123456789012345678901234567890"
     error_message = "40 characters must work."
   }
 }
@@ -1402,7 +1391,7 @@ run "own_gateway" {
   }
 
   assert {
-    condition     = { for t in aws_bedrockagentcore_harness.this[0].tool : t.name => t }["gateway"].config[0].agentcore_gateway[0].gateway_arn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-support-a1b2c3d4e5" && aws_bedrockagentcore_harness.this[0].allowed_tools == tolist(["todo_write", "@gateway/orders___*"]) && jsonencode(one([for s in local.role_statements : s if s.Sid == "CallGateways"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-support-a1b2c3d4e5"])
+    condition     = { for t in local.wanted.Tools : t.Name => t }["gateway"].Config.AgentCoreGateway.GatewayArn == "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-support-a1b2c3d4e5" && local.wanted.AllowedTools == ["todo_write", "@gateway/orders___*"] && jsonencode(one([for s in local.role_statements : s if s.Sid == "CallGateways"]).Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-support-a1b2c3d4e5"])
     error_message = "The agent may call this gateway, and only the listed tools."
   }
 }
@@ -1416,7 +1405,7 @@ run "own_gateway_off_again" {
   }
 
   assert {
-    condition     = length(module.gateway) == 0 && length(aws_bedrockagentcore_harness.this[0].tool) == 0 && length(aws_bedrockagentcore_harness.this) == 1
+    condition     = length(module.gateway) == 0 && length(local.wanted.Tools) == 0 && length(aws_cloudcontrolapi_resource.harness) == 1
     error_message = "The gateway goes and the agent stays."
   }
 }
@@ -2021,7 +2010,7 @@ run "refuses_skill_path_up" {
 }
 
 run "skill_folder_without_own_image" {
-  command   = plan
+  command   = apply
   state_key = "skill_folder_without_own_image"
 
   variables {
@@ -2029,13 +2018,13 @@ run "skill_folder_without_own_image" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].skill[0].path == ".agents/skills/refunds" && length(aws_bedrockagentcore_harness.this[0].environment_artifact) == 0
+    condition     = local.wanted.Skills[0].Path == ".agents/skills/refunds" && !can(local.wanted.EnvironmentArtifact)
     error_message = "A folder that a command makes at the start of a session needs no own image."
   }
 }
 
 run "harness_image_with_tag_and_digest" {
-  command   = plan
+  command   = apply
   state_key = "harness_image_with_tag_and_digest"
 
   variables {
@@ -2043,7 +2032,7 @@ run "harness_image_with_tag_and_digest" {
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].environment_artifact[0].container_configuration[0].container_uri == "public.ecr.aws/shop/agent:1.0.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    condition     = local.wanted.EnvironmentArtifact.ContainerConfiguration.ContainerUri == "public.ecr.aws/shop/agent:1.0.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     error_message = "An image can have a tag and a digest."
   }
 }
@@ -2189,7 +2178,7 @@ run "refuses_variable_of_the_module" {
 }
 
 run "largest_environment_variables" {
-  command   = plan
+  command   = apply
   state_key = "largest_environment_variables"
 
   variables {
@@ -2197,7 +2186,7 @@ run "largest_environment_variables" {
   }
 
   assert {
-    condition     = sum([for name, value in nonsensitive(aws_bedrockagentcore_harness.this[0].environment_variables) : length(name) + length(value)]) == 4096
+    condition     = sum([for name, value in local.wanted.EnvironmentVariables : length(name) + length(value)]) == 4096
     error_message = "All variables of a harness together may have 4096 characters."
   }
 }
@@ -3076,7 +3065,7 @@ run "refuses_role_of_another_account" {
     role = { arn = "arn:aws:iam::444455556666:role/a" }
   }
 
-  expect_failures = [aws_bedrockagentcore_harness.this[0]]
+  expect_failures = [aws_cloudcontrolapi_resource.harness[0]]
 }
 
 run "refuses_runtime_role_of_another_account" {
@@ -3181,8 +3170,13 @@ run "token_limit_set" {
     limits = { max_tokens = 5000 }
   }
 
+  override_resource {
+    target = aws_cloudcontrolapi_resource.harness[0]
+    values = { id = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5", properties = "{\"MaxTokens\":5000}" }
+  }
+
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].max_tokens == 5000
+    condition     = local.wanted.MaxTokens == 5000
     error_message = "The limit must reach the harness."
   }
 }
@@ -3195,7 +3189,7 @@ run "token_limit_cannot_be_removed" {
     limits = {}
   }
 
-  expect_failures = [aws_bedrockagentcore_harness.this[0]]
+  expect_failures = [aws_cloudcontrolapi_resource.harness[0]]
 }
 
 run "memory_that_exists_with_search" {
@@ -3203,11 +3197,11 @@ run "memory_that_exists_with_search" {
   state_key = "memory_that_exists_with_search"
 
   variables {
-    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", search = { namespace = "/facts/{actorId}/", strategy_id = "facts-a1b2c3d4e5" } } }
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", strategies = { facts = { namespace = "/facts/{actorId}/", strategy_id = "facts-a1b2c3d4e5", top_k = 5, relevance_score = 0.5 }, quiet = { namespace = "/quiet/{actorId}/", strategy_id = "quiet-a1b2c3d4e5", search = false } } } }
   }
 
   assert {
-    condition     = aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].map_block_key == "/facts/{actorId}/" && aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config[0].strategy_id == "facts-a1b2c3d4e5"
+    condition     = jsonencode(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == jsonencode({ "/facts/{actorId}/" = { StrategyId = "facts-a1b2c3d4e5", TopK = 5, RelevanceScore = 0.5 } })
     error_message = "The harness must search the strategy that you named."
   }
 }
@@ -3217,7 +3211,7 @@ run "memory_off_at_first" {
   state_key = "memory_switch"
 
   assert {
-    condition     = length(aws_bedrockagentcore_harness.this[0].memory[0].disabled) == 1
+    condition     = keys(local.wanted.Memory) == ["Disabled"]
     error_message = "Memory is off."
   }
 }
@@ -3228,37 +3222,309 @@ run "memory_turned_on" {
 
   variables {
     encryption = "aws_key"
-    memory     = { search = "facts", strategies = { facts = { type = "semantic" }, sessions = { type = "summary" } } }
+    memory     = { strategies = { facts = { type = "semantic" }, sessions = { type = "summary" } } }
   }
 
   assert {
-    condition     = terraform_data.new_agent.input == "iam" && length(aws_bedrockagentcore_harness.this[0].memory[0].agentcore_memory_configuration[0].retrieval_config) == 1
+    condition     = terraform_data.new_agent.input == "iam:shop_prod_support" && length(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == 2
     error_message = "Memory must turn on without a new agent."
   }
 }
 
-run "refuses_two_strategies_without_search" {
-  command   = plan
-  state_key = "refuses_two_strategies_without_search"
+run "harness_searches_every_strategy" {
+  command   = apply
+  state_key = "harness_searches_every_strategy"
 
   variables {
     encryption = "aws_key"
-    memory     = { strategies = { a = { type = "semantic" }, b = { type = "summary" } } }
+    memory = {
+      strategies = {
+        facts    = { type = "semantic", top_k = 100, relevance_score = 0 }
+        sessions = { type = "summary", search = false }
+        likes    = { type = "user_preference", relevance_score = 1, top_k = 1 }
+        cases    = { type = "episodic" }
+      }
+    }
+  }
+
+  override_resource {
+    target = aws_bedrockagentcore_memory_strategy.this["facts"]
+    values = { memory_strategy_id = "facts-0a1b2c3d4e" }
+  }
+
+  override_resource {
+    target = aws_bedrockagentcore_memory_strategy.this["sessions"]
+    values = { memory_strategy_id = "sessions-0a1b2c3d4e" }
+  }
+
+  override_resource {
+    target = aws_bedrockagentcore_memory_strategy.this["likes"]
+    values = { memory_strategy_id = "likes-0a1b2c3d4e" }
+  }
+
+  override_resource {
+    target = aws_bedrockagentcore_memory_strategy.this["cases"]
+    values = { memory_strategy_id = "cases-0a1b2c3d4e" }
+  }
+
+  assert {
+    condition = jsonencode(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == jsonencode({
+      "/strategies/facts-0a1b2c3d4e/actors/{actorId}/"                      = { StrategyId = "facts-0a1b2c3d4e", TopK = 100, RelevanceScore = 0 }
+      "/strategies/likes-0a1b2c3d4e/actors/{actorId}/"                      = { StrategyId = "likes-0a1b2c3d4e", TopK = 1, RelevanceScore = 1 }
+      "/strategies/cases-0a1b2c3d4e/actors/{actorId}/"                      = { StrategyId = "cases-0a1b2c3d4e", TopK = 10, RelevanceScore = 0.25 }
+      "/strategies/cases-0a1b2c3d4e/actors/{actorId}/sessions/{sessionId}/" = { StrategyId = "cases-0a1b2c3d4e", TopK = 10, RelevanceScore = 0.25 }
+    })
+    error_message = "The harness must search every strategy and the lessons, each with its settings, and not the one that is off. Got ${jsonencode(local.wanted.Memory)}."
+  }
+
+  assert {
+    condition = output.memory_strategies == tomap({
+      facts         = { strategy_id = "facts-0a1b2c3d4e", namespace = "/strategies/facts-0a1b2c3d4e/actors/{actorId}/" }
+      sessions      = { strategy_id = "sessions-0a1b2c3d4e", namespace = "/strategies/sessions-0a1b2c3d4e/actors/{actorId}/sessions/{sessionId}/" }
+      likes         = { strategy_id = "likes-0a1b2c3d4e", namespace = "/strategies/likes-0a1b2c3d4e/actors/{actorId}/" }
+      cases         = { strategy_id = "cases-0a1b2c3d4e", namespace = "/strategies/cases-0a1b2c3d4e/actors/{actorId}/sessions/{sessionId}/" }
+      cases-lessons = { strategy_id = "cases-0a1b2c3d4e", namespace = "/strategies/cases-0a1b2c3d4e/actors/{actorId}/" }
+    })
+    error_message = "Another agent needs the ID and namespace of every strategy. Got ${jsonencode(output.memory_strategies)}."
+  }
+}
+
+run "strategies_in_one_namespace" {
+  command   = apply
+  state_key = "strategies_in_one_namespace"
+
+  variables {
+    encryption = "aws_key"
+    memory = {
+      strategies = {
+        facts = { type = "semantic", namespace = "/users/{actorId}/", top_k = 5, relevance_score = 0.6 }
+        likes = { type = "user_preference", namespace = "/users/{actorId}/", top_k = 20, relevance_score = 0.4 }
+      }
+    }
+  }
+
+  override_resource {
+    target = aws_bedrockagentcore_memory_strategy.this["facts"]
+    values = { memory_strategy_id = "facts-0a1b2c3d4e" }
+  }
+
+  override_resource {
+    target = aws_bedrockagentcore_memory_strategy.this["likes"]
+    values = { memory_strategy_id = "likes-0a1b2c3d4e" }
+  }
+
+  assert {
+    condition     = jsonencode(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == jsonencode({ "/users/{actorId}/" = { TopK = 20, RelevanceScore = 0.4 } })
+    error_message = "AWS takes one entry for a namespace, so it must not name only one of the two strategies."
+  }
+}
+
+run "search_turned_off" {
+  command   = apply
+  state_key = "search_turned_off"
+
+  variables {
+    encryption = "aws_key"
+    memory     = { strategies = { facts = { type = "semantic", search = false } } }
+  }
+
+  assert {
+    condition     = jsonencode(local.wanted.Memory.AgentCoreMemoryConfiguration.RetrievalConfig) == "{}"
+    error_message = "An empty list must be sent, or AWS searches everything."
+  }
+}
+
+run "refuses_top_k" {
+  command   = plan
+  state_key = "refuses_top_k"
+
+  variables {
+    encryption = "aws_key"
+    memory     = { strategies = { a = { type = "semantic", top_k = 101 } } }
   }
 
   expect_failures = [var.memory]
 }
 
-run "refuses_search_with_unknown_label" {
+run "refuses_relevance_score_of_existing" {
   command   = plan
-  state_key = "refuses_search_with_unknown_label"
+  state_key = "refuses_relevance_score_of_existing"
 
   variables {
-    encryption = "aws_key"
-    memory     = { search = "b", strategies = { a = { type = "semantic" } } }
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", strategies = { a = { strategy_id = "a-1", namespace = "/a/", relevance_score = 2 } } } }
   }
 
   expect_failures = [var.memory]
+}
+
+run "refuses_harness_that_only_reads" {
+  command   = plan
+  state_key = "refuses_harness_that_only_reads"
+
+  variables {
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" }, access = { write = false } }
+  }
+
+  expect_failures = [var.memory]
+}
+
+run "refuses_actor_ids_with_a_space" {
+  command   = plan
+  state_key = "refuses_actor_ids_with_a_space"
+
+  variables {
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" }, access = { actor_ids = ["a b"] } }
+  }
+
+  expect_failures = [var.memory]
+}
+
+run "refuses_namespaces_without_slash" {
+  command   = plan
+  state_key = "refuses_namespaces_without_slash"
+
+  variables {
+    encryption = "aws_key"
+    memory     = { shared_with = { a = { role_arn = "arn:aws:iam::444455556666:role/a", namespaces = ["facts/*"] } } }
+  }
+
+  expect_failures = [var.memory]
+}
+
+run "refuses_namespaces_with_a_variable" {
+  command   = plan
+  state_key = "refuses_namespaces_with_a_variable"
+
+  variables {
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" }, access = { namespaces = ["/facts/{actorId}/"] } }
+  }
+
+  expect_failures = [var.memory]
+}
+
+run "refuses_key_of_existing_memory" {
+  command   = plan
+  state_key = "refuses_key_of_existing_memory"
+
+  variables {
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", kms_key_arn = "alias/a" } }
+  }
+
+  expect_failures = [var.memory]
+}
+
+run "refuses_more_memories_for_a_harness" {
+  command   = plan
+  state_key = "refuses_more_memories_for_a_harness"
+
+  variables {
+    memories = { team = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" } }
+  }
+
+  expect_failures = [var.memories]
+}
+
+run "refuses_memories_label" {
+  command   = plan
+  state_key = "refuses_memories_label"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    memories      = { my_team = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" } }
+  }
+
+  expect_failures = [var.memories]
+}
+
+run "refuses_memories_arn" {
+  command   = plan
+  state_key = "refuses_memories_arn"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    memories      = { team = { arn = "shared-a1b2c3d4e5" } }
+  }
+
+  expect_failures = [var.memories]
+}
+
+run "refuses_memories_key" {
+  command   = plan
+  state_key = "refuses_memories_key"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    memories      = { team = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", kms_key_arn = "a" } }
+  }
+
+  expect_failures = [var.memories]
+}
+
+run "refuses_memories_namespace" {
+  command   = plan
+  state_key = "refuses_memories_namespace"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    memories      = { team = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", namespaces = ["/facts"] } }
+  }
+
+  expect_failures = [var.memories]
+}
+
+run "refuses_memories_actor" {
+  command   = plan
+  state_key = "refuses_memories_actor"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    memories      = { team = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", actor_ids = ["{actorId}"] } }
+  }
+
+  expect_failures = [var.memories]
+}
+
+run "refuses_harness_with_an_oauth_server" {
+  command   = plan
+  state_key = "refuses_harness_with_an_oauth_server"
+
+  variables {
+    jwt = { discovery_url = "https://login.example.com/.well-known/oauth-authorization-server", clients = ["web"] }
+  }
+
+  expect_failures = [var.type]
+}
+
+run "refuses_harness_claim_with_a_hyphen" {
+  command   = plan
+  state_key = "refuses_harness_claim_with_a_hyphen"
+
+  variables {
+    jwt = { discovery_url = "https://login.example.com/.well-known/openid-configuration", claims = { my-team = { value = "a" } } }
+  }
+
+  expect_failures = [var.type]
+}
+
+run "refuses_harness_claim_value_with_a_colon" {
+  command   = plan
+  state_key = "refuses_harness_claim_value_with_a_colon"
+
+  variables {
+    jwt = { discovery_url = "https://login.example.com/.well-known/openid-configuration", claims = { team = { any_of = ["a:b"] } } }
+  }
+
+  expect_failures = [var.type]
 }
 
 run "refuses_search_with_runtime" {
@@ -3270,7 +3536,7 @@ run "refuses_search_with_runtime" {
     system_prompt = null
     runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
     encryption    = "aws_key"
-    memory        = { search = "a", strategies = { a = { type = "semantic" } } }
+    memory        = { strategies = { a = { type = "semantic", top_k = 5 } } }
   }
 
   expect_failures = [var.memory]
@@ -3299,7 +3565,7 @@ run "refuses_existing_search_without_id" {
   state_key = "refuses_existing_search_without_id"
 
   variables {
-    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", search = { namespace = "/strategies/{memoryStrategyId}/", strategy_id = "facts-a1b2c3d4e5" } } }
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", strategies = { facts = { namespace = "/strategies/{memoryStrategyId}/", strategy_id = "facts-a1b2c3d4e5" } } } }
   }
 
   expect_failures = [var.memory]
@@ -3502,4 +3768,224 @@ run "refuses_six_filters" {
   }
 
   expect_failures = [var.evaluation]
+}
+
+run "aws_has_the_settings_of_the_code" {
+  command   = apply
+  state_key = "aws_has_the_settings_of_the_code"
+
+  variables {
+    limits      = { max_tokens = 4000 }
+    model       = { id = "eu.anthropic.claude-sonnet-5-5", temperature = 0.2 }
+    mcp_servers = { docs = { url = "https://mcp.example.com/mcp" } }
+    skills      = { s3 = { style = { bucket = "shop-skills", prefix = "style/" } }, git = { public = { url = "https://github.com/example/skills", path = "docx" } }, paths = [".agents/skills/xlsx"] }
+    memory      = { messages = 20, existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", strategies = { facts = { strategy_id = "facts-a1b2c3d4e5", namespace = "/facts/{actorId}/", relevance_score = 0.3 } } } }
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    jwt         = { discovery_url = "https://login.example.com/.well-known/openid-configuration", clients = ["web"] }
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.harness[0]
+    values = { id = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5", properties = "{\"HarnessName\":\"shop_prod_support\",\"ExecutionRoleArn\":\"arn:aws:iam::111122223333:role/mocked\",\"SystemPrompt\":[{\"Text\":\"You answer questions about orders.\"}],\"AllowedTools\":[\"todo_write\",\"@docs\"],\"MaxIterations\":75,\"MaxTokens\":4000,\"TimeoutSeconds\":3600,\"EnvironmentVariables\":{\"AGENT_NAME\":\"shop_prod_support\"},\"Tools\":[{\"Type\":\"remote_mcp\",\"Name\":\"docs\",\"Config\":{\"RemoteMcp\":{\"Url\":\"https://mcp.example.com/mcp\",\"OutboundAuth\":{\"None\":{}}}}}],\"Skills\":[{\"S3\":{\"Uri\":\"s3://shop-skills/style/\"}},{\"Git\":{\"Url\":\"https://github.com/example/skills\",\"Path\":\"docx\"}},{\"Path\":\".agents/skills/xlsx\"}],\"Model\":{\"BedrockModelConfig\":{\"ModelId\":\"eu.anthropic.claude-sonnet-5-5\",\"ApiFormat\":\"converse_stream\",\"Temperature\":0.20000000298}},\"Memory\":{\"AgentCoreMemoryConfiguration\":{\"Arn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5\",\"MessagesCount\":20,\"ActorId\":\"default\",\"RetrievalConfig\":{\"/facts/{actorId}/\":{\"StrategyId\":\"facts-a1b2c3d4e5\",\"TopK\":10,\"RelevanceScore\":0.30000001}}}},\"Environment\":{\"AgentCoreRuntimeEnvironment\":{\"AgentRuntimeArn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:runtime/harness_shop_prod_support-f6g7h8i9j0\",\"LifecycleConfiguration\":{\"IdleRuntimeSessionTimeout\":900,\"MaxLifetime\":28800},\"NetworkConfiguration\":{\"NetworkMode\":\"VPC\",\"NetworkModeConfig\":{\"Subnets\":[\"subnet-0a1b2c3d4e5f60002\",\"subnet-0a1b2c3d4e5f60001\"],\"SecurityGroups\":[\"sg-0a1b2c3d4e5f60001\"]}}}},\"AuthorizerConfiguration\":{\"CustomJWTAuthorizer\":{\"DiscoveryUrl\":\"https://login.example.com/.well-known/openid-configuration\",\"AllowedClients\":[\"web\"]}},\"Status\":\"READY\",\"Version\":\"1\"}" }
+  }
+
+  assert {
+    condition     = length(local.same_settings) == 14 && alltrue(values(local.same_settings))
+    error_message = "What AWS adds, the order of subnets and a rounded number are no difference. Got ${jsonencode(local.same_settings)}."
+  }
+}
+
+run "aws_has_other_settings" {
+  command   = apply
+  state_key = "aws_has_other_settings"
+
+  variables {
+    limits      = { max_tokens = 4000 }
+    model       = { id = "eu.anthropic.claude-sonnet-5-5", temperature = 0.2 }
+    mcp_servers = { docs = { url = "https://mcp.example.com/mcp" } }
+    skills      = { s3 = { style = { bucket = "shop-skills", prefix = "style/" } }, git = { public = { url = "https://github.com/example/skills", path = "docx" } }, paths = [".agents/skills/xlsx"] }
+    memory      = { messages = 20, existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", strategies = { facts = { strategy_id = "facts-a1b2c3d4e5", namespace = "/facts/{actorId}/", relevance_score = 0.3 } } } }
+    network     = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] }
+    jwt         = { discovery_url = "https://login.example.com/.well-known/openid-configuration", clients = ["web"] }
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.harness[0]
+    values = { id = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5", properties = "{\"HarnessName\":\"shop_prod_support\",\"ExecutionRoleArn\":\"arn:aws:iam::111122223333:role/old\",\"SystemPrompt\":[{\"Text\":\"Old\"}],\"AllowedTools\":[\"*\"],\"MaxIterations\":1,\"MaxTokens\":1,\"TimeoutSeconds\":1,\"EnvironmentVariables\":{},\"Tools\":[],\"Skills\":[],\"Model\":{\"BedrockModelConfig\":{\"ModelId\":\"eu.anthropic.claude-sonnet-5-5\",\"ApiFormat\":\"converse_stream\",\"Temperature\":0.9}},\"Memory\":{\"AgentCoreMemoryConfiguration\":{\"Arn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5\",\"MessagesCount\":20,\"ActorId\":\"default\",\"RetrievalConfig\":{\"/facts/{actorId}/\":{\"StrategyId\":\"facts-a1b2c3d4e5\",\"TopK\":3,\"RelevanceScore\":0.30000001}}}},\"Environment\":{\"AgentCoreRuntimeEnvironment\":{\"AgentRuntimeArn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:runtime/harness_shop_prod_support-f6g7h8i9j0\",\"LifecycleConfiguration\":{\"IdleRuntimeSessionTimeout\":900,\"MaxLifetime\":28800},\"NetworkConfiguration\":{\"NetworkMode\":\"PUBLIC\"}}},\"AuthorizerConfiguration\":{},\"Status\":\"READY\",\"Version\":\"1\",\"EnvironmentArtifact\":{\"ContainerConfiguration\":{\"ContainerUri\":\"public.ecr.aws/a/b:1\"}}}" }
+  }
+
+  assert {
+    condition     = !anytrue(values(local.same_settings))
+    error_message = "Each difference must be found. Got ${jsonencode(local.same_settings)}."
+  }
+
+  expect_failures = [terraform_data.harness_runtime[0]]
+}
+
+run "aws_turned_memory_on" {
+  command   = apply
+  state_key = "aws_turned_memory_on"
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.harness[0]
+    values = { id = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5", properties = "{\"HarnessName\":\"shop_prod_support\",\"Memory\":{\"ManagedMemoryConfiguration\":{\"Arn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5\"}}}" }
+  }
+
+  assert {
+    condition     = !local.same_settings["Memory"] && local.same_settings["AuthorizerConfiguration"] && local.same_settings["Tools"]
+    error_message = "A memory that nobody asked for must be found, and what is off on both sides is the same."
+  }
+
+  expect_failures = [terraform_data.harness_runtime[0]]
+}
+
+run "a_named_setting_is_not_compared" {
+  command   = apply
+  state_key = "a_named_setting_is_not_compared"
+
+  variables {
+    uncompared_settings = ["ExecutionRoleArn", "SystemPrompt", "AllowedTools", "MaxIterations", "MaxTokens", "TimeoutSeconds", "EnvironmentVariables", "Model", "Memory", "Environment"]
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.harness[0]
+    values = { id = "arn:aws:bedrock-agentcore:us-east-1:111122223333:harness/shop_prod_support-a1b2c3d4e5", properties = "{\"HarnessName\":\"shop_prod_support\",\"Memory\":{\"ManagedMemoryConfiguration\":{\"Arn\":\"arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5\"}}}" }
+  }
+
+  assert {
+    condition     = length(local.other_settings) == 0 && !local.same_settings["Memory"]
+    error_message = "A setting that is named must not stop the plan. Got ${jsonencode(local.other_settings)}."
+  }
+}
+
+run "refuses_an_unknown_uncompared_setting" {
+  command   = plan
+  state_key = "refuses_an_unknown_uncompared_setting"
+
+  variables {
+    uncompared_settings = ["model"]
+  }
+
+  expect_failures = [var.uncompared_settings]
+}
+
+run "tags_of_the_provider" {
+  command   = apply
+  state_key = "tags_of_the_provider"
+
+  variables {
+    endpoints = { live = {} }
+  }
+
+  override_data {
+    target = data.aws_default_tags.current
+    values = { tags = { CostCenter = "42", Name = "wrong" } }
+  }
+
+  assert {
+    condition     = { for tag in local.wanted.Tags : tag.Key => tag.Value } == { Application = "shop", CostCenter = "42", Environment = "prod", Name = "shop-prod-support", ManagedBy = "Terraform" } && contains(jsondecode(aws_cloudcontrolapi_resource.endpoint["live"].desired_state).Tags[*].Key, "CostCenter")
+    error_message = "The Cloud Control API does not add default_tags, so the module must."
+  }
+}
+
+run "runtime_with_several_memories" {
+  command   = apply
+  state_key = "runtime_with_several_memories"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+    memory = {
+      access   = { write = false }
+      existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/33333333-3333-4333-8333-333333333333", strategies = { facts = { strategy_id = "facts-a1b2c3d4e5", namespace = "/facts/{actorId}/" } } }
+    }
+    memories = {
+      team    = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/team-a1b2c3d4e5", write = true, strategies = { rules = { strategy_id = "rules-a1b2c3d4e5", namespace = "/rules/" } } }
+      partner = { arn = "arn:aws:bedrock-agentcore:us-east-1:444455556666:memory/partner-a1b2c3d4e5", actor_ids = ["reports_*"], namespaces = ["/strategies/*/actors/reports_*"], kms_key_arn = "arn:aws:kms:us-east-1:444455556666:key/22222222-2222-4222-8222-222222222222" }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_bedrockagentcore_agent_runtime.this[0].environment_variables["AGENT_MEMORIES"]) == {
+      team    = { id = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/team-a1b2c3d4e5", write = true, strategies = { rules = { strategy_id = "rules-a1b2c3d4e5", namespace = "/rules/" } } }
+      partner = { id = "arn:aws:bedrock-agentcore:us-east-1:444455556666:memory/partner-a1b2c3d4e5", write = false, strategies = {} }
+    } && jsondecode(aws_bedrockagentcore_agent_runtime.this[0].environment_variables["AGENT_MEMORY_STRATEGIES"]) == { facts = { strategy_id = "facts-a1b2c3d4e5", namespace = "/facts/{actorId}/" } }
+    error_message = "The code must get every memory with its strategies."
+  }
+
+  assert {
+    condition     = [for s in local.memory_statements : s.Sid] == ["UseMemory", "UseMemoryPartnerEvents", "UseMemoryPartnerRecords", "UseMemoryPartnerPaths", "UseMemoryTeam"] && jsonencode(local.memory_statements[0].Resource) == jsonencode(["arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5"]) && alltrue([for action in local.memory_statements[0].Action : can(regex(":(Get|List|Retrieve)", action))]) && contains(local.memory_statements[4].Action, "bedrock-agentcore:CreateEvent") && !strcontains(jsonencode(local.memory_statements), "DeleteMemory")
+    error_message = "Each memory has its own rights, and only team may be written. Got ${jsonencode(local.memory_statements)}."
+  }
+
+  assert {
+    condition = jsonencode([for s in slice(local.memory_statements, 1, 4) : [s.Action, s.Condition]]) == jsonencode([
+      [["bedrock-agentcore:GetEvent", "bedrock-agentcore:ListEvents", "bedrock-agentcore:ListSessions"], { StringLike = { "bedrock-agentcore:actorId" = ["reports_*"] } }],
+      [["bedrock-agentcore:GetMemoryRecord", "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:RetrieveMemoryRecords"], { "ForAllValues:StringLike" = { "bedrock-agentcore:namespace" = ["/strategies/*/actors/reports_*"] }, Null = { "bedrock-agentcore:namespace" = "false", "bedrock-agentcore:namespacePath" = "true" } }],
+      [["bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:RetrieveMemoryRecords"], { StringLike = { "bedrock-agentcore:namespacePath" = ["/strategies/*/actors/reports_*"] }, Null = { "bedrock-agentcore:namespace" = "true" } }],
+    ])
+    error_message = "A limited memory gives only its part. Got ${jsonencode(local.memory_statements)}."
+  }
+
+  assert {
+    condition     = jsonencode(one([for s in local.role_statements : s if s.Sid == "UseMemoryKeys"])) == jsonencode({ Sid = "UseMemoryKeys", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = ["arn:aws:kms:us-east-1:111122223333:key/33333333-3333-4333-8333-333333333333", "arn:aws:kms:us-east-1:444455556666:key/22222222-2222-4222-8222-222222222222"], Condition = { StringLike = { "kms:ViaService" = "bedrock-agentcore.*.amazonaws.com" } } })
+    error_message = "The keys may be used only through AgentCore."
+  }
+}
+
+run "runtime_without_more_memories" {
+  command   = apply
+  state_key = "runtime_with_several_memories"
+
+  variables {
+    type          = "runtime"
+    system_prompt = null
+    runtime       = { image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/agent:1.0.0" }
+  }
+
+  assert {
+    condition     = length(local.memory_statements) == 0 && keys(aws_bedrockagentcore_agent_runtime.this[0].environment_variables) == tolist(["AGENT_MODEL_ID", "AGENT_NAME"])
+    error_message = "The rights and the variables must be gone."
+  }
+}
+
+run "harness_with_its_part_of_a_shared_memory" {
+  command   = apply
+  state_key = "harness_with_its_part_of_a_shared_memory"
+
+  variables {
+    memory = { existing = { arn = "arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/shared-a1b2c3d4e5" }, access = { actor_ids = ["support_*"] } }
+  }
+
+  assert {
+    condition = jsonencode([for s in local.memory_statements : [s.Sid, s.Action, try(s.Condition, null)]]) == jsonencode([
+      ["UseMemoryEvents", ["bedrock-agentcore:CreateEvent", "bedrock-agentcore:DeleteEvent", "bedrock-agentcore:GetEvent", "bedrock-agentcore:ListEvents"], { StringLike = { "bedrock-agentcore:actorId" = ["support_*"] } }],
+      ["UseMemoryRecords", ["bedrock-agentcore:RetrieveMemoryRecords"], null],
+    ])
+    error_message = "actor_ids limits the messages alone. Got ${jsonencode(local.memory_statements)}."
+  }
+}
+
+run "memory_shared_in_parts" {
+  command   = apply
+  state_key = "memory_shared_in_parts"
+
+  variables {
+    encryption = "aws_key"
+    memory = { shared_with = {
+      all  = { role_arn = "arn:aws:iam::444455556666:role/all" }
+      part = { role_arn = "arn:aws:iam::777788889999:role/part", write = true, namespaces = ["/facts/*"] }
+    } }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_bedrockagentcore_resource_policy.memory[0].policy).Statement : [s.Sid, s.Principal.AWS]] == [["ReadMemory", ["arn:aws:iam::444455556666:role/all"]], ["Limited0Events", ["arn:aws:iam::777788889999:role/part"]], ["Limited0Records", ["arn:aws:iam::777788889999:role/part"]], ["Limited0Paths", ["arn:aws:iam::777788889999:role/part"]]]
+    error_message = "A limited role gets statements of its own."
+  }
+
+  assert {
+    condition     = jsondecode(aws_bedrockagentcore_resource_policy.memory[0].policy).Statement[2].Action == ["bedrock-agentcore:BatchCreateMemoryRecords", "bedrock-agentcore:GetMemoryRecord", "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:RetrieveMemoryRecords"] && contains(jsondecode(aws_bedrockagentcore_resource_policy.memory[0].policy).Statement[1].Action, "bedrock-agentcore:ListActors") && !strcontains(aws_bedrockagentcore_resource_policy.memory[0].policy, "BatchUpdate")
+    error_message = "With namespaces nobody may move records from another part."
+  }
 }

@@ -5,12 +5,31 @@ locals {
   memory_prompts = local.makes_memory ? var.memory.model != null : false
   memory_role    = !local.memory_prompts ? null : var.memory.role == null ? module.memory_role[0].arn : var.memory.role.arn
 
-  searched = length(local.strategies) == 0 ? null : var.memory.search == null ? keys(local.strategies)[0] : var.memory.search
+  own_strategies = merge([for label, strategy in local.strategies : {
+    for name, namespace in merge(
+      { (label) = local.namespaces[label].records },
+      strategy.type != "episodic" || local.namespaces[label].records == local.namespaces[label].reflections ? {} : { "${label}-lessons" = local.namespaces[label].reflections },
+      ) : name => {
+      strategy_id     = aws_bedrockagentcore_memory_strategy.this[label].memory_strategy_id
+      namespace       = replace(namespace, "{memoryStrategyId}", aws_bedrockagentcore_memory_strategy.this[label].memory_strategy_id)
+      search          = strategy.search
+      top_k           = strategy.top_k
+      relevance_score = strategy.relevance_score
+    }
+  }]...)
 
-  memory_search = var.memory == null ? [] : !local.makes_memory ? [for search in [var.memory.existing.search] : search if search != null] : [for label in [local.searched] : {
-    namespace   = replace(local.namespaces[label].records, "{memoryStrategyId}", aws_bedrockagentcore_memory_strategy.this[label].memory_strategy_id)
-    strategy_id = aws_bedrockagentcore_memory_strategy.this[label].memory_strategy_id
-  } if label != null]
+  known_strategies  = var.memory == null ? {} : local.makes_memory ? local.own_strategies : var.memory.existing.strategies
+  memory_strategies = { for label, strategy in local.known_strategies : label => { strategy_id = strategy.strategy_id, namespace = strategy.namespace } }
+
+  memory_searches = {
+    for namespace, found in { for strategy in values(local.known_strategies) : strategy.namespace => strategy... if strategy.search } : namespace => {
+      for key, value in {
+        StrategyId     = length(distinct(found[*].strategy_id)) == 1 ? found[0].strategy_id : null
+        TopK           = max([for strategy in found : coalesce(strategy.top_k, 10)]...)
+        RelevanceScore = min([for strategy in found : strategy.relevance_score == null ? 0.25 : strategy.relevance_score]...)
+      } : key => value if value != null
+    }
+  }
 
   strategy_types = {
     semantic        = { aws = "SEMANTIC", own = "SEMANTIC_OVERRIDE" }

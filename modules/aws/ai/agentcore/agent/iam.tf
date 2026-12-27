@@ -93,11 +93,6 @@ locals {
       actions   = ["kms:Decrypt"]
       resources = local.guardrail_keys
     }
-    UseMemory = {
-      on        = var.memory != null
-      actions   = ["bedrock-agentcore:CreateEvent", "bedrock-agentcore:DeleteEvent", "bedrock-agentcore:GetEvent", "bedrock-agentcore:ListEvents", "bedrock-agentcore:RetrieveMemoryRecords"]
-      resources = [local.memory_arn]
-    }
     CallGateways = {
       on        = length(local.gateway_arns) > 0
       actions   = ["bedrock-agentcore:InvokeGateway"]
@@ -163,12 +158,13 @@ locals {
 
   decrypt_statements = [
     for sid, use in {
-      DecryptSecrets = { service = "secretsmanager", keys = local.secret_keys }
-      DecryptSkills  = { service = "s3", keys = distinct([for skill in values(local.skills.s3) : skill.kms_key_arn if skill.kms_key_arn != null]) }
+      DecryptSecrets = { service = "secretsmanager", keys = local.secret_keys, actions = ["kms:Decrypt"] }
+      DecryptSkills  = { service = "s3", keys = distinct([for skill in values(local.skills.s3) : skill.kms_key_arn if skill.kms_key_arn != null]), actions = ["kms:Decrypt"] }
+      UseMemoryKeys  = { service = "bedrock-agentcore", keys = local.memory_keys, actions = ["kms:Decrypt", "kms:GenerateDataKey"] }
       } : {
       Sid       = sid
       Effect    = "Allow"
-      Action    = ["kms:Decrypt"]
+      Action    = use.actions
       Resource  = use.keys
       Condition = { StringLike = { "kms:ViaService" = "${use.service}.*.${data.aws_partition.current.dns_suffix}" } }
     } if length(use.keys) > 0
@@ -178,6 +174,7 @@ locals {
     local.base_statements,
     local.metric_statements,
     [for sid, statement in local.possible_statements : { Sid = sid, Effect = "Allow", Action = statement.actions, Resource = statement.resources } if statement.on],
+    local.memory_statements,
     local.decrypt_statements,
   )
 

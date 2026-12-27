@@ -103,6 +103,13 @@ variable "type" {
     ])
     error_message = "With type runtime your code calls the model, so model takes only provider, id, invoke_arns and api_key."
   }
+
+  validation {
+    condition = var.jwt == null || var.type != "harness" ? true : endswith(var.jwt.discovery_url, "/.well-known/openid-configuration") && alltrue([
+      for name, claim in var.jwt.claims : !strcontains(name, "-") && alltrue([for value in concat(claim.value == null ? [] : [claim.value], tolist(claim.any_of)) : !strcontains(value, ":")])
+    ])
+    error_message = "For a harness CloudFormation takes only a jwt.discovery_url that ends with /.well-known/openid-configuration, names of claims without -, and values without a colon. Use type runtime for the others. Got \"${try(var.jwt.discovery_url, "")}\" and ${jsonencode(try(var.jwt.claims, {}))}."
+  }
 }
 
 variable "model" {
@@ -617,9 +624,20 @@ variable "mcp_servers" {
 }
 
 variable "memory" {
-  description = "Memory of conversations. Null is off. {} keeps the messages for 30 days. messages is how many of the last ones a harness gets with each call, null lets AWS choose. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. search is the one strategy that a harness searches. prompts are your own instructions and need model. existing takes a memory that you have. The README has every field."
+  description = "Memory of conversations. Null is off. {} keeps the messages for 30 days. messages is how many of the last ones a harness gets with each call, null lets AWS choose. strategies make long-term memory, by label: type is semantic, summary, user_preference or episodic. A harness searches all of them; search = false leaves one out, top_k and relevance_score set how much it finds. prompts are your own instructions and need model. existing takes a memory that you have, also of another agent. access limits what this agent may do with it, shared_with lets other accounts in. The README has every field."
   type = object({
-    existing       = optional(object({ arn = string, search = optional(object({ namespace = string, strategy_id = string })) }))
+    existing = optional(object({
+      arn         = string
+      kms_key_arn = optional(string)
+      strategies = optional(map(object({
+        strategy_id     = string
+        namespace       = string
+        search          = optional(bool, true)
+        top_k           = optional(number)
+        relevance_score = optional(number)
+      })), {})
+    }))
+    access         = optional(object({ write = optional(bool, true), actor_ids = optional(set(string), []), namespaces = optional(set(string), []) }), {})
     name           = optional(string)
     retention_days = optional(number, 30)
     messages       = optional(number)
@@ -627,22 +645,29 @@ variable "memory" {
       type                 = string
       namespace            = optional(string)
       reflection_namespace = optional(string)
+      search               = optional(bool, true)
+      top_k                = optional(number)
+      relevance_score      = optional(number)
       prompts              = optional(object({ extraction = optional(string), consolidation = string, reflection = optional(string) }))
     })), {})
-    search              = optional(string)
     model               = optional(object({ id = string, invoke_arns = optional(list(string), []) }))
     role                = optional(object({ arn = string }))
     managed_policy_arns = optional(list(string), [])
-    shared_with         = optional(map(object({ role_arn = string, write = optional(bool, false) })), {})
+    shared_with = optional(map(object({
+      role_arn   = string
+      write      = optional(bool, false)
+      actor_ids  = optional(set(string), [])
+      namespaces = optional(set(string), [])
+    })), {})
   })
   default = null
 
   validation {
     condition = try(var.memory.existing, null) == null ? true : (
       can(regex("^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:memory/.+$", var.memory.existing.arn)) && length(var.memory.strategies) + length(var.memory.shared_with) == 0
-      && var.memory.name == null && var.memory.search == null && var.memory.model == null && var.memory.role == null && var.memory.retention_days == 30
+      && var.memory.name == null && var.memory.model == null && var.memory.role == null && var.memory.retention_days == 30
     )
-    error_message = "memory.existing needs the ARN of an AgentCore memory, and no other field of memory: they belong to the module that made it."
+    error_message = "memory.existing needs the ARN of an AgentCore memory, and besides it only messages and access: the other fields of memory belong to the module that made it."
   }
 
   validation {
@@ -696,13 +721,68 @@ variable "memory" {
   }
 
   validation {
-    condition     = var.memory == null ? true : var.memory.search == null ? var.type != "harness" || length(var.memory.strategies) <= 1 : var.type == "harness" && contains(keys(var.memory.strategies), var.memory.search)
-    error_message = "memory.search must name the one strategy that a harness searches, when there is more than one: the Terraform provider can set only one. It is only for a harness. Labels: ${join(", ", keys(try(var.memory.strategies, {})))}."
+    condition = var.memory == null ? true : alltrue([
+      for strategy in concat(values(var.memory.strategies), var.memory.existing == null ? [] : values(var.memory.existing.strategies)) :
+      (var.type == "harness" || (strategy.search && strategy.top_k == null && strategy.relevance_score == null))
+      && (strategy.top_k == null ? true : strategy.top_k >= 1 && strategy.top_k <= 100 && floor(strategy.top_k) == strategy.top_k)
+      && (strategy.relevance_score == null ? true : strategy.relevance_score >= 0 && strategy.relevance_score <= 1)
+    ])
+    error_message = "memory strategies take top_k as a whole number from 1 to 100 and relevance_score from 0 to 1. They and search are only for a harness: the code of a runtime says itself what it searches."
   }
 
   validation {
-    condition     = var.memory == null ? true : var.memory.existing == null ? true : var.memory.existing.search == null ? true : var.type == "harness" && can(regex("^/.*/$", var.memory.existing.search.namespace)) && !strcontains(var.memory.existing.search.namespace, "{memoryStrategyId}") && can(regex("^[a-zA-Z0-9_-]+$", var.memory.existing.search.strategy_id))
-    error_message = "memory.existing.search is only for a harness. namespace starts and ends with /, with the ID of the strategy in place of {memoryStrategyId}, and strategy_id is this ID. Got ${jsonencode(try(var.memory.existing.search, null))}."
+    condition = var.memory == null ? true : var.memory.existing == null ? true : alltrue([
+      for strategy in values(var.memory.existing.strategies) : can(regex("^/.*/$", strategy.namespace)) && !strcontains(strategy.namespace, "{memoryStrategyId}") && can(regex("^[a-zA-Z0-9_-]+$", strategy.strategy_id))
+    ]) && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", coalesce(var.memory.existing.kms_key_arn, "arn:aws:kms:eu-central-1:111122223333:key/a")))
+    error_message = "memory.existing.strategies takes the output memory_strategies of the agent that made the memory: strategy_id, and a namespace that starts and ends with /, with this ID in place of {memoryStrategyId}. kms_key_arn is the ARN of a KMS key. Got ${jsonencode(try(var.memory.existing, null))}."
+  }
+
+  validation {
+    condition     = var.memory == null ? true : var.type == "runtime" || var.memory.access.write
+    error_message = "memory.access.write = false is only for a runtime: a harness saves every message in its memory. To let a harness only read, give it a tool that searches the memory."
+  }
+
+  validation {
+    condition = var.memory == null ? true : alltrue(flatten([for limit in concat([var.memory.access], values(var.memory.shared_with)) : [
+      [for id in limit.actor_ids : can(regex("^[a-zA-Z0-9][a-zA-Z0-9_/:*-]*$", id))],
+      [for namespace in limit.namespaces : can(regex("^/([a-zA-Z0-9_/:*-]*[/*])?$", namespace))],
+    ]]))
+    error_message = "memory.access and memory.shared_with take actor_ids such as support_*, and namespaces that start with / and end with / or *, such as /strategies/*/actors/support_*. AWS replaces no {actorId} there. Got ${jsonencode(try({ access = var.memory.access, shared_with = var.memory.shared_with }, null))}."
+  }
+}
+
+variable "memories" {
+  description = "More memories for the code of a runtime, by label, also of other accounts. The role may read them, and with write = true also write. The code finds them in AGENT_MEMORIES. strategies is the output memory_strategies of the agent that made the memory. actor_ids and namespaces limit the rights. kms_key_arn is the key of the memory, only if a call asks for it. AWS lets a harness have only one memory, see the README."
+  type = map(object({
+    arn         = string
+    write       = optional(bool, false)
+    strategies  = optional(map(object({ strategy_id = string, namespace = string })), {})
+    actor_ids   = optional(set(string), [])
+    namespaces  = optional(set(string), [])
+    kms_key_arn = optional(string)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.memories) == 0 || var.type == "runtime"
+    error_message = "memories is only for type runtime: AWS lets a harness have one memory. Give a harness a tool that searches the others, see the README."
+  }
+
+  validation {
+    condition = alltrue([
+      for label, memory in var.memories : can(regex("^[a-z][a-z0-9]{0,31}$", label)) && can(regex("^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:memory/.+$", memory.arn))
+      && can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", coalesce(memory.kms_key_arn, "arn:aws:kms:eu-central-1:111122223333:key/a")))
+    ])
+    error_message = "memories labels take 1 to 32 lowercase letters and digits, arn is the ARN of an AgentCore memory, and kms_key_arn the ARN of a KMS key. Got ${jsonencode({ for label, memory in var.memories : label => memory.arn })}."
+  }
+
+  validation {
+    condition = alltrue(flatten([for memory in values(var.memories) : [
+      [for id in memory.actor_ids : can(regex("^[a-zA-Z0-9][a-zA-Z0-9_/:*-]*$", id))],
+      [for namespace in memory.namespaces : can(regex("^/([a-zA-Z0-9_/:*-]*[/*])?$", namespace))],
+    ]]))
+    error_message = "memories[*].actor_ids are IDs such as reports_*, and namespaces start with / and end with / or *, such as /strategies/*/actors/reports_*. AWS replaces no {actorId} there. Got ${jsonencode({ for label, memory in var.memories : label => { actor_ids = memory.actor_ids, namespaces = memory.namespaces } })}."
   }
 }
 
@@ -1013,5 +1093,22 @@ variable "alarms" {
   validation {
     condition     = length(setsubtract(concat(tolist(var.alarms.disabled), keys(var.alarms.thresholds)), keys(local.metric_alarms))) == 0
     error_message = "alarms has unknown keys: ${join(", ", setsubtract(concat(tolist(var.alarms.disabled), keys(var.alarms.thresholds)), keys(local.metric_alarms)))}. Allowed: ${join(", ", keys(local.metric_alarms))}."
+  }
+}
+
+variable "uncompared_settings" {
+  description = "Settings of a harness that the module does not compare with AWS, by their name in AWS, such as Model. Only when AWS writes a value in another way than the code, and the plan stops although nothing is wrong."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(setsubtract(var.uncompared_settings, ["ExecutionRoleArn", "SystemPrompt", "AllowedTools", "MaxIterations", "MaxTokens", "TimeoutSeconds", "EnvironmentVariables", "EnvironmentArtifact", "Tools", "Skills", "Model", "Memory", "Environment", "AuthorizerConfiguration"])) == 0
+    error_message = "uncompared_settings takes ExecutionRoleArn, SystemPrompt, AllowedTools, MaxIterations, MaxTokens, TimeoutSeconds, EnvironmentVariables, EnvironmentArtifact, Tools, Skills, Model, Memory, Environment and AuthorizerConfiguration. Got ${jsonencode(var.uncompared_settings)}."
+  }
+
+  validation {
+    condition     = length(var.uncompared_settings) == 0 || var.type == "harness"
+    error_message = "uncompared_settings is only for type harness."
   }
 }
