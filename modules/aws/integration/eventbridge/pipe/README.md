@@ -240,7 +240,7 @@ Off by default. All fire above 0 in 5 minutes, or above your number in `threshol
 | `timeout` | `ExecutionTimeout` | Longer than 5 minutes |
 
 - Also watch the age of the oldest message in the source. It shows a pipe that AWS stopped.
-- The namespace `AWS/EventBridge/Pipes` is not in the AWS guide. It is from the metric list of Grafana, and not confirmed.
+- The namespace is `AWS/EventBridge/Pipes`, with `PipeName`. The guide does not name it, a [test of AWS](https://github.com/aws/aws-emulator-evaluation-suite/blob/main/behavioral/cloudwatch__pipes__sqs/check_target_stage_failed_publishes_for_the_failing_pipe_and_zero_for_its_twin.py) against the real service does.
 
 ## Requirements & Providers
 

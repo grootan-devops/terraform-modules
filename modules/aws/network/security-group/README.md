@@ -23,7 +23,7 @@ One security group of a VPC, with its inbound and outbound rules. With only the 
 
 | Output | Goes to |
 | --- | --- |
-| `id` | 39 inputs of other modules, such as `ai/agentcore/agent` `network.security_group_ids`, `analytics/glue` `connections[*].network.security_group_ids`, `analytics/opensearch/domain` `security_group_ids`, `analytics/opensearch/ingestion` `network.security_group_ids`, `analytics/redshift` `security_group_ids`, `compute/batch` `compute_environments[*].security_group_ids`, `compute/ec2` `security_group_ids`, `compute/ecs` `network.security_group_ids`. All are in `catalog.json` |
+| `id` | 40 inputs of other modules, such as `ai/agentcore/agent` `network.security_group_ids`, `analytics/glue` `connections[*].network.security_group_ids`, `analytics/opensearch/domain` `security_group_ids`, `analytics/opensearch/ingestion` `network.security_group_ids`, `analytics/redshift` `security_group_ids`, `compute/batch` `compute_environments[*].security_group_ids`, `compute/ec2` `security_group_ids`, `compute/ecs` `network.security_group_ids`. All are in `catalog.json` |
 
 ## Values by environment
 

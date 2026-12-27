@@ -430,8 +430,9 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 | `evictions` | `Evictions` | More keys removed in one minute, for 15 minutes | Only with a threshold |
 | `connections` | `CurrConnections` | More clients on one node for 15 minutes. AWS allows 65000 | Only with a threshold |
 
-- **Check once after the apply that `memory` leaves the state "Insufficient data".** AWS documents the metrics, but shows their dimensions only in an old example. The alarms use
-  a query on `ClusterName`, which is in that example. For `global_lag` AWS names no dimension at all, so it is **not confirmed** that this alarm gets data.
+- The alarms are queries on `ClusterName`, so they find new nodes by themselves.
+- **`global_lag` looks at all multi-Region clusters of this account and Region.** AWS [documents the metric](https://docs.aws.amazon.com/memorydb/latest/devguide/multi-Region.monitoring.html), but not its dimensions, and a
+  wrong name would keep the alarm silent. With several such clusters turn it on in one call only, and use `disabled` in the others.
 - The thresholds of `memory`, `replica_lag` and `global_lag` are our choice, the others follow the AWS docs.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 
@@ -448,7 +449,7 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
   off, each plan shows a change of `sns_topic_arn`.
 - MemoryDB sends no failover events to EventBridge, [only calls](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-memorydb.html).
 - `alerts` also come when Terraform makes the change. They do not see changes of the multi-Region cluster.
-- AWS shows the CloudTrail fields for clusters and users. For the access list the field `aCLName` comes from the call `CreateCluster`; that `UpdateACL` has the same is not confirmed.
+- AWS shows the CloudTrail fields for clusters and users. For the access list the field is `aCLName`: AWS shows it for `CreateCluster`, and [`UpdateACL`](https://docs.aws.amazon.com/memorydb/latest/APIReference/API_UpdateACL.html) has the same parameter `ACLName`.
 
 ### Sandbox test
 

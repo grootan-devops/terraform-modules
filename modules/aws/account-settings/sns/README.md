@@ -199,7 +199,8 @@ Off by default. The names are `<application>-<environment>-<name>-sns-sms-<key>`
 | `spend` | 80 percent of `monthly_spend_limit` | SMS of this month cost that many US dollars or more |
 | `success_rate` | None, set a threshold from 0 to 1, such as `0.9` | A smaller share of the SMS arrives |
 
-Both use the metric without a dimension. The AWS pages differ about that for `SMSSuccessRate` (not confirmed).
+`spend` uses the metric without a dimension. AWS pages differ about the dimensions of `SMSSuccessRate`, so `success_rate` is a Metrics Insights query over the whole account and
+Region that names none. AWS allows 200 alarms with such a query in a Region.
 
 ## Requirements & Providers
 

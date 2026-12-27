@@ -12,7 +12,7 @@ From raw data to reports and search. [`pipeline`](pipeline/README.md) connects t
 | [`lake-formation`](lake-formation/README.md) | Lake Formation | Who may see which table, column or row of a data lake, by name or by tag, also for other accounts |
 | [`redshift`](redshift/README.md) | Redshift | A data warehouse for reports, serverless or with nodes that you choose |
 | [`opensearch/domain`](opensearch/domain/README.md) | OpenSearch Service | Search, logs and vectors on servers that you choose, with dashboards. **Has a fixed price per hour** |
-| [`opensearch/serverless`](opensearch/serverless/README.md) | OpenSearch Serverless | Search, logs and vectors without servers. No compute cost without load |
+| [`opensearch/serverless`](opensearch/serverless/README.md) | OpenSearch Serverless | Search, logs and vectors without servers, with the index for a knowledge base. No compute cost without load |
 | [`opensearch/ingestion`](opensearch/ingestion/README.md) | OpenSearch Ingestion | Collects, changes and loads records into OpenSearch and S3. **Has a price by the hour, also without records** |
 
 ## Which one

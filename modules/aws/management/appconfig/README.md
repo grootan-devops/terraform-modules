@@ -289,6 +289,7 @@ Off by default. Each entry sends its events to one SNS topic. `environments` lim
 
 AppConfig sends events only with an extension of AWS, which the module attaches to the application. The topic must allow
 `events.amazonaws.com`, and so must its key. The complete example shows both.
+The rule for `rolled_back` takes the name `On Deployment Rollback` from the [list of AWS](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-appconfig.html), and also `On Deployment Rolled Back`, because the extension calls it so.
 
 ## Requirements & Providers
 
@@ -380,7 +381,6 @@ on request), 1 MB for a file in S3 (another page of AWS says 2 MB), 5 alarms for
 
 - That a rollback still works after Terraform deleted the old version. Apps get the old content back, as a user reports in the
   [provider issue 20273](https://github.com/hashicorp/terraform-provider-aws/issues/20273), but AWS does not say it. Your code in Git always has the old content.
-- The exact text `OnDeploymentRolledBack` in events. AWS shows only `OnDeploymentStart` and `OnDeploymentComplete`.
 - That AppConfig sends the account ID when it calls a `validator_function`. If not, the check fails with an access error.
 - That AWS gives an SSM parameter ARN back unchanged as the address of a profile. If not, each plan replaces the profile.
 

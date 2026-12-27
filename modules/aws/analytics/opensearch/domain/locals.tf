@@ -28,7 +28,7 @@ locals {
 
   coordinators_on = try(var.coordinator_nodes.enabled, false)
 
-  node_count = local.data_count + try(var.master_nodes.count, 0) + (local.coordinators_on ? var.coordinator_nodes.count : 0) + try(var.warm_nodes.count, 0)
+  node_count = local.data_count + try(var.master_nodes.count, 0) + try(var.warm_nodes.count, 0)
 
   log_types = {
     errors        = "ES_APPLICATION_LOGS"

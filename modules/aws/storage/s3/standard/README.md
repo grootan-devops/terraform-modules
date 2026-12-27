@@ -37,10 +37,10 @@ key and reachable only by HTTPS. Old versions of files stay for 30 days.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 24 inputs of other modules, such as `account-settings/s3` `storage_lens[*].export.bucket.arn`, `ai/knowledge-base` `data_sources[*].connector.certificate.bucket_arn`, `ai/knowledge-base` `data_sources[*].s3.bucket_arn`, `ai/knowledge-base` `data_sources[*].transformation.bucket_arn`, `ai/knowledge-base` `image_storage.bucket_arn`, `analytics/athena` `access.buckets[*].arn`, `analytics/firehose` `bucket.arn`, `analytics/glue` `jobs[*].access.read_s3`. All are in `catalog.json` |
+| `arn` | 25 inputs of other modules, such as `account-settings/s3` `storage_lens[*].export.bucket.arn`, `ai/knowledge-base` `data_sources[*].connector.certificate.bucket_arn`, `ai/knowledge-base` `data_sources[*].s3.bucket_arn`, `ai/knowledge-base` `data_sources[*].transformation.bucket_arn`, `ai/knowledge-base` `image_storage.bucket_arn`, `analytics/athena` `access.buckets[*].arn`, `analytics/firehose` `bucket.arn`, `analytics/glue` `jobs[*].access.read_s3`. All are in `catalog.json` |
 | `bucket_regional_domain_name` | `network/cloudfront` `origins[*].domain_name` |
 | `id` | `account-settings/ssm` `session_manager.output.bucket_name`, `security/ssm/node-management` `maintenance_windows[*].tasks[*].output.bucket_name`, `security/ssm/patching` `patching.output.bucket_name` |
-| `name` | 12 inputs of other modules, such as `analytics/opensearch/domain` `packages[*].bucket`, `analytics/pipeline` `triggers[*].s3.bucket`, `compute/batch` `events[*].pattern`, `compute/lambda` `code.s3.bucket`, `database/dynamodb` `import_from_s3.bucket`, `network/arc` `region_switch_plans[*].report.bucket_name`, `network/load-balancer` `trust_stores[*].bucket`, `observability/cloudwatch/website-monitoring` `artifact_bucket`. All are in `catalog.json` |
+| `name` | 14 inputs of other modules, such as `analytics/opensearch/domain` `packages[*].bucket`, `analytics/pipeline` `triggers[*].s3.bucket`, `compute/batch` `events[*].pattern`, `compute/lambda` `code.s3.bucket`, `database/dynamodb` `import_from_s3.bucket`, `network/arc` `region_switch_plans[*].report.bucket_name`, `network/load-balancer` `trust_stores[*].bucket`, `observability/cloudwatch/website-monitoring` `artifact_bucket`. All are in `catalog.json` |
 | `reader_policy_json` | `ai/agentcore/agent` `inline_policies`, `compute/lambda-microvm` `execution_role.inline_policies`, `security/iam/group` `inline_policies[*].json`, `security/iam/user` `inline_policies[*].json` |
 | `ready` | 24 inputs of other modules, such as `account-settings/bedrock` `invocation_logs.large_data_bucket.name`, `account-settings/bedrock` `invocation_logs.s3_bucket.name`, `account-settings/sns` `usage_report_bucket_name`, `analytics/athena` `results.bucket_arn`, `compute/lambda-microvm` `code.bucket`, `compute/lambda-web` `revisions[*].code.bucket`, `network/cloudfront` `logs.bucket.arn`, `network/global-accelerator` `flow_logs.s3_bucket`. All are in `catalog.json` |
 | `replication_role_arn` | `storage/s3/standard` `replication_sources[*].role_arn` |
@@ -54,7 +54,7 @@ key and reachable only by HTTPS. Old versions of files stay for 30 days.
 | `retention.delete_old_versions_after_days` | `7` | `30` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-Public access stays blocked, and versions stay on, in every environment. In prod add `backup`, and `replication` when the data must survive a lost Region.
+Public access stays blocked, and versions stay on, in every environment. Add `backup` for data that you cannot make again, in every environment: it is the only way back to any second. The days are `keep_days` of the plan, fewer in dev. In prod add `replication` when the data must survive a lost Region.
 
 ## Architecture & Managed Resources
 
@@ -573,7 +573,7 @@ The scanner `trivy` reports four rules that are a choice of the caller here, so 
 | Secrets | None. |
 | Logs | Off. `access_logs`: a log group with 3 days and the key of the bucket, or a log bucket. |
 | Alarms and alerts | Off. See [Alarms and alerts](#alarms-and-alerts). |
-| Backup | Versions are on, old ones stay 30 days. `backup` adds the bucket to your AWS Backup plan, off by default. |
+| Backup | Versions are on, old ones stay 30 days. `backup` adds the bucket to your AWS Backup plan, and then you can go back to any second (point-in-time recovery). Off by default, because it needs a plan of yours. [How to restore](../../backup/README.md#restore) |
 | Deletion protection | AWS has no setting. S3 refuses to delete a bucket with files, and `force_destroy` is `false`. `object_lock` protects files. |
 | High availability | Regional: AWS keeps files in at least three zones. A copy in another Region is a choice: `replication`. |
 | Cost | Bucket key and clean-up are on. Everything that costs extra is off. |

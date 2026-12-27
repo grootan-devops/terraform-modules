@@ -41,14 +41,15 @@ locals {
   alarms = {
     for key, alarm in local.alarm_metrics : key => {
       description         = alarm.description
-      namespace           = "AWS/SNS"
-      metric_name         = alarm.metric_name
-      statistic           = alarm.statistic
+      namespace           = key == "spend" ? "AWS/SNS" : null
+      metric_name         = key == "spend" ? alarm.metric_name : null
+      statistic           = key == "spend" ? alarm.statistic : null
       comparison_operator = alarm.comparison_operator
       threshold           = local.thresholds[key]
-      period              = 300
+      period              = key == "spend" ? 300 : null
       evaluation_periods  = 1
       treat_missing_data  = "notBreaching"
+      metric_queries      = { for id in ["all"] : id => { expression = "SELECT AVG(${alarm.metric_name}) FROM \"AWS/SNS\"", label = alarm.metric_name, period = 300, return_data = true } if key == "success_rate" }
     } if var.alarms.create && !contains(var.alarms.disabled, key) && contains(keys(local.thresholds), key)
   }
 }

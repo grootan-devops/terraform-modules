@@ -37,8 +37,8 @@ defaults. Add `namespaces` and `tables`.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | `analytics/athena` `access.table_buckets[*].arn`, `analytics/firehose` `destination.iceberg.table_bucket_arn`, `analytics/glue` `jobs[*].access.table_buckets[*].arn`, `analytics/pipeline` `query.access.table_buckets[*].arn`, `analytics/redshift` `data_access.table_buckets[*].arn`, `storage/s3/table` `existing_table_bucket.arn`, `storage/s3/table` `replication.destinations[*].table_bucket_arn` |
-| `name` | `analytics/pipeline` `stages[*].steps[*].athena.catalog` |
+| `arn` | `analytics/athena` `access.table_buckets[*].arn`, `analytics/firehose` `destination.iceberg.table_bucket_arn`, `analytics/glue` `jobs[*].access.table_buckets[*].arn`, `analytics/glue` `zero_etl[*].table_bucket.arn`, `analytics/pipeline` `query.access.table_buckets[*].arn`, `analytics/redshift` `data_access.table_buckets[*].arn`, `storage/s3/table` `existing_table_bucket.arn`, `storage/s3/table` `replication.destinations[*].table_bucket_arn` |
+| `name` | `account-settings/data-catalog` `zero_etl[*].table_buckets`, `analytics/pipeline` `stages[*].steps[*].athena.catalog` |
 | `replication_role_arn` | `storage/s3/table` `replication_sources[*].role_arn` |
 | `writer_policy_json` | `compute/batch` `job_definitions[*].inline_policies` |
 

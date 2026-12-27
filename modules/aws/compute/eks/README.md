@@ -319,7 +319,7 @@ In a new account make this role first: `aws iam create-service-linked-role --aws
 | `waiting_pods` | Pods without room for 5 minutes | Look at `max_size` and the autoscaler |
 | `database_size` | 75 percent of the limit | Delete old objects |
 
-The metrics are free. That their dimension is `ClusterName` is not confirmed without a run in AWS.
+The metrics are free.
 
 ### Alerts
 

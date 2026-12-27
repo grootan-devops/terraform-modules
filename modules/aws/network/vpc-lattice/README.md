@@ -435,10 +435,10 @@ All off by default. `alarms = { create = true, sns_topic_arn = ... }` makes the 
 
 | Alarm | Watches | Default threshold |
 | --- | --- | --- |
-| `<service>_error_rate` | Percent of answers with a 5xx status in a minute, 3 of 5 | 5 |
+| `<service>_server_errors` | Answers with a 5xx status in 5 minutes | 5 |
 | `<service>_rate_limited` | Requests that Lattice refused with 429, in 5 minutes | 1 |
 | `<service>_request_timeouts` | Requests without an answer in time, in 5 minutes, 2 of 3 | None: set one |
-| `<service>_latency_p99` | Milliseconds of the slowest 1 percent, 5 minutes, 3 times in a row | None: set one |
+| `<service>_latency` | Average milliseconds of a request in 5 minutes, 3 times in a row | None: set one |
 | `<service>_denied_requests` | Requests that a policy denied with 403, in 5 minutes, 2 of 3 | None: set one |
 | `<service>_request_count` | Requests in one hour, for the cost | None: set one |
 | `<service>_<group>_target_connection_errors` | Failed connections to the targets, in 5 minutes, 2 of 3 | None: set one |
@@ -452,13 +452,14 @@ All off by default. `alarms = { create = true, sns_topic_arn = ... }` makes the 
 | `<vpc>_vpc_active_flows` | Most open connections from one VPC to resources in 5 minutes, 3 times in a row | None: set one |
 | `<vpc>_vpc_bytes_processed` | Bytes between one VPC and resources in one hour, for the cost | None: set one |
 
-- **A key in `thresholds` without a label counts for everything:** `latency_p99 = 500` for every service.
-  `prices_latency_p99 = 2000` counts for the service `prices` only, and wins. `disabled` takes the same keys, and wins over
+- **A key in `thresholds` without a label counts for everything:** `latency = 500` for every service.
+  `prices_latency = 2000` counts for the service `prices` only, and wins. `disabled` takes the same keys, and wins over
   `thresholds`.
 - Target groups of type `LAMBDA` have no alarms. With `TLS_PASSTHROUGH` only the `target_` alarms have data.
 - Lattice has no metric for a network itself. AWS sends the metrics of a gateway only to the account that owns it.
-- AWS documents the dimensions `Service` and `TargetGroup`, but not whether their value is the ID or the name. The module uses
-  the ID. **Send a few requests after the first apply and check that the alarms have data.**
+- Lattice writes the metrics of services and target groups [for each zone](https://docs.aws.amazon.com/vpc-lattice/latest/ug/monitoring-cloudwatch.html), under the ID, as an
+  [example of AWS](https://github.com/aws-samples/serverless-patterns/blob/main/ecs-vpc-lattice/typescript/cdk/lib/ecs-vpc-lattice-stack.ts) shows. So these alarms are Metrics Insights queries over all zones. Such a query has
+  no percentiles and takes one metric, so there is no alarm for a percentage or for p99. **AWS allows 200 alarms with a query in a Region**, for all modules together.
 
 ### Cost
 

@@ -132,9 +132,7 @@ access for CloudWatch once in the console: then AWS also makes the role it needs
 - The key must be in the account and Region that get the copy, let `logs.<region>.amazonaws.com` use it, and have the tag `LogsManaged = true`.
 - `log_group_name` can use `${source.accountId}`, `${source.region}`, `${source.logGroup}` and `${source.org.id}`. In Terraform write them with
   two dollar signs. Without it, groups with the same name in two accounts become one.
-- **Masked data arrives unmasked.** AWS copies the original line, also when `data_protection` hides a part of it at the source, and provider
-  6.75.0 cannot change this. Leave such log groups out, with `log_groups = "LogGroupName NOT LIKE '/orders/%'"`. A `DATA_PROTECTION_POLICY` of
-  `account-settings/cloudwatch` in the account that gets the copies may mask them again, but AWS does not confirm it.
+- **Masked data arrives unmasked**, see [Private data in the copies](#private-data-in-the-copies).
 - **Set an end date for the copies yourself.** AWS makes their log groups, this module cannot set one, and by default a log group keeps logs for ever.
   Run this in the account that gets the copies, once for each Region, with at least 30 days:
 
@@ -143,6 +141,18 @@ aws logs put-account-policy --policy-name central --policy-type RETENTION_POLICY
   --policy-document '{"retentionInDays": 90, "enforcementMode": "RETROACTIVE"}' \
   --selection-criteria 'LogGroupNamePrefix="/central/"'
 ```
+
+#### Private data in the copies
+
+`data_protection` of a log group hides private data only when somebody reads it. `central_logs` copies the original line, so `***` at the source is readable text in the central account.
+AWS can keep the mask on the copies, but provider 6.75.0 has no input for it. **Until then:**
+
+1. Best: write no private data into logs.
+2. **Set the same mask in the account that gets the copies**, in every Region that gets some. Use `log_policies` of [`account-settings/cloudwatch`](../../../account-settings/cloudwatch/README.md) with
+   `DATA_PROTECTION_POLICY` and the same data identifiers, before you turn on `central_logs`: a mask hides only lines that arrive after it. It also counts for log groups that AWS makes
+   later. **Try it with one test line first:** AWS does not say that it also masks copied lines.
+3. Give `logs:Unmask` to nobody there, and let only a few people read these logs.
+4. Leave log groups with private data out: `log_groups = "LogGroupName NOT LIKE '/orders/%'"`.
 
 ### Accounts and Regions
 

@@ -51,6 +51,133 @@ README, and [`security/kms`](security/kms/README.md).
 | **[AI](ai/README.md)** | [`ai/bedrock`](ai/bedrock), [`ai/knowledge-base`](ai/knowledge-base), [`ai/agentcore/gateway`](ai/agentcore/gateway), [`ai/agentcore/agent`](ai/agentcore/agent) |
 | **[Management](management/README.md)** | [`management/appconfig`](management/appconfig), [`management/resource-explorer`](management/resource-explorer), [`management/resource-group`](management/resource-group), [`management/license-manager`](management/license-manager) |
 
+## What only Cloud Control and awscc have
+
+The provider `hashicorp/aws` is written by hand, so new settings of AWS come later. The provider `hashicorp/awscc` is made from the schemas of AWS and has them at once. **We do not use `awscc`.** Where one
+of these is worth it, a module uses `aws_cloudcontrolapi_resource`: it is part of `hashicorp/aws`, reads the same schemas, and needs no second provider.
+
+Compared on 2026-12-27: `hashicorp/aws` 6.75.0, the newest release, with the schemas of AWS in `us-east-1`. Look again after each new release.
+
+### Built in already, with Cloud Control
+
+| Module | What | Type |
+| --- | --- | --- |
+| `account-settings/ecr` | Signing of images | `AWS::ECR::SigningConfiguration` |
+| `ai/agentcore/agent` | A harness and its endpoints | `AWS::BedrockAgentCore::Harness`, `HarnessEndpoint` |
+| `ai/agentcore/gateway` | Rate limits | `AWS::BedrockAgentCore::GatewayRateLimit` |
+| `ai/knowledge-base` | Policy for other accounts | `AWS::Bedrock::KnowledgeBasePolicy` |
+| `analytics/athena` | Reserved capacity | `AWS::Athena::CapacityReservation` |
+| `analytics/glue` | Zero-ETL integrations | `AWS::Glue::Integration` |
+| `analytics/opensearch/serverless` | Indexes inside a collection, also with vectors for a knowledge base | `AWS::OpenSearchServerless::CollectionIndex` |
+| `compute/ec2` | Times when AWS may do maintenance | `AWS::EC2::InstanceEventWindow` |
+| `database/keyspaces` | User-defined types | `AWS::Cassandra::Type` |
+| `integration/api-gateway/rest` | Keys of a usage plan | `AWS::ApiGateway::UsagePlanKey` |
+| `integration/eventbridge/event-bus` | Subscribers, event sources and the policy | `AWS::EventsV2::Subscriber`, `EventSource`, `ResourcePolicy` |
+| `integration/ses/receiving` | Address lists | `AWS::SES::MailManagerAddressList` |
+| `integration/ses/sending` | Email templates | `AWS::SES::Template` |
+| `network/route53/zone` | Protection of single records, health checks of private addresses | `AWS::Route53::RecordSetProtection`, `HealthCheckSource`, `HealthCheck` |
+| `observability/cloudwatch/alarm` | Alarms on a search in logs | `AWS::CloudWatch::LogAlarm` |
+| `observability/cloudwatch/log-group` | Searches in logs at fixed times | `AWS::Logs::ScheduledQuery` |
+| `security/acm` | ACME endpoints, their domains and clients | `AWS::CertificateManager::AcmeEndpoint`, `AcmeDomainValidation`, `AcmeExternalAccountBinding` |
+| `security/guardduty` | Lists of trusted and dangerous addresses with domain names | `AWS::GuardDuty::TrustedEntitySet`, `ThreatEntitySet` |
+| `security/inspector` | CIS scans of servers | `AWS::InspectorV2::CisScanConfiguration` |
+| `security/security-hub` | The hub itself | `AWS::SecurityHub::HubV2` |
+| `security/ssm/parameter-store` | Parameters | `AWS::SSM::Parameter` |
+| `security/verified-permissions` | The policy store | `AWS::VerifiedPermissions::PolicyStore` |
+| `storage/backup` | Legal hold: backups that nobody may delete | `AWS::Backup::LegalHold` |
+
+### Possible, not built in yet
+
+These are resources of their own that the provider does not have, so a module can add them without a change to the others. All 44 types can be made, read and deleted through Cloud Control:
+
+| Module | What | Type |
+| --- | --- | --- |
+| `account-settings/s3` | Groups of files for Storage Lens | `AWS::S3::StorageLensGroup` |
+| `ai/agentcore/agent` | Test data for evaluations, own servers for a runtime, bundles of settings | `AWS::BedrockAgentCore::Dataset`, `CapacityProvider`, `ConfigurationBundle` |
+| `ai/bedrock` | Checks of answers against written rules, a router that picks the model | `AWS::Bedrock::AutomatedReasoningPolicy`, `IntelligentPromptRouter` |
+| `analytics/athena` | System tables with the history of queries | `AWS::Athena::SystemTables` |
+| `analytics/glue` | Limits for each team, own patterns for private data | `AWS::Glue::UsageProfile`, `CustomEntityType` |
+| `analytics/kinesis` | Queues and channels | `AWS::Kinesis::Queue`, `Channel` |
+| `analytics/opensearch/domain` | A copy of a domain in another Region | `AWS::OpenSearchService::ReplicationPeer` |
+| `compute/batch` | Licenses that jobs share, quotas for each team | `AWS::Batch::ConsumableResource`, `QuotaShare` |
+| `compute/ec2` | A health check of the app on a server | `AWS::EC2::ApplicationStatusCheck` |
+| `compute/ecs` | Gateways of ECS | `AWS::ECS::Gateway`, `GatewayClusterAssociations` |
+| `compute/eks` | A new certificate authority of a cluster | `AWS::EKS::CertificateAuthority` |
+| `compute/lambda` | An own runtime from an image | `AWS::Lambda::Runtime`, `RuntimeVersion`, `RuntimeAlias` |
+| `integration/api-gateway/rest`, `integration/api-gateway/http` | A portal for developers | `AWS::APIPortal::Portal`, `Product` |
+| `integration/ses/receiving` | Scanners of partners | `AWS::SES::MailManagerAddonInstance` |
+| `integration/ses/sending` | Signed mail with S/MIME | `AWS::SES::EmailIdentityCertificate` |
+| `management/appconfig` | Experiments | `AWS::AppConfig::ExperimentDefinition` |
+| `management/license-manager` | Reports | `AWS::LicenseManager::ReportGenerator` |
+| `management/resource-group` | Tags that follow the group | `AWS::ResourceGroups::TagSyncTask` |
+| `network/ipam` | Prefix lists that follow the address plan | `AWS::EC2::IPAMPrefixListResolver`, `IPAMPrefixListResolverTarget` |
+| `observability/resilience-hub` | Own test templates, weights of the score | `AWS::ResilienceHubV2::TestTemplate`, `ScoringConfiguration` |
+| `security/cloudtrail` | Events from other tools, dashboards | `AWS::CloudTrail::Channel`, `Dashboard` |
+| `security/cognito` | A copy of the users in another Region, terms of use, sessions | `AWS::Cognito::UserPoolReplica`, `Terms`, `UserPoolSessionConfigurationAttachment` |
+| `security/config` | Saved searches | `AWS::Config::StoredQuery` |
+| `security/ssm/node-management` | Servers in other clouds | `AWS::SSM::CloudConnector` |
+| `security/verified-permissions` | A name for a policy store | `AWS::VerifiedPermissions::PolicyStoreAlias` |
+| `storage/backup` | Older backups in cheaper storage, read access to an S3 backup, approval by several people | `AWS::Backup::TieringConfiguration`, `BackupAccessPoint`, `AWS::MPA::ApprovalTeam` |
+| `storage/s3/table` | Storage Lens for tables | `AWS::S3Tables::StorageLens` |
+
+Left out: types that the module covers in another way, old ones, and single actions such as a snapshot. Also `AWS::Macie::AllowList`, because no job can use such a list yet, and `AWS::SecurityHub::SecurityControl`,
+which belongs to the older Security Hub CSPM that `security/security-hub` does not turn on, and `AWS::RDS::Deployment`
+for blue/green updates, because it cannot switch over. The READMEs of `database/rds/instance` and `database/rds/aurora` have the steps by hand.
+
+These are settings of a resource that the module makes with `hashicorp/aws`. Two resources cannot own the same thing, so the **whole resource** would have to move to Cloud Control. For most of them it is better to wait.
+**Be careful with databases:** Cloud Control sends only the changed fields, and AWS cannot read a setting such as the key of `database/dsql` back. A later change could lose it, so that module stays on `hashicorp/aws`:
+
+| Module | What is missing | Type and setting |
+| --- | --- | --- |
+| `account-settings/ecr` | Copies also delete images | `ReplicationConfiguration: DeleteReplication` |
+| `ai/agentcore/agent` | Hooks of a harness, own namespace variables of a memory, hooks and processor of a runtime | `Harness: Hooks`, `Memory: NamespaceKeys`, `Runtime: HooksConfiguration, CpuConfigurations` |
+| `ai/agentcore/gateway` | WAF in front of the gateway, private certificates of a target | `Gateway: WafConfiguration`, `GatewayTarget: CertificateConfigurations` |
+| `ai/bedrock` | Automated Reasoning in a guardrail | `Guardrail: AutomatedReasoningPolicyConfig` |
+| `analytics/athena` | Type of the connection of a federated catalog | `DataCatalog: ConnectionType` |
+| `analytics/kinesis` | How records are spread over the shards | `Stream: RecordDistributionStrategy` |
+| `analytics/opensearch/domain` | Engine mode, pause of snapshots, accepted warnings | `Domain: EngineMode, AutomatedSnapshotPauseOptions, AcceptedWarnings` |
+| `analytics/opensearch/ingestion` | Sources inside a VPC | `Pipeline: VpcAttachmentOptions` |
+| `analytics/opensearch/serverless` | Deletion protection | `Collection: DeletionProtection` |
+| `analytics/redshift` | Serverless: last snapshot, copies in another Region, restore | `Namespace: FinalSnapshotName, SnapshotCopyConfigurations`, `Workgroup: SnapshotArn` |
+| `compute/batch` | ECS Managed Instances, access entries of EKS | `ComputeEnvironment: ManagedInstancesProvider, AccessEntry` |
+| `compute/ec2` | Deletion protection of a group, what to do with servers in a broken zone | `AutoScalingGroup: DeletionProtection, AvailabilityZoneImpairmentPolicy` |
+| `compute/ecs` | Daemons that are not critical, faster metrics, early success and thresholds of a release | `Daemon: Critical`, `Service: Monitoring, EarlySuccessCriteria, ThresholdConfiguration` |
+| `compute/eks` | Gateway API of the built-in load balancing | `Cluster: GatewayApi` |
+| `compute/lambda-microvm` | Own key, size, hooks and build logs of an image | `MicrovmImage: KmsKeyIdentifier, Resources, Hooks, Logging` |
+| `compute/lambda-web`, `compute/lambda-microvm` | Fixed public addresses | `NetworkConnector: ElasticIpConfiguration` |
+| `compute/lambda` | Consumption mode of Kafka, storage mode of the code in S3 | `EventSourceMapping: ConsumptionMode`, `Function: S3ObjectStorageMode` |
+| `database/dax` | IPv4, IPv6 or both | `Cluster: NetworkType` |
+| `database/dsql` | Point-in-time recovery, restore, more metrics | `Cluster: RecoveryPeriodInDays, Source, MetricGroups` |
+| `database/dynamodb` | Vector indexes | `Table: VectorIndexes` |
+| `database/elasticache` | Last backup of a serverless cache | `ServerlessCache: FinalSnapshotName` |
+| `database/keyspaces` | Stream of changes, warm throughput | `Table: CdcSpecification, WarmThroughput` |
+| `database/neptune` | Restore to a point in time | `DBCluster: RestoreToTime, UseLatestRestorableTime` |
+| `database/rds/instance` | More than one disk for the data | `DBInstance: AdditionalStorageVolumes` |
+| `database/rds/proxy` | IPv4 or IPv6 of an additional endpoint | `DBProxyEndpoint: EndpointNetworkType` |
+| `integration/eventbridge/scheduler` | The new event bus as a target | `Schedule: EventBridgePutEventsV2Parameters` |
+| `integration/ses/sending` | Keep sent mail in an archive | `ConfigurationSet: ArchivingOptions` |
+| `network/client-vpn` | Checks of the device, an authorization policy | `ClientVpnEndpoint: DevicePostureOptions, AuthorizationPolicy` |
+| `network/cloudfront` | Tenants: take over a domain, a fallback for viewers | `DistributionTenant: OnDomainTakeover`, `ConnectionGroup: ViewerFallback` |
+| `network/route53/profile` | Priority of a second profile | `ProfileAssociation: Priority` |
+| `network/route53/resolver` | Delegation rules, server name of a DoH target, DNS64 | `ResolverRule: DelegationRecord, ServerNameIndication`, `ResolverEndpoint: Dns64Enabled` |
+| `network/route53/zone` | Answers by zone, features of a zone | `RecordSet: AZAffinity`, `HostedZone: HostedZoneFeatures` |
+| `network/transit-gateway/hub` | Several paths at the same time to another transit gateway | `TransitGatewayPeeringAttachment: MultipathResilienceMode` |
+| `network/vpc-endpoint-service` | Who pays | `VPCEndpointService: PayerResponsibility` |
+| `network/vpc-lattice` | Longest time of a request | `Service: MaxRequestDurationSeconds` |
+| `network/vpc` | How long a NAT gateway waits before it goes | `NatGateway: MaxDrainDurationSeconds` |
+| `observability/cloudwatch/cross-account-observability` | Keep the mask on copied logs, deletion protection of the copy | `OrganizationCentralizationRule: CentralizeWithDataProtection, LogGroupDeletionProtection` |
+| `observability/cloudwatch/website-monitoring` | Canaries in several Regions | `Canary: Replicas` |
+| `observability/resilience-hub` | Reports in S3 | `Service: ReportConfiguration` |
+| `security/cloudtrail` | Summaries of many equal events | `Trail: AggregationConfigurations` |
+| `security/cognito` | Own key, passkeys with a required second factor, SMS by End User Messaging, routing of a domain | `UserPool: KeyConfiguration, WebAuthnFactorConfiguration, EumsSms`, `UserPoolDomain: Routing` |
+| `security/config` | Resources in Google Cloud | `Connector: Gcp` |
+| `security/iam/role` | Longest time of a sign-in | `Role: MaxSigninSessionDuration` |
+| `security/macie` | Automated discovery | `Session: AutomatedDiscoveryStatus` |
+| `security/ssm/patching`, `security/ssm/node-management` | Own role for State Manager | `Association: AssociationDispatchAssumeRole` |
+| `storage/backup` | Index for the search in backups | `BackupPlan: IndexActions` |
+| `storage/s3/table` | Metrics, access logs, storage class | `TableBucket: MetricsConfiguration, LoggingConfiguration, StorageClassConfiguration` |
+| `storage/s3/vector` | Full-text search, access logs | `Index: TextSearchConfigurations`, `VectorBucket: LoggingConfiguration` |
+
 ## Later
 
 Not needed by a project yet. We build one when a project needs it.

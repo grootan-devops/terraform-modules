@@ -379,7 +379,8 @@ Off by default. `create = true` turns on every alarm with a default.
 | `pinned` | `DatabaseConnectionsCurrentlySessionPinned` of `MaxDatabaseConnectionsAllowed` | More than this percent for 5 minutes | Only with a threshold |
 
 - The thresholds are our choice, AWS gives no number.
-- `availability` uses a query over all roles except `READ_ONLY`, because AWS writes the name of the other role in two ways. **Check once that it shows data.** AWS allows 200 alarms with
+- `availability` uses a query over all roles that are not for readers. It does not name the role of the writer, which examples write as `READ_WRITE` and as
+  [`READWRITE`](https://github.com/aws-samples/sample-eval-driven-agent-skills-for-aurora-postgresql/blob/main/agents/agentcore-diagnostics/proxy_tools.py), so it has data with both. AWS allows 200 alarms with
   a query in a Region.
 - **Aurora with readers:** `connections` and `pinned` add the connections of all instances. A full writer alone does not reach 90 percent: with one writer and two readers of the same size it is
   33 percent. Set `borrow_latency` too, or a lower threshold.

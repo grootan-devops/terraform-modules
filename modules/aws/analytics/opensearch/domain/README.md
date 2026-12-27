@@ -245,7 +245,7 @@ A key of `security/kms` needs nothing more for the data: whoever runs Terraform 
 | `writes_blocked` | 1 | Mostly a full disk. Delete old indexes or raise `disk_gib` |
 | `disk_space` | 25 percent of a disk left, 20 GiB with own disks (MiB) | The same, before writes stop |
 | `snapshot_failed` | 1 | Repair the cluster first |
-| `node_missing` | One server less within an hour | AWS replaces it by itself |
+| `node_missing` | One server less within an hour. With `coordinator_nodes` it can ring late: AWS does not say if its metric counts them, so the module leaves them out | AWS replaces it by itself |
 | `cpu`, `warm_cpu`, `coordinator_cpu` | 80 percent for 45 minutes | Bigger or more servers |
 | `memory` | 80 percent for 3 minutes | A bigger type, or fewer shards |
 | `master_cpu`, `master_memory` | 50 and 80 percent | A bigger `master_nodes.type` |

@@ -614,12 +614,12 @@ run "alerts" {
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["problems"].event_pattern) == { source = ["aws.appconfig"], detail = { Type = ["OnDeploymentRolledBack"], Application = { Id = ["app1234"] } } }
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["problems"].event_pattern) == { source = ["aws.appconfig"], "detail-type" = ["On Deployment Rollback", "On Deployment Rolled Back"], detail = { Application = { Id = ["app1234"] } } }
     error_message = "The rule must see only rollbacks of this application."
   }
 
   assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern) == { source = ["aws.appconfig"], detail = { Type = ["OnDeploymentComplete", "OnDeploymentRolledBack", "OnDeploymentStart"], Application = { Id = ["app1234"] }, Environment = { Name = ["web"] } } } && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["problems"].state == "ENABLED"
+    condition     = jsondecode(aws_cloudwatch_event_rule.alert["all"].event_pattern) == { source = ["aws.appconfig"], "detail-type" = ["On Deployment Complete", "On Deployment Rollback", "On Deployment Rolled Back", "On Deployment Start"], detail = { Application = { Id = ["app1234"] }, Environment = { Name = ["web"] } } } && aws_cloudwatch_event_rule.alert["all"].state == "DISABLED" && aws_cloudwatch_event_rule.alert["problems"].state == "ENABLED"
     error_message = "All events of one environment can be chosen, and an alert can be paused."
   }
 

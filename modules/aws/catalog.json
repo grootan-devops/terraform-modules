@@ -282,7 +282,8 @@
     "kms_key_arn",
     "lake_formation",
     "password_key",
-    "tags"
+    "tags",
+    "zero_etl"
    ],
    "outputs": {
     "id": "ID of the Data Catalog, which is the account ID. It is ready when the settings are, so a database that waits for it is encrypted.",
@@ -321,6 +322,20 @@
       "security/iam/identity-center.instance_arn"
      ],
      "for": "Rights for people and groups of your company"
+    },
+    {
+     "input": "zero_etl[*].source_arns",
+     "from": [
+      "database/dynamodb.arn"
+     ],
+     "for": "Tables that Glue may copy into the lake"
+    },
+    {
+     "input": "zero_etl[*].table_buckets",
+     "from": [
+      "storage/s3/table.name"
+     ],
+     "for": "Where the copies may go"
     },
     {
      "input": "kms_key_arn",
@@ -387,7 +402,7 @@
   "account-settings/ecr": {
    "title": "AWS ECR Account Settings Module",
    "service": "ECR",
-   "summary": "Settings of a whole container registry: scanning, copies to other Regions and accounts, and who may write into it. **Call it once for each account and Region.** A second call in the same Region would overwrite the first. The repositories are in [`compute/ecr`](../../compute/ecr/README.md).",
+   "summary": "Settings of a whole container registry: scanning, signing, copies to other Regions and accounts, and who may write into it. **Call it once for each account and Region.** A second call in the same Region would overwrite the first. The repositories are in [`compute/ecr`](../../compute/ecr/README.md).",
    "layer": "account",
    "create": "Once for each account and Region with images",
    "price_while_idle": "None with the scan `BASIC`. `ENHANCED` has a price for each image",
@@ -404,20 +419,25 @@
     "replicate_from",
     "replication",
     "scanning",
+    "signing",
     "tags"
    ],
    "outputs": {
     "id": "ID of the registry, which is the ID of the account. Another account uses it in replication.accounts.",
+    "signing_policy_json": "Label of each entry in signing to a policy that lets a role sign, for inline_policies of security/iam/role. Each role that pushes needs it next to push_policy_json of compute/ecr.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target",
     "aws_ecr_account_setting",
     "aws_ecr_pull_time_update_exclusion",
     "aws_ecr_registry_policy",
     "aws_ecr_registry_scanning_configuration",
-    "aws_ecr_replication_configuration"
+    "aws_ecr_replication_configuration",
+    "aws_signer_signing_profile",
+    "aws_signer_signing_profile_permission"
    ],
    "connects_to": [
     {
@@ -800,6 +820,7 @@
     "logs",
     "managed_policy_arns",
     "mcp_servers",
+    "memories",
     "memory",
     "model",
     "network",
@@ -811,7 +832,8 @@
     "system_prompt",
     "tags",
     "tools",
-    "type"
+    "type",
+    "uncompared_settings"
    ],
    "outputs": {
     "id": "ID of the harness or the runtime.",
@@ -825,6 +847,7 @@
     "endpoint_arns": "Name of an endpoint to its ARN, with DEFAULT. For the policy of a caller that may use only one of them, together with the output arn: AWS checks both.",
     "memory_id": "ID of the memory that the module made. Null without it. For apps that read the memory.",
     "memory_arn": "ARN of the memory that the agent uses. Null without memory. For memory.existing of another agent.",
+    "memory_strategies": "Label of a strategy to its strategy_id and namespace. An episodic one has <label>-lessons too. For memory.existing.strategies and memories of another agent. Empty without strategies.",
     "gateway_arn": "ARN of the own gateway. Null without it. For gateways of another agent.",
     "gateway_url": "Address of the own gateway for other MCP clients. Null without it.",
     "browser_arn": "ARN of the browser that the agent uses. Null without it. For browser.existing of another agent.",
@@ -838,7 +861,6 @@
     "aws_bedrockagentcore_browser",
     "aws_bedrockagentcore_code_interpreter",
     "aws_bedrockagentcore_evaluator",
-    "aws_bedrockagentcore_harness",
     "aws_bedrockagentcore_memory",
     "aws_bedrockagentcore_memory_strategy",
     "aws_bedrockagentcore_online_evaluation_config",
@@ -931,6 +953,34 @@
      "for": "Reads encrypted skills"
     },
     {
+     "input": "memory.existing.arn",
+     "from": [
+      "ai/agentcore/agent.memory_arn"
+     ],
+     "for": "The memory of another agent"
+    },
+    {
+     "input": "memory.existing.strategies",
+     "from": [
+      "ai/agentcore/agent.memory_strategies"
+     ],
+     "for": "What a harness searches in it"
+    },
+    {
+     "input": "memories[*].arn",
+     "from": [
+      "ai/agentcore/agent.memory_arn"
+     ],
+     "for": "More memories for the code of a runtime"
+    },
+    {
+     "input": "memories[*].strategies",
+     "from": [
+      "ai/agentcore/agent.memory_strategies"
+     ],
+     "for": "Where the code finds the records in them"
+    },
+    {
      "input": "inline_policies",
      "from": [
       "database/dynamodb.writer_policy_json",
@@ -968,7 +1018,16 @@
      "for": "Who gets the alarms"
     }
    ],
-   "used_by": {},
+   "used_by": {
+    "memory_arn": [
+     "ai/agentcore/agent.memories[*].arn",
+     "ai/agentcore/agent.memory.existing.arn"
+    ],
+    "memory_strategies": [
+     "ai/agentcore/agent.memories[*].strategies",
+     "ai/agentcore/agent.memory.existing.strategies"
+    ]
+   },
    "values": {
     "logs.create": {
      "dev": "true",
@@ -1384,6 +1443,13 @@
       "analytics/opensearch/serverless.arn"
      ],
      "for": "A faster store, with a price by the hour"
+    },
+    {
+     "input": "store.opensearch_serverless.index_name",
+     "from": [
+      "analytics/opensearch/serverless.index_names"
+     ],
+     "for": "The index in it, made with the right fields"
     },
     {
      "input": "store.aurora.cluster_arn",
@@ -1834,7 +1900,9 @@
     "tables",
     "tags",
     "triggers",
-    "workflows"
+    "workflows",
+    "zero_etl",
+    "zero_etl_source_role"
    ],
    "outputs": {
     "database_names": "Label of each database, also of linked_databases, to its name here, for SQL, and for database_names of other modules such as analytics/lake-formation.",
@@ -1850,10 +1918,12 @@
     "workflow_names": "Label of each workflow to its name.",
     "workflow_arns": "Label of each workflow to its ARN, for a rule of integration/eventbridge/rules that starts it.",
     "schema_arns": "Label of each schema to its ARN, for producers and consumers.",
+    "zero_etl_role_arns": "Label of each target of zero_etl to the ARN of the role that writes there, for grants of Lake Formation, bucket policies and key policies.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Rule of each alert to its ARN, <label>-<kind>. Use it in the policy of the SNS topic."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target",
     "aws_glue_catalog_database",
@@ -1932,6 +2002,20 @@
       "analytics/glue.database_names"
      ],
      "for": "Tables of another account or Region"
+    },
+    {
+     "input": "zero_etl[*].sources[*].dynamodb_table.arn",
+     "from": [
+      "database/dynamodb.arn"
+     ],
+     "for": "A table that AWS copies into the lake"
+    },
+    {
+     "input": "zero_etl[*].table_bucket.arn",
+     "from": [
+      "storage/s3/table.arn"
+     ],
+     "for": "Where the copy goes"
     },
     {
      "input": "kms_key_arn",
@@ -2611,10 +2695,12 @@
     "collection_name",
     "encryption",
     "existing_group",
+    "indexes",
     "kms_key_arn",
     "network",
     "reader_arns",
     "tags",
+    "terraform_role_arns",
     "vector_acceleration",
     "writer_arns"
    ],
@@ -2625,10 +2711,12 @@
     "endpoint": "Address of the collection, https://..., for apps, analytics/firehose and analytics/opensearch/ingestion. It is ready before the network and the rights, so that a role in writer_arns can use it.",
     "dashboards_url": "Address of OpenSearch Dashboards. It answers only with network.dashboards = true.",
     "group_name": "Name of the group with the compute units, for existing_group of another call.",
+    "index_names": "Name of each index to the same name, only when the index exists. Pass one to store.opensearch_serverless.index_name of ai/knowledge-base, and the knowledge base waits for its index.",
     "user_policy_json": "IAM policy that each role in reader_arns, writer_arns and admin_arns also needs. What it may do is decided by the three inputs. Attach it with inline_policies of security/iam/role.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_opensearchserverless_access_policy",
     "aws_opensearchserverless_collection",
     "aws_opensearchserverless_collection_group",
@@ -2657,6 +2745,13 @@
       "security/iam/role.arn"
      ],
      "for": "Who may write. A knowledge base writes its vectors"
+    },
+    {
+     "input": "terraform_role_arns[*]",
+     "from": [
+      "security/iam/role.arn"
+     ],
+     "for": "The role that runs Terraform, with `indexes`"
     },
     {
      "input": "existing_group.name",
@@ -2692,6 +2787,9 @@
     ],
     "group_name": [
      "analytics/opensearch/serverless.existing_group.name"
+    ],
+    "index_names": [
+     "ai/knowledge-base.store.opensearch_serverless.index_name"
     ],
     "name": [
      "analytics/opensearch/ingestion.sink.collection.name"
@@ -3442,6 +3540,7 @@
     "key_name",
     "kms_key_arn",
     "lifecycle_hooks",
+    "maintenance_times",
     "managed_policy_arns",
     "metadata",
     "nitro_enclaves",
@@ -3475,6 +3574,7 @@
     "aws_autoscaling_policy",
     "aws_autoscaling_schedule",
     "aws_backup_selection",
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target",
     "aws_ebs_volume",
@@ -5269,6 +5369,8 @@
    ],
    "used_by": {
     "arn": [
+     "account-settings/data-catalog.zero_etl[*].source_arns",
+     "analytics/glue.zero_etl[*].sources[*].dynamodb_table.arn",
      "analytics/opensearch/ingestion.source_data.dynamodb.table_arn",
      "analytics/redshift.integrations[*].source_arn",
      "database/dax.tables[*].arn",
@@ -5508,7 +5610,8 @@
     "kms_key_arn",
     "replica_regions",
     "tables",
-    "tags"
+    "tags",
+    "types"
    ],
    "outputs": {
     "id": "Name of the keyspace, for your app, and for keyspace_name of another call that adds tables.",
@@ -5524,6 +5627,7 @@
     "aws_appautoscaling_policy",
     "aws_appautoscaling_scheduled_action",
     "aws_appautoscaling_target",
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target",
     "aws_keyspaces_keyspace",
@@ -7942,6 +8046,7 @@
     "rules"
    ],
    "optional": [
+    "address_lists",
     "alarms",
     "allowed_sources",
     "archive",
@@ -7968,10 +8073,12 @@
     "dns_records": "One MX record for each domain in allowed_recipients, by the key mx_<domain with _>. Each one is { name, type, ttl, records }, for records of network/route53/zone. Create them last: from then on mail arrives here. Empty for a password, certificate or VPC endpoint.",
     "rule_set_arn": "ARN of the rule set, to send its log to another place with observability/cloudwatch/export.",
     "archive_arn": "ARN of the archive, to archive also the mail that you send. null without archive.",
+    "address_list_arns": "Label of address_lists to the ARN of the list, for allowed_recipients and rules of another call. The end of the ARN is the ID that the commands for filling the list need.",
     "role_arn": "ARN of the role that runs the rules, for the policy of a bucket or key in another account. null when the module makes none.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty while alarms.create is false."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_log_delivery",
     "aws_cloudwatch_log_delivery_destination",
     "aws_cloudwatch_log_delivery_source",
@@ -8039,6 +8146,13 @@
      "for": "Login to the other mail server"
     },
     {
+     "input": "allowed_recipients[*]",
+     "from": [
+      "integration/ses/receiving.address_list_arns"
+     ],
+     "for": "Shares an address list of another call"
+    },
+    {
      "input": "kms_key_arn",
      "from": [
       "security/kms.arn"
@@ -8054,6 +8168,9 @@
     }
    ],
    "used_by": {
+    "address_list_arns": [
+     "integration/ses/receiving.allowed_recipients[*]"
+    ],
     "dns_records": [
      "network/route53/zone.records[*].values"
     ]
@@ -8398,6 +8515,7 @@
      "network/route53/dns-firewall.alarms.sns_topic_arn",
      "network/route53/dns-firewall.alerts[*].sns_topic_arn",
      "network/route53/resolver.alarms.sns_topic_arn",
+     "network/route53/zone.alarms.private_sns_topic_arn",
      "network/route53/zone.alarms.sns_topic_arn",
      "network/traffic-mirror.alarms.sns_topic_arn",
      "network/transit-gateway/hub.alarms.sns_topic_arn",
@@ -8413,6 +8531,7 @@
      "observability/cloudwatch/alarm.alarms[*].alarm_actions",
      "observability/cloudwatch/alarm.alarms[*].insufficient_data_actions",
      "observability/cloudwatch/alarm.composite_alarms[*].alarm_actions",
+     "observability/cloudwatch/alarm.log_alarms[*].alarm_actions",
      "observability/cloudwatch/alarm.sns_topic_arn",
      "observability/cloudwatch/export.alarms.sns_topic_arn",
      "observability/cloudwatch/log-group.alarms.sns_topic_arn",
@@ -10253,7 +10372,7 @@
    "summary": "Creates a DNS zone, public or private, with its records, health checks and DNSSEC. Every record needs a `description` that says why it exists. The module can also add records and VPCs to a zone that exists already, for app teams and other accounts.",
    "layer": "any",
    "create": "A public zone once for each domain, in the layer `account`. A private zone in the layer `network`. The layer `app` adds its records with `existing_zone`",
-   "price_while_idle": "Each zone and health check by the month",
+   "price_while_idle": "Each zone and health check by the month. Each entry of `health_check_sources` has a fixed price by the hour, for each of its zones",
    "required": [
     "application",
     "domain_name",
@@ -10273,6 +10392,7 @@
     "exclusive_records",
     "existing_zone",
     "force_destroy",
+    "health_check_sources",
     "health_checks",
     "kms_key_arn",
     "main_vpc",
@@ -10287,11 +10407,13 @@
     "name_servers": "Name servers of the zone. Put them at your registrar, or in an NS record of the parent zone. Empty with existing_zone.",
     "delegation_set_id": "ID of the reusable delegation set, for delegation_set.id of other zones. Null when this call makes none.",
     "health_check_ids": "Key of health_checks to its ID, for records[*].health_check_id of another call and for health checks of other modules.",
+    "health_check_source_ids": "Key of health_check_sources to its ID, for health_checks[*].endpoint.private.source_id of another call.",
     "cidr_collection_ids": "Key of cidr_collections to its ID, for records[*].routing.ip_based.collection_id of another call.",
     "ds_records": "Name of each signing key to its DS record. Put it at your registrar, or in a DS record of the parent zone. Empty without DNSSEC.",
-    "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. The alarms are in us-east-1. Empty when alarms are off."
+    "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. The alarms are in us-east-1, those of private health checks in the Region of the provider. Empty when alarms are off."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_route53_cidr_collection",
     "aws_route53_cidr_location",
     "aws_route53_delegation_set",
@@ -10381,6 +10503,27 @@
      "for": "The switch that this health check follows"
     },
     {
+     "input": "health_check_sources[*].subnet_ids",
+     "from": [
+      "network/vpc.subnet_ids"
+     ],
+     "for": "Private subnets in three zones, from which Route 53 calls private addresses"
+    },
+    {
+     "input": "health_check_sources[*].security_group_ids",
+     "from": [
+      "network/security-group.id"
+     ],
+     "for": "Must let these calls out"
+    },
+    {
+     "input": "health_checks[*].endpoint.private.source_id",
+     "from": [
+      "network/route53/zone.health_check_source_ids"
+     ],
+     "for": "Shares the source of another call"
+    },
+    {
      "input": "dnssec.key_signing_keys[*].kms_key_arn",
      "from": [
       "security/kms.arn"
@@ -10400,16 +10543,27 @@
       "integration/sns.arn"
      ],
      "for": "Who gets the alarms"
+    },
+    {
+     "input": "alarms.private_sns_topic_arn",
+     "from": [
+      "integration/sns.arn"
+     ],
+     "for": "Who gets the alarms of private health checks. A topic in the Region of the provider"
     }
    ],
    "used_by": {
     "arn": [
      "network/route53/profile.private_zones[*]"
     ],
+    "health_check_source_ids": [
+     "network/route53/zone.health_checks[*].endpoint.private.source_id"
+    ],
     "id": [
      "network/arc.region_switch_plans[*].workflows[*].steps.health_check.zone_id",
      "network/route53/zone.existing_zone.id",
      "network/vpc-lattice.services[*].custom_domain.route53.zone_id",
+     "security/acm.acme.domains[*].zone_id",
      "security/acm.other_zone_ids[*]",
      "security/acm.zone_id"
     ]
@@ -10502,6 +10656,7 @@
      "network/client-vpn.vpc.security_group_ids",
      "network/load-balancer.security_group_ids",
      "network/route53/resolver.endpoints[*].security_group_ids",
+     "network/route53/zone.health_check_sources[*].security_group_ids",
      "network/security-group.egress[*].security_group_id",
      "network/security-group.ingress[*].security_group_id",
      "network/vpc-endpoint.endpoints[*].security_group_ids[*]",
@@ -10948,6 +11103,7 @@
      "integration/api-gateway/rest.vpc_links[*].subnet_ids",
      "network/load-balancer.subnet_ids",
      "network/route53/resolver.endpoints[*].subnet_ids",
+     "network/route53/zone.health_check_sources[*].subnet_ids",
      "network/vpc-endpoint.instance_connect.subnet_id",
      "network/vpc-endpoint.subnet_ids",
      "network/vpc-lattice.resource_gateways[*].subnet_ids",
@@ -11785,10 +11941,10 @@
   "observability/cloudwatch/alarm": {
    "title": "AWS CloudWatch Alarm Module",
    "service": "CloudWatch",
-   "summary": "Creates CloudWatch alarms and sends their messages to an SNS topic: metric alarms, composite alarms that combine others, and mute rules for planned work. Every service module of this repository uses it for its own alarms.",
+   "summary": "Creates CloudWatch alarms and sends their messages to an SNS topic: metric alarms, alarms on a search in logs, composite alarms that combine others, and mute rules for planned work. Every service module of this repository uses it for its own alarms.",
    "layer": "any",
    "create": "Only for alarms that no module has. Every service module makes its own with `alarms`",
-   "price_while_idle": "Each metric of an alarm by the month",
+   "price_while_idle": "Each metric of an alarm by the month. A log alarm also costs for the data that each search reads",
    "required": [
     "application",
     "environment",
@@ -11797,15 +11953,18 @@
    "optional": [
     "alarms",
     "composite_alarms",
+    "log_alarm_roles",
+    "log_alarms",
     "mute_rules",
     "sns_topic_arn",
     "tags"
    ],
    "outputs": {
-    "alarm_arns": "ARN of each alarm by key, of alarms and composite_alarms together.",
-    "alarm_names": "Name of each alarm by key, of alarms and composite_alarms together. Pass one to other_alarms of another call."
+    "alarm_arns": "ARN of each alarm by key, of alarms, log_alarms and composite_alarms together.",
+    "alarm_names": "Name of each alarm by key, of alarms, log_alarms and composite_alarms together. Pass one to other_alarms of another call."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_alarm_mute_rule",
     "aws_cloudwatch_composite_alarm",
     "aws_cloudwatch_metric_alarm"
@@ -11838,6 +11997,34 @@
       "observability/cloudwatch/dashboard.insight_rule_names"
      ],
      "for": "An alarm on the top list of a dashboard"
+    },
+    {
+     "input": "log_alarms[*].log_group_arns",
+     "from": [
+      "observability/cloudwatch/log-group.arn"
+     ],
+     "for": "The logs that an alarm searches"
+    },
+    {
+     "input": "log_alarms[*].kms_key_arns",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "The keys of encrypted log groups"
+    },
+    {
+     "input": "log_alarms[*].alarm_actions",
+     "from": [
+      "integration/sns.arn"
+     ],
+     "for": "Another receiver for one alarm on logs"
+    },
+    {
+     "input": "log_alarm_roles.query_role.arn",
+     "from": [
+      "security/iam/role.arn"
+     ],
+     "for": "Your own role for the searches"
     },
     {
      "input": "composite_alarms[*].alarm_actions",
@@ -12099,7 +12286,7 @@
   "observability/cloudwatch/log-group": {
    "title": "AWS CloudWatch Log Group Module",
    "service": "CloudWatch",
-   "summary": "Creates one encrypted CloudWatch log group, and everything that belongs to it: metrics from log lines, sending logs on, masking of personal data, search indexes, structured logs and saved queries. Every service module of this repository uses it for its own logs.",
+   "summary": "Creates one encrypted CloudWatch log group, and everything that belongs to it: metrics from log lines, sending logs on, masking of personal data, search indexes, structured logs, saved queries and searches at fixed times. Every service module of this repository uses it for its own logs.",
    "layer": "any",
    "create": "One for each kind of log. Many modules make their own: look there first",
    "price_while_idle": "Storage of what is kept",
@@ -12123,6 +12310,8 @@
     "protection",
     "retention_in_days",
     "saved_queries",
+    "scheduled_queries",
+    "scheduled_query_roles",
     "subscription_filters",
     "tags",
     "transformer"
@@ -12136,9 +12325,11 @@
     "metric_filter_names": "Map of metric_filters key to metric filter name. Empty when metric_filters is empty.",
     "subscription_filter_names": "Map of subscription_filters key to subscription filter name. Empty when subscription_filters is empty.",
     "anomaly_detector_arn": "Anomaly detector ARN. Null when anomaly_detector.create is false.",
+    "scheduled_query_arns": "Map of scheduled_queries key to ARN, for example for an EventBridge rule on its results. Empty when scheduled_queries is empty.",
     "alarm_arns": "Alarm key to alarm ARN. Empty when alarms.create is false."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_log_anomaly_detector",
     "aws_cloudwatch_log_data_protection_policy",
     "aws_cloudwatch_log_group",
@@ -12184,6 +12375,34 @@
      "for": "Report of masked data. The bucket needs `log_delivery = [\"cloudwatch_delivery\"]`, or its next apply stops the reports"
     },
     {
+     "input": "scheduled_queries[*].s3.bucket_arn",
+     "from": [
+      "storage/s3/standard.arn"
+     ],
+     "for": "Keeps the results of searches at fixed times"
+    },
+    {
+     "input": "scheduled_queries[*].s3.kms_key_arn",
+     "from": [
+      "security/kms.arn"
+     ],
+     "for": "The key of that bucket"
+    },
+    {
+     "input": "scheduled_queries[*].more_log_group_arns",
+     "from": [
+      "observability/cloudwatch/log-group.arn"
+     ],
+     "for": "Other logs in the same search"
+    },
+    {
+     "input": "scheduled_query_roles.query_role.arn",
+     "from": [
+      "security/iam/role.arn"
+     ],
+     "for": "Your own role for the searches"
+    },
+    {
      "input": "alarms.sns_topic_arn",
      "from": [
       "integration/sns.arn"
@@ -12194,7 +12413,9 @@
    "used_by": {
     "arn": [
      "integration/eventbridge/rules.rules[*].targets[*].arn",
-     "observability/cloudwatch/export.log_destinations[*].arn"
+     "observability/cloudwatch/alarm.log_alarms[*].log_group_arns",
+     "observability/cloudwatch/export.log_destinations[*].arn",
+     "observability/cloudwatch/log-group.scheduled_queries[*].more_log_group_arns"
     ],
     "name": [
      "observability/cloudwatch/dashboard.dashboards[*].widgets[*].log_groups",
@@ -12575,22 +12796,24 @@
    "service": "",
    "summary": "One TLS certificate for one or more domains. The module proves in Route 53 that the domains are yours, and waits until AWS has issued the certificate. AWS renews it by itself.",
    "layer": "app",
-   "create": "One for each load balancer, website or API. In `us-east-1` for CloudFront",
-   "price_while_idle": "None",
+   "create": "One for each load balancer, website or API. In `us-east-1` for CloudFront. An ACME endpoint once for each environment",
+   "price_while_idle": "None. With `acme` you pay only for calls of the clients above a free number in a month",
    "required": [
     "application",
-    "domain_name",
     "environment",
     "name"
    ],
    "optional": [
+    "acme",
     "alarms",
     "alerts",
+    "domain_name",
     "email_domain",
     "exportable",
     "key_algorithm",
     "other_names",
     "other_zone_ids",
+    "permissions_boundary_arn",
     "private_ca",
     "tags",
     "transparency_log",
@@ -12599,17 +12822,24 @@
     "zone_id"
    ],
    "outputs": {
-    "id": "ARN of the certificate. ACM has no other ID.",
-    "arn": "ARN of the certificate. Pass it to certificate_arn of network/load-balancer and other modules. It is ready only when the certificate is issued, unless wait_minutes is 0.",
+    "id": "ARN of the certificate. ACM has no other ID. Null without domain_name.",
+    "arn": "ARN of the certificate. Pass it to certificate_arn of network/load-balancer and other modules. It is ready only when the certificate is issued, unless wait_minutes is 0. Null without domain_name.",
     "validation_records": "Name to its validation record as name, type, ttl and values, for another DNS service or records of network/route53/zone. A name and its wildcard have the same record. Empty with email and private_ca.",
+    "acme_endpoint_arn": "ARN of the ACME endpoint. Null without acme.",
+    "acme_directory_url": "Address that an ACME client gets as its server. Null without acme.",
+    "acme_client_arns": "Label of each acme.clients entry to the ARN of its binding. A person reads the credentials with it: aws acm get-acme-external-account-binding-credentials. The credentials are never in Terraform.",
     "alarm_arns": "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off.",
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
    "resources": [
     "aws_acm_certificate",
     "aws_acm_certificate_validation",
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target",
+    "aws_iam_role",
+    "aws_iam_role_policy",
+    "aws_iam_role_policy_attachment",
     "aws_route53_record"
    ],
    "connects_to": [
@@ -12626,6 +12856,13 @@
       "network/route53/zone.id"
      ],
      "for": "The same for names in other zones"
+    },
+    {
+     "input": "acme.domains[*].zone_id",
+     "from": [
+      "network/route53/zone.id"
+     ],
+     "for": "AWS writes the proof for ACME there"
     },
     {
      "input": "alarms.sns_topic_arn",
@@ -13120,7 +13357,9 @@
     "organization",
     "permissions_boundary_arn",
     "tags",
-    "threat_lists",
+    "threat_entity_lists",
+    "threat_ip_lists",
+    "trusted_entity_lists",
     "trusted_ip_lists",
     "update_minutes"
    ],
@@ -13133,6 +13372,7 @@
     "alert_rule_arns": "Label of each alert to the ARN of its EventBridge rule. Use it in the policy of the SNS topic."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target",
     "aws_guardduty_detector",
@@ -13163,6 +13403,20 @@
       "security/kms.arn"
      ],
      "for": "Encrypts them"
+    },
+    {
+     "input": "trusted_entity_lists[*].location",
+     "from": [
+      "storage/s3/standard.name"
+     ],
+     "for": "The bucket of the file, as `s3://<name>/<file>`"
+    },
+    {
+     "input": "threat_entity_lists[*].location",
+     "from": [
+      "storage/s3/standard.name"
+     ],
+     "for": "The same"
     },
     {
      "input": "malware_scans[*].bucket_name",
@@ -13450,6 +13704,7 @@
      "analytics/opensearch/domain.admin_role_arn",
      "analytics/opensearch/domain.clients[*].principal_arns",
      "analytics/opensearch/serverless.reader_arns[*]",
+     "analytics/opensearch/serverless.terraform_role_arns[*]",
      "analytics/opensearch/serverless.writer_arns[*]",
      "compute/ec2.role.arn",
      "compute/eks.access[*].principal_arn",
@@ -13464,6 +13719,8 @@
      "integration/ses/sending.senders[*].arns",
      "integration/sqs.consumers[*]",
      "network/arc.region_switch_plans[*].workflows[*].steps.approval.role_arn",
+     "observability/cloudwatch/alarm.log_alarm_roles.query_role.arn",
+     "observability/cloudwatch/log-group.scheduled_query_roles.query_role.arn",
      "observability/cloudwatch/log-group.subscription_filters[*].role_arn",
      "observability/cloudwatch/website-monitoring.canary_role.arn",
      "security/config.remediations[*].role_arn",
@@ -13546,16 +13803,17 @@
   "security/inspector": {
    "title": "AWS Inspector Module",
    "service": "",
-   "summary": "Turns on Amazon Inspector, which looks for known vulnerabilities in EC2 instances, container images and Lambda functions. With only the required inputs it scans this account, in this Region. It can also scan the other accounts of the organization, and save filters or hide findings that you accept.",
+   "summary": "Turns on Amazon Inspector, which looks for known vulnerabilities in EC2 instances, container images and Lambda functions. With only the required inputs it scans this account, in this Region. It can also scan the other accounts of the organization, save filters or hide findings that you accept, and check servers against the CIS Benchmarks.",
    "layer": "account",
    "create": "Once for each account and Region, best for the whole organization from one account",
-   "price_while_idle": "None. You pay for each server, image and function that it scans",
+   "price_while_idle": "None. You pay for each server, image and function that it scans, and for each server in each run of `cis_scans`",
    "required": [
     "application",
     "environment",
     "name"
    ],
    "optional": [
+    "cis_scans",
     "delegated_admin_account_id",
     "filters",
     "members",
@@ -13567,6 +13825,7 @@
     "filter_arns": "ARN of each filters entry, by key."
    },
    "resources": [
+    "aws_cloudcontrolapi_resource",
     "aws_inspector2_delegated_admin_account",
     "aws_inspector2_enabler",
     "aws_inspector2_filter",
@@ -13593,6 +13852,7 @@
     "administrator_arns",
     "alarms",
     "alias",
+    "aws_services",
     "bypass_policy_lockout_safety_check",
     "create_timeout",
     "custom_key_store_id",
@@ -13773,10 +14033,12 @@
      "network/vpc-lattice.kms_key_arn",
      "network/vpn.kms_key_arn",
      "network/waf.kms_key_arn",
+     "observability/cloudwatch/alarm.log_alarms[*].kms_key_arns",
      "observability/cloudwatch/cross-account-observability.central_logs[*].kms_key_arn",
      "observability/cloudwatch/cross-account-observability.log_receivers[*].kms_key.arn",
      "observability/cloudwatch/export.metric_streams[*].firehose_kms_key_arn",
      "observability/cloudwatch/log-group.kms_key_arn",
+     "observability/cloudwatch/log-group.scheduled_queries[*].s3.kms_key_arn",
      "observability/cloudwatch/network-monitoring.kms_key_arn",
      "observability/cloudwatch/website-monitoring.kms_key_arn",
      "observability/resilience-hub.failure_tests[*].report.kms_key_arn",
@@ -14543,6 +14805,7 @@
     "force_delete",
     "include_s3",
     "kms_key_arn",
+    "legal_holds",
     "lock",
     "malware_scan",
     "managed_policy_arns",
@@ -14579,6 +14842,7 @@
     "aws_backup_vault",
     "aws_backup_vault_lock_configuration",
     "aws_backup_vault_policy",
+    "aws_cloudcontrolapi_resource",
     "aws_cloudwatch_event_rule",
     "aws_cloudwatch_event_target"
    ],
@@ -15323,6 +15587,7 @@
      "integration/sqs.producers[*]",
      "management/appconfig.profiles[*].s3.bucket_arn",
      "observability/cloudwatch/export.log_destinations[*].arn",
+     "observability/cloudwatch/log-group.scheduled_queries[*].s3.bucket_arn",
      "storage/s3/express.inventories[*].bucket.arn"
     ],
     "bucket_regional_domain_name": [
@@ -15344,6 +15609,8 @@
      "observability/cloudwatch/website-monitoring.artifact_bucket",
      "observability/resilience-hub.failure_tests[*].report.bucket_name",
      "security/guardduty.malware_scans[*].bucket_name",
+     "security/guardduty.threat_entity_lists[*].location",
+     "security/guardduty.trusted_entity_lists[*].location",
      "storage/backup.reports.bucket_name",
      "storage/s3/multi-region-access-point.buckets[*].name"
     ],
@@ -15525,12 +15792,14 @@
      "analytics/athena.access.table_buckets[*].arn",
      "analytics/firehose.destination.iceberg.table_bucket_arn",
      "analytics/glue.jobs[*].access.table_buckets[*].arn",
+     "analytics/glue.zero_etl[*].table_bucket.arn",
      "analytics/pipeline.query.access.table_buckets[*].arn",
      "analytics/redshift.data_access.table_buckets[*].arn",
      "storage/s3/table.existing_table_bucket.arn",
      "storage/s3/table.replication.destinations[*].table_bucket_arn"
     ],
     "name": [
+     "account-settings/data-catalog.zero_etl[*].table_buckets",
      "analytics/pipeline.stages[*].steps[*].athena.catalog"
     ],
     "replication_role_arn": [
@@ -15755,11 +16024,6 @@
    "use": "-"
   },
   "Security Incident Response": {
-   "status": "left out",
-   "why": "Niche. No project needs them",
-   "use": "-"
-  },
-  "Signer": {
    "status": "left out",
    "why": "Niche. No project needs them",
    "use": "-"

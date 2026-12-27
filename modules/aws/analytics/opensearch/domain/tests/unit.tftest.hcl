@@ -233,7 +233,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["cluster_red", "cluster_yellow", "coordinator_cpu", "disk_space", "key_disabled", "key_lost", "master_cpu", "master_memory", "memory", "node_missing", "search_queue", "server_errors", "snapshot_failed", "warm_cpu", "write_queue", "writes_blocked"]) && local.alarms["memory"].threshold == 90 && local.alarms["disk_space"].threshold == 25600 && local.alarms["disk_space"].comparison_operator == "LessThanOrEqualToThreshold" && local.alarms["node_missing"].threshold == 17 && local.alarms["cluster_red"].comparison_operator == "GreaterThanOrEqualToThreshold" && jsonencode(local.alarms["cluster_red"].dimensions) == jsonencode({ ClientId = "111122223333", DomainName = "shop-dev-main" }) && local.alarms["server_errors"].metric_queries.percent.return_data
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["cluster_red", "cluster_yellow", "coordinator_cpu", "disk_space", "key_disabled", "key_lost", "master_cpu", "master_memory", "memory", "node_missing", "search_queue", "server_errors", "snapshot_failed", "warm_cpu", "write_queue", "writes_blocked"]) && local.alarms["memory"].threshold == 90 && local.alarms["disk_space"].threshold == 25600 && local.alarms["disk_space"].comparison_operator == "LessThanOrEqualToThreshold" && local.alarms["node_missing"].threshold == 13 && local.alarms["cluster_red"].comparison_operator == "GreaterThanOrEqualToThreshold" && jsonencode(local.alarms["cluster_red"].dimensions) == jsonencode({ ClientId = "111122223333", DomainName = "shop-dev-main" }) && local.alarms["server_errors"].metric_queries.percent.return_data
     error_message = "Alarms must fit the servers."
   }
 

@@ -236,7 +236,7 @@ Off by default. They run on the metrics in `AWS/IPAM`, in the home Region.
 - A pool that is fully divided into pools below it has no free space, and that is normal. So such a pool has this alarm only
   with a threshold of yours.
 - AWS describes the free space as a percentage and the subnet usage as used addresses divided by all addresses, so the
-  defaults are 20 and 0.8. If AWS used the other scale, the alarm would fire at once, and you would write 0.2 or 80.
+  defaults are 20 and 0.8. The [API](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_IpamResourceCidr.html) also gives the usage as a decimal. With the other scale the alarm would fire at once and not stay silent: write 80 then.
 - AWS publishes subnet usage only for the 50 fullest, the 50 emptiest and 50 more subnets. The fullest are always there.
 - IPAM has no EventBridge events of its own, as far as the AWS docs say, so there is no `alerts` input.
 - The topic and its KMS key must allow `cloudwatch.amazonaws.com`, as in the [complete example](examples/main.tf).

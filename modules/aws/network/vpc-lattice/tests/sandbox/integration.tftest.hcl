@@ -114,7 +114,7 @@ run "everything" {
 
     domain_verifications = { example = { domain_name = "lattice-sandbox.example.com" } }
 
-    alarms = { create = true, thresholds = { latency_p99 = 1000, target_connection_errors = 10, resource_active_flows = 100, vpc_packets_dropped = 100 } }
+    alarms = { create = true, thresholds = { latency = 1000, target_connection_errors = 10, resource_active_flows = 100, vpc_packets_dropped = 100 } }
   }
 
   assert {

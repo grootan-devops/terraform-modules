@@ -4,8 +4,8 @@ Logs, alarms, dashboards and tests of what you run. Most modules make their own 
 
 | Module | Service | What it does |
 | --- | --- | --- |
-| [`cloudwatch/log-group`](cloudwatch/log-group/README.md) | CloudWatch | An encrypted log group with metrics from logs, masking and subscriptions |
-| [`cloudwatch/alarm`](cloudwatch/alarm/README.md) | CloudWatch | Alarms to an SNS topic. Many modules have an `alarms` input already, so look there first |
+| [`cloudwatch/log-group`](cloudwatch/log-group/README.md) | CloudWatch | An encrypted log group with metrics from logs, masking, subscriptions and searches at fixed times |
+| [`cloudwatch/alarm`](cloudwatch/alarm/README.md) | CloudWatch | Alarms to an SNS topic, on metrics or on a search in logs. Many modules have an `alarms` input already, so look there first |
 | [`cloudwatch/dashboard`](cloudwatch/dashboard/README.md) | CloudWatch | Dashboards, and rankings from logs (Contributor Insights) |
 | [`cloudwatch/website-monitoring`](cloudwatch/website-monitoring/README.md) | CloudWatch | Checks your site on a schedule (canaries), and measures real visitors (RUM) |
 | [`cloudwatch/network-monitoring`](cloudwatch/network-monitoring/README.md) | CloudWatch | Shows if the internet, the line to your data centre or AWS is the problem |

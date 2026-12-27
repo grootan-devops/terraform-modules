@@ -325,6 +325,20 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | Secret of a client in Secrets Manager, changed by AWS (`PublishSecretsInAWSSecretsManager`) | Possible in the stack, left out | A module never lets AWS create a secret (module standard, file 08) |
 | Registration of clients by apps and AI agents, sign-in levels (ACR), limit of sessions | Console | |
 
+### Go back to an earlier time
+
+AWS keeps the changes to users by itself: 1 day with `plan = "essentials"`, 14 days with `"plus"`. It is always on.
+
+```bash
+aws cognito-idp initiate-point-in-time-recovery --user-pool-id <output id> --restore-timestamp 2026-12-24T10:00:00Z
+aws cognito-idp describe-point-in-time-recovery --user-pool-id <output id> --restore-id <id of the answer>
+aws cognito-idp start-point-in-time-recovery --user-pool-id <output id> --restore-id <id of the answer>
+```
+
+- The second command shows how many users would come back, change or go. Then start it, or stop it with `cancel-point-in-time-recovery`.
+- **From the first command on, nobody can register or change anything**, until you start or cancel it, at most 24 hours. Signing in works.
+- It works in the same pool, for users and groups only, not for the settings. The time must be at least 15 minutes ago.
+
 ### What Terraform does not show
 
 - Users that sign up or that an administrator adds, and their groups.

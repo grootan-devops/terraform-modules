@@ -239,8 +239,13 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["capacity", "connections", "free_memory", "low_memory", "replica_lag", "stored_bytes"]) && jsonencode(keys(aws_docdb_event_subscription.alert)) == jsonencode(["ops-cluster", "ops-instances", "quiet-instances"]) && !aws_docdb_event_subscription.alert["quiet-instances"].enabled
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["capacity_b", "connections", "free_memory", "low_memory", "replica_lag", "stored_bytes"]) && jsonencode(keys(aws_docdb_event_subscription.alert)) == jsonencode(["ops-cluster", "ops-instances", "quiet-instances"]) && !aws_docdb_event_subscription.alert["quiet-instances"].enabled
     error_message = "Alarms and alerts that fit."
+  }
+
+  assert {
+    condition     = local.alarms["capacity_b"].dimensions == { DBInstanceIdentifier = "docs-b" } && local.alarms["capacity_b"].metric_name == "DCUUtilization" && local.alarms["capacity_b"].threshold == 90 && local.alarms["low_memory"].dimensions == { DBClusterIdentifier = "docs" }
+    error_message = "AWS writes the capacity for each serverless instance, and the others for the cluster."
   }
 }
 

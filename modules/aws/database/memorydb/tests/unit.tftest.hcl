@@ -1025,7 +1025,7 @@ run "first_region" {
   }
 
   assert {
-    condition     = output.global_id == "ldgnf-shop-prod-orders" && output.arn == "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders" && output.port == 6379 && contains(keys(output.alarm_arns), "global_lag") && local.alarms.global_lag.threshold == 60000 && local.alarms.global_lag.metric_queries.worst_node.expression == "SELECT MAX(MultiRegionClusterReplicationLag) FROM \"AWS/MemoryDB\" WHERE ClusterName = 'shop-prod-orders'"
+    condition     = output.global_id == "ldgnf-shop-prod-orders" && output.arn == "arn:aws:memorydb:us-east-1:111122223333:cluster/shop-prod-orders" && output.port == 6379 && contains(keys(output.alarm_arns), "global_lag") && local.alarms.global_lag.threshold == 60000 && local.alarms.global_lag.metric_queries.worst_node.expression == "SELECT MAX(MultiRegionClusterReplicationLag) FROM \"AWS/MemoryDB\""
     error_message = "The outputs must have the ID for the next Region, and the lag has an alarm."
   }
 }

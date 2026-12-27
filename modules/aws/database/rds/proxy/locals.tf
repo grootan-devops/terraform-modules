@@ -65,7 +65,7 @@ locals {
       statistic = "Average"
       operator  = "LessThanThreshold"
       default   = 99
-      query     = "SELECT AVG(AvailabilityPercentage) FROM SCHEMA(\"AWS/RDS\", ProxyName, TargetGroup, TargetRole) WHERE ProxyName = '${local.proxy_name}' AND TargetRole != 'READ_ONLY'"
+      query     = "SELECT AVG(AvailabilityPercentage) FROM SCHEMA(\"AWS/RDS\", ProxyName, TargetGroup, TargetRole) WHERE ProxyName = '${local.proxy_name}' AND TargetRole != 'READ_ONLY' AND TargetRole != 'READONLY'"
       text      = "percent of the time the proxy could reach the database for writes. Look at the database, the security groups and aws rds describe-db-proxy-targets."
     }
     borrow_latency = {

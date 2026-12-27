@@ -267,7 +267,7 @@ locals {
 
     metric_queries = {
       requests = {
-        expression  = key == "denied" ? "SELECT ${local.alarm_rules[key].select} FROM \"AWS/Bedrock-AgentCore\" WHERE PolicyEngine = '${aws_bedrockagentcore_policy_engine.this["this"].policy_engine_id}'" : "SELECT ${local.alarm_rules[key].select} FROM \"AWS/Bedrock-AgentCore\" WHERE Resource = '${aws_bedrockagentcore_gateway.this.gateway_arn}'"
+        expression  = key == "denied" ? "SELECT ${local.alarm_rules[key].select} FROM \"AWS/Bedrock-AgentCore\" WHERE PolicyEngine = '${aws_bedrockagentcore_policy_engine.this["this"].policy_engine_id}' AND OperationName = 'AuthorizeAction'" : "SELECT ${local.alarm_rules[key].select} FROM \"AWS/Bedrock-AgentCore\" WHERE Resource = '${aws_bedrockagentcore_gateway.this.gateway_arn}'"
         period      = 300
         return_data = true
       }

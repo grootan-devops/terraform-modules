@@ -71,19 +71,24 @@ locals {
   thresholds = merge({ for key, alarm in local.metric_alarms : key => alarm.default if alarm.default != null }, var.alarms.thresholds)
   alarm_keys = var.alarms.create ? setsubtract(keys(local.thresholds), var.alarms.disabled) : toset([])
 
+  alarm_targets = merge(
+    { for key in local.alarm_keys : key => { alarm = key, dimensions = { DBClusterIdentifier = local.cluster_name } } if key != "capacity" },
+    { for label, class in local.instance_classes : "capacity_${label}" => { alarm = "capacity", dimensions = { DBInstanceIdentifier = "${local.cluster_name}-${label}" } } if class == "db.serverless" && contains(local.alarm_keys, "capacity") },
+  )
+
   alarms = {
-    for key, alarm in local.metric_alarms : key => {
-      description         = "DocumentDB cluster ${local.cluster_name}: ${lookup(alarm, "below", false) ? "less" : "more"} than ${local.thresholds[key]} ${alarm.text}"
+    for name, target in local.alarm_targets : name => merge([for key, alarm in local.metric_alarms : {
+      description         = "DocumentDB ${key == "capacity" ? "instance ${target.dimensions.DBInstanceIdentifier}" : "cluster ${local.cluster_name}"}: ${lookup(alarm, "below", false) ? "less" : "more"} than ${local.thresholds[key]} ${alarm.text}"
       comparison_operator = lookup(alarm, "below", false) ? "LessThanThreshold" : "GreaterThanThreshold"
       threshold           = local.thresholds[key]
       namespace           = "AWS/DocDB"
       metric_name         = alarm.metric
-      dimensions          = { DBClusterIdentifier = local.cluster_name }
+      dimensions          = target.dimensions
       statistic           = alarm.statistic
       period              = 300
       evaluation_periods  = 3
       datapoints_to_alarm = 3
       treat_missing_data  = lookup(alarm, "missing", "notBreaching")
-    } if contains(local.alarm_keys, key)
+    } if key == target.alarm]...)
   }
 }

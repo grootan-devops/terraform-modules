@@ -123,9 +123,9 @@ locals {
   ]...)
 
   event_types = {
-    started     = "OnDeploymentStart"
-    completed   = "OnDeploymentComplete"
-    rolled_back = "OnDeploymentRolledBack"
+    started     = ["On Deployment Start"]
+    completed   = ["On Deployment Complete"]
+    rolled_back = ["On Deployment Rollback", "On Deployment Rolled Back"]
   }
 
   reader_keys = concat(var.encryption == "customer_key" ? [var.kms_key_arn] : [], var.old_kms_key_arns)

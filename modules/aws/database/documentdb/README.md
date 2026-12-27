@@ -284,12 +284,14 @@ Off by default. Each one fires after 15 minutes.
 | `low_memory` | Any request slowed down by too little memory | A larger instance, or a higher `min_capacity` |
 | `replica_lag` | A reader is 1 second behind | The same size for all instances |
 | `stored_bytes` | 80 percent of the limit: 256 TiB in 8.0, 128 TiB in 5.0 | Delete data, or use more clusters |
-| `capacity`, with `db.serverless` | 90 percent of `max_capacity` | Raise it |
+| `capacity`, with `db.serverless`. One for each such instance: `capacity_<label>` | 90 percent of `max_capacity` | Raise it |
 | `surplus_credits`, with `db.t3` and `db.t4g` | Any extra credit that costs money | A larger instance |
 | `connections` | Only with a threshold | Close or share connections in the app |
 | `free_memory` | Below your threshold in bytes. Only with one | A larger instance |
 | `cache_hit_ratio` | Below your threshold in percent. Only with one | A larger instance, or `db.r6gd` |
 | `timed_out_cursors` | Only with a threshold | Close cursors in the app |
+
+`capacity` in `disabled` and `thresholds` is for all instances. AWS writes this metric [for each instance](https://docs.aws.amazon.com/documentdb/latest/developerguide/docdb-serverless-monitoring.html), the others for the cluster.
 
 ### Alerts
 

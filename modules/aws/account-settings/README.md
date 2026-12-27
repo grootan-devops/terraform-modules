@@ -14,7 +14,7 @@ before the first project, and they know no dev or prod.
 | [`ses`](ses/README.md) | SES | Suppression list, paid delivery dashboard (off), alarms for bounces and complaints | Once per account and Region |
 | [`sns`](sns/README.md) | SNS | Limit, sender and logs of SMS | Once per account and Region |
 | [`backup`](backup/README.md) | AWS Backup | Which services may be backed up, and copies between accounts | Once per account and Region |
-| [`ecr`](ecr/README.md) | ECR | Scan every image, copy images to other Regions and accounts | Once per account and Region |
+| [`ecr`](ecr/README.md) | ECR | Scan and sign every image, copy images to other Regions and accounts | Once per account and Region |
 | [`ecs`](ecs/README.md) | ECS | Defaults for all clusters: metrics, updates of Fargate, IPv6, FIPS, log mode | Once per account and Region |
 | [`api-gateway`](api-gateway/README.md) | API Gateway | Lets REST and WebSocket APIs write logs | Once per account and Region |
 | [`bedrock`](bedrock/README.md) | Bedrock, AgentCore | Form and terms of models, logs of all model calls, one guardrail for every call, key of the token vault | Once per account and Region. Form and terms once per account |

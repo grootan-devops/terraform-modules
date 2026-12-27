@@ -28,7 +28,7 @@ users of your account can send to it.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 142 inputs of other modules, such as `account-settings/bedrock` `alarms.sns_topic_arn`, `account-settings/cloudwatch` `alarms.sns_topic_arn`, `account-settings/data-catalog` `alerts[*].sns_topic_arn`, `account-settings/ecr` `alerts[*].sns_topic_arn`, `account-settings/s3` `alerts[*].sns_topic_arn`, `account-settings/ses` `alarms.sns_topic_arn`, `account-settings/sns` `alarms.sns_topic_arn`, `ai/agentcore/agent` `alarms.sns_topic_arn`. All are in `catalog.json` |
+| `arn` | 144 inputs of other modules, such as `account-settings/bedrock` `alarms.sns_topic_arn`, `account-settings/cloudwatch` `alarms.sns_topic_arn`, `account-settings/data-catalog` `alerts[*].sns_topic_arn`, `account-settings/ecr` `alerts[*].sns_topic_arn`, `account-settings/s3` `alerts[*].sns_topic_arn`, `account-settings/ses` `alarms.sns_topic_arn`, `account-settings/sns` `alarms.sns_topic_arn`, `ai/agentcore/agent` `alarms.sns_topic_arn`. All are in `catalog.json` |
 | `publisher_policy_json` | `compute/ecs` `services[*].inline_policies`, `compute/lambda` `inline_policies`, `security/iam/role` `inline_policies[*].json` |
 | `ready_arn` | `integration/ses/sending` `event_destinations[*].sns.topic_arn`, `security/cloudtrail` `files_topic_arn`, `storage/s3/standard` `notifications.topics[*].arn` |
 

@@ -212,7 +212,7 @@ run "alarms_changed" {
   }
 
   assert {
-    condition     = toset(keys(local.alarms)) == toset(["success_rate"]) && local.alarms["success_rate"].threshold == 1 && local.alarms["success_rate"].metric_name == "SMSSuccessRate" && local.alarms["success_rate"].statistic == "Average" && local.alarms["success_rate"].comparison_operator == "LessThanThreshold"
+    condition     = toset(keys(local.alarms)) == toset(["success_rate"]) && local.alarms["success_rate"].threshold == 1 && local.alarms["success_rate"].metric_queries["all"].expression == "SELECT AVG(SMSSuccessRate) FROM \"AWS/SNS\"" && local.alarms["success_rate"].metric_name == null && local.alarms["success_rate"].comparison_operator == "LessThanThreshold"
     error_message = "disabled must win over thresholds, and success_rate fires below its threshold."
   }
 }

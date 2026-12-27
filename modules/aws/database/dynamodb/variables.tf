@@ -515,7 +515,7 @@ variable "writer_arns" {
 }
 
 variable "policy_statements" {
-  description = "Own statements of the policy of the table and of each copy, by label (letters and digits), for what reader_arns and writer_arns cannot say. Each covers the table and its indexes. principals is a list of { type, identifiers }, with type AWS or Service. Allow with * needs a condition on the organization or account of the caller. A wrong Deny can lock you out."
+  description = "Own statements of the policy of the table and of each copy, by label (letters and digits), for what reader_arns and writer_arns cannot say. Each covers the table and its indexes, and with the action dynamodb:DescribeExport also its exports. principals is a list of { type, identifiers }, with type AWS or Service. Allow with * needs a condition on the organization or account of the caller. A wrong Deny can lock you out."
   type = map(object({
     effect     = optional(string, "Allow")
     actions    = list(string)

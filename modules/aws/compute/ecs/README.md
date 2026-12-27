@@ -516,7 +516,7 @@ One entry in `alarms` for all services and servers. Average over 5 minutes, thre
 | `<service>_volume_space` | Above 80 percent, only with an EBS volume | Raise `size_gib` |
 | `<service>_running_copies` | Only with an entry in `thresholds`: fewer copies than that. Needs `container_insights` | Look at the events of the service |
 | `cluster_cpu`, `cluster_memory` | Above 90 percent of all servers | More or larger servers. Fargate does not count |
-| `<own servers>_full` | Above 100: copies wait and the group does not grow | Raise `max_size`. AWS does not list the dimensions of this number: not confirmed |
+| `<own servers>_full` | Above 100: copies wait and the group does not grow | Raise `max_size`. |
 | `cluster_disk` | Above 85 percent on the data disks of all managed servers, only with `container_insights` | Raise `disk_size_gib` |
 | `<daemon>_daemon_memory` | Above 90 percent | Raise `memory_mib` |
 

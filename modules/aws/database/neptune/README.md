@@ -496,7 +496,16 @@ aws neptune-graph delete-graph --region eu-central-1 --graph-identifier g-012345
 - With `encryption = "aws_key"`, the new cluster keeps **the key of the snapshot**. A snapshot without encryption needs `customer_key`; otherwise
   the apply stops with a message.
 - A snapshot of another account that is encrypted must be copied first.
-- **To a point in time:** the provider cannot do it for Neptune. Use `aws neptune restore-db-cluster-to-point-in-time`, make a snapshot of the result, and restore that one with the module.
+- **To a point in time:** the provider cannot do it for Neptune. Make a cluster with the AWS CLI, make a snapshot of it, and restore that one with the module:
+
+  ```bash
+  aws neptune restore-db-cluster-to-point-in-time --source-db-cluster-identifier <output id> --db-cluster-identifier <new name> \
+    --restore-to-time 2026-12-24T10:00:00Z --db-subnet-group-name <subnet group> --vpc-security-group-ids <security group>
+  aws neptune wait db-cluster-available --db-cluster-identifier <new name>
+  aws neptune create-db-cluster-snapshot --db-cluster-identifier <new name> --db-cluster-snapshot-identifier <snapshot name>
+  ```
+
+  Then `restore = { snapshot_id = "<snapshot name>" }` in a new call, and delete the cluster of the first command.
 - **The final snapshot is `<cluster name>-final`.** If one with this name exists from an earlier delete, AWS refuses the delete, after the instances are gone. Delete or copy the old
   one first, or set `final_snapshot = false` and apply.
 

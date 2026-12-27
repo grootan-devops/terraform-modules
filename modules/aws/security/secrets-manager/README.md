@@ -236,7 +236,8 @@ Off by default. Each entry sends its events to one SNS topic. `enabled = false` 
 | `value_changed` | A new current value, by hand or by rotation. Not in the default | No |
 
 - The topic must allow `events.amazonaws.com`, and so must its key. The complete example shows both.
-- AWS shows no example of a failed rotation or copy. That the ARN is in `additionalEventData.SecretId` is not confirmed.
+- AWS [lists the events](https://docs.aws.amazon.com/secretsmanager/latest/userguide/cloudtrail_log_entries.html) without their fields. For a failed rotation the ARN is in `additionalEventData.SecretId`, as [other users of this event](https://github.com/nationalarchives/dr2-ingest/blob/main/terraform/common.tf) read it.
+  For a failed copy nobody shows one. So that this message can never be missed, `replication_failed` also takes an event without that field, which could then be about another secret.
 
 ## Requirements & Providers
 

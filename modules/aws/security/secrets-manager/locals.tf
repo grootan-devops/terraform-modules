@@ -137,7 +137,7 @@ locals {
       "detail-type" = ["AWS Service Event via CloudTrail"]
       detail = {
         eventName           = ["ReplicationFailed"]
-        additionalEventData = { SecretId = [aws_secretsmanager_secret.this.arn] }
+        additionalEventData = { SecretId = [aws_secretsmanager_secret.this.arn, { exists = false }] }
       }
     }
 

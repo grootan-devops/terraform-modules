@@ -15,11 +15,11 @@ resource "aws_cloudwatch_event_rule" "alert" {
   tags           = merge(local.tags, { Name = "${local.rendered_name}-appconfig-${each.key}" })
 
   event_pattern = jsonencode({
-    source = ["aws.appconfig"]
+    source        = ["aws.appconfig"]
+    "detail-type" = flatten([for event in sort(each.value.events) : local.event_types[event]])
 
     detail = merge(
       {
-        Type        = [for event in sort(each.value.events) : local.event_types[event]]
         Application = { Id = [aws_appconfig_application.this.id] }
       },
       { for key in ["Environment"] : key => { Name = sort(each.value.environments) } if length(each.value.environments) > 0 },

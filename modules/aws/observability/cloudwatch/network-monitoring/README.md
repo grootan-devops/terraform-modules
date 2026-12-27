@@ -328,8 +328,8 @@ Import: internet, probe and flow monitors by name, a probe by `<monitor name>,<p
   need with `disabled`.
 - Availability, performance and flow alarms look back 25 minutes, as AWS asks. Probe alarms need three bad minutes of five, and
   `_round_trip` five of five.
-- AWS documents no dimensions for probe metrics. The module uses `Monitor`, the name that Grafana uses. If it were wrong,
-  `_packet_loss` would go off, because it also reports missing data.
+- Probe metrics have the dimensions `Monitor` and `Probe`, as in the [monitoring solution of AWS](https://github.com/aws-solutions-library-samples/guidance-for-automating-network-monitoring-and-alerting-on-aws/blob/main/lib/services/servicewidgetsets/networkmonitor.ts).
+  `_packet_loss` also goes off when the probes send no data.
 - A paused internet monitor sends no data, so its alarms stay quiet. They still cost money: add them to `disabled`.
 
 ### What can fail

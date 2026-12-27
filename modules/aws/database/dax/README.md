@@ -324,8 +324,8 @@ Off by default. `create = true` turns on every alarm with a default. Values are 
 | `connections` | `ClientConnections` | More clients on one node for 15 minutes | Only with a threshold |
 | `hit_rate` | `ItemCacheHits`, `QueryCacheHits`, `ScanCacheHits` and the misses | **Less** than this percent of reads come from the cache, for 15 minutes | Only with a threshold |
 
-- **Check once after the apply that `cpu` leaves the state "Insufficient data".** The alarms use the dimension `ClusterId` from the AWS page about
-  metrics, as other monitoring tools do. One AWS example writes `ClusterID`.
+- The alarms use the dimension [`ClusterId`](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/dax-metrics-dimensions-dax.html). Another AWS page writes `ClusterID` in an example: that is wrong, because CloudWatch
+  looks at capital letters.
 - The thresholds for `memory` and the network are our choice, AWS gives no number.
 - An encrypted topic must allow `cloudwatch.amazonaws.com`, also in its key policy. The complete example shows it.
 

@@ -248,7 +248,7 @@ The Terraform provider has no resource for these settings (checked with 6.75.0 o
 ### Alarms
 
 Off by default. The key is `<source in lowercase>_size`, such as `vpc_flow_size`, and the alarm exists only with a threshold in GiB. It
-watches the main Region. AWS does not show how it writes the names of the sources in this metric, so the first alarm needs a look.
+watches the main Region. The metric has the names of the sources as Security Lake [lists them](https://github.com/aws/agent-toolkit-for-aws/blob/main/skills/core-skills/aws-security/references/security-lake-sources.md), such as `VPC_FLOW`.
 
 ## Requirements & Providers
 

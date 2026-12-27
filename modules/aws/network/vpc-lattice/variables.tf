@@ -803,7 +803,7 @@ variable "kms_key_arn" {
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default: set create = true. error_rate (5 percent) and rate_limited (1) for each service, and gateway_port_allocation_errors (1) for each gateway work at once. All others exist only with your threshold. A key of thresholds or disabled is a kind for everything, such as latency_p99, or <label>_<kind> for one thing only, such as prices_latency_p99. See the README for every kind."
+  description = "CloudWatch alarms, off by default: set create = true. server_errors (5 in 5 minutes) and rate_limited (1) for each service, and gateway_port_allocation_errors (1) for each gateway work at once. All others exist only with your threshold. A key of thresholds or disabled is a kind for everything, such as latency, or <label>_<kind> for one thing only, such as prices_latency. See the README for every kind."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)

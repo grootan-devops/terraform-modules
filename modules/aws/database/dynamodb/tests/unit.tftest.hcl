@@ -2126,3 +2126,28 @@ run "refuse_schedule_end_before_start" {
 
   expect_failures = [var.capacity]
 }
+
+run "statement_for_zero_etl_covers_exports" {
+  command   = apply
+  state_key = "exports"
+
+  variables {
+    policy_statements = {
+      Glue = {
+        actions    = ["dynamodb:DescribeExport", "dynamodb:DescribeTable", "dynamodb:ExportTableToPointInTime"]
+        principals = [{ type = "Service", identifiers = ["glue.amazonaws.com"] }]
+        conditions = [{ test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] }]
+      }
+
+      Look = {
+        actions    = ["dynamodb:DescribeTable"]
+        principals = [{ type = "AWS", identifiers = ["arn:aws:iam::444455556666:role/reports"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode([for statement in jsondecode(aws_dynamodb_resource_policy.this["table"].policy).Statement : statement.Resource]) == jsonencode([["*"], ["arn:aws:dynamodb:us-east-1:111122223333:table/shop-dev-orders"]])
+    error_message = "Only the statement with DescribeExport must also cover the exports of the table."
+  }
+}

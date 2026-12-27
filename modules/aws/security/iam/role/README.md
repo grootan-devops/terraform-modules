@@ -27,7 +27,7 @@ permissions and one-hour sessions.
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | 41 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `account-settings/data-catalog` `lake_formation.admins`, `ai/agentcore/gateway` `role.arn`, `analytics/athena` `identity_center.role.arn`, `analytics/kinesis` `allow[*].principal_arns`, `analytics/kinesis` `consumers[*].principal_arns`, `analytics/lake-formation` `grants[*].to[*]`, `analytics/lake-formation` `locations[*].creators[*]`. All are in `catalog.json` |
+| `arn` | 44 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `account-settings/data-catalog` `lake_formation.admins`, `ai/agentcore/gateway` `role.arn`, `analytics/athena` `identity_center.role.arn`, `analytics/kinesis` `allow[*].principal_arns`, `analytics/kinesis` `consumers[*].principal_arns`, `analytics/lake-formation` `grants[*].to[*]`, `analytics/lake-formation` `locations[*].creators[*]`. All are in `catalog.json` |
 
 ## Values by environment
 

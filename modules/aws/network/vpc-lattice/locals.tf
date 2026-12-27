@@ -236,14 +236,14 @@ locals {
 locals {
   alarm_kinds = {
     service = {
-      error_rate = {
+      server_errors = {
         default    = 5
-        metric     = null
-        statistic  = null
-        period     = null
-        periods    = 5
-        datapoints = 3
-        problem    = "too many answers have a 5xx status, in percent. Look at failureReason in the access logs, and at the targets."
+        metric     = "HTTPCode_5XX_Count"
+        statistic  = "Sum"
+        period     = 300
+        periods    = 1
+        datapoints = 1
+        problem    = "too many answers have a 5xx status. Look at failureReason in the access logs, and at the targets."
       }
       rate_limited = {
         default    = 1
@@ -263,14 +263,14 @@ locals {
         datapoints = 2
         problem    = "requests get no answer in time. Look for slow targets."
       }
-      latency_p99 = {
+      latency = {
         default    = null
         metric     = "RequestTime"
-        statistic  = "p99"
+        statistic  = "Average"
         period     = 300
         periods    = 3
         datapoints = 3
-        problem    = "the slowest requests take longer than expected, in milliseconds. Look for slow targets."
+        problem    = "requests take longer than expected on average, in milliseconds. Look for slow targets."
       }
       denied_requests = {
         default    = null
@@ -428,6 +428,7 @@ locals {
     for source in local.alarm_sources : {
       for kind, alarm in local.alarm_kinds[source.type] : "${source.label}_${kind}" => merge(alarm, {
         kind       = kind
+        by_zone    = contains(["service", "target"], source.type)
         problem    = "${source.what} of ${local.rendered_name}: ${alarm.problem}"
         dimensions = { (local.alarm_dimensions[source.type]) = local.alarm_source_ids[source.type][source.key] }
         threshold  = lookup(var.alarms.thresholds, "${source.label}_${kind}", lookup(var.alarms.thresholds, kind, alarm.default))
@@ -443,31 +444,20 @@ locals {
       evaluation_periods  = alarm.periods
       datapoints_to_alarm = alarm.datapoints
       treat_missing_data  = "notBreaching"
-      namespace           = alarm.metric == null ? null : "AWS/VpcLattice"
-      metric_name         = alarm.metric
-      dimensions          = { for name, id in alarm.dimensions : name => id if alarm.metric != null }
-      statistic           = alarm.statistic == "p99" ? null : alarm.statistic
-      extended_statistic  = alarm.statistic == "p99" ? "p99" : null
-      period              = alarm.period
+      namespace           = alarm.by_zone ? null : "AWS/VpcLattice"
+      metric_name         = alarm.by_zone ? null : alarm.metric
+      dimensions          = { for name, id in alarm.dimensions : name => id if !alarm.by_zone }
+      statistic           = alarm.by_zone ? null : alarm.statistic
+      period              = alarm.by_zone ? null : alarm.period
 
-      metric_queries = merge(
-        {
-          for id, expression in { percent = "IF(requests > 0, 100 * errors / requests, 0)" } : id => {
-            expression                    = expression
-            label                         = "Answers with 5xx in percent"
-            return_data                   = true
-          } if alarm.metric == null
-        },
-        {
-          for id, metric in { errors = "HTTPCode_5XX_Count", requests = "TotalRequestCount" } : id => {
-            namespace                = "AWS/VpcLattice"
-            metric_name              = metric
-            dimensions               = alarm.dimensions
-            stat                     = "Sum"
-            period                   = 60
-          } if alarm.metric == null
-        },
-      )
+      metric_queries = {
+        for name, id in alarm.dimensions : "all_zones" => {
+          expression  = "SELECT ${alarm.statistic == "Average" ? "AVG" : "SUM"}(${alarm.metric}) FROM \"AWS/VpcLattice\" WHERE ${name} = '${id}'"
+          label       = alarm.metric
+          period      = alarm.period
+          return_data = true
+        } if alarm.by_zone
+      }
     } if var.alarms.create && alarm.threshold != null && !contains(var.alarms.disabled, key) && !contains(var.alarms.disabled, alarm.kind)
   }
 }

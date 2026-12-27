@@ -127,7 +127,7 @@ locals {
               Sid      = label
               Effect   = statement.effect
               Action   = statement.actions
-              Resource = concat([arn], local.has_indexes ? ["${arn}/index/*"] : [])
+              Resource = contains(statement.actions, "dynamodb:DescribeExport") ? ["*"] : concat([arn], local.has_indexes ? ["${arn}/index/*"] : [])
               Principal = {
                 for type in distinct(statement.principals[*].type) : type => flatten([for principal in statement.principals : principal.identifiers if principal.type == type])
               }

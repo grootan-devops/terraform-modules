@@ -421,10 +421,11 @@ Off by default. With `create = true` the first two exist.
 | `latency` | Average milliseconds until the answer starts, for 15 minutes | Only with a value in `thresholds` |
 | `denied` | Calls that no policy permits, also in `LOG_ONLY`. Needs `policies` | Only with a value in `thresholds` |
 
-AWS does not say which dimensions come together, so the alarms ask with Metrics Insights for the ARN of the gateway or the ID of the
-policy engine. If one metric comes with several sets of dimensions, a request counts more than once. AWS shows the ARN in an example. For
-`denied` it documents the dimension `PolicyEngine`, but not if the value is the ID. It lists calls and lists of tools for it, so tools
-that a policy only hides from a list probably count too. Look at the alarms once after the first calls.
+AgentCore writes each request under several sets of dimensions, so the alarms are Metrics Insights queries over all of them, for the
+[ARN of the gateway](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-gateway-metrics.html) or the
+[ID of the policy engine](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-policy-metrics.html), as an [example of AWS](https://github.com/aws-samples/sample-agent-harness-evaluation-starterkit/blob/main/release/policy.sh) shows.
+**One request counts more than once**: set `user_errors` and `denied` higher than the number of requests. `denied` counts only real calls
+(`AuthorizeAction`), and not the tools that a policy hides from a list.
 
 ## Requirements & Providers
 

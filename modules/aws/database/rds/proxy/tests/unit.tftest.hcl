@@ -369,7 +369,7 @@ run "both_ways" {
   }
 
   assert {
-    condition     = local.alarms["availability"].comparison_operator == "LessThanThreshold" && local.alarms["availability"].threshold == 95 && local.alarms["availability"].metric_queries["availability"].period == 60 && local.alarms["availability"].metric_queries["availability"].expression == "SELECT AVG(AvailabilityPercentage) FROM SCHEMA(\"AWS/RDS\", ProxyName, TargetGroup, TargetRole) WHERE ProxyName = 'shop-prod-orders' AND TargetRole != 'READ_ONLY'" && jsonencode(local.alarms["borrow_latency"].dimensions) == jsonencode({ ProxyName = "shop-prod-orders" }) && toset(keys(output.alarm_arns)) == toset(["availability", "borrow_latency", "client_connections", "connect_failures", "connections", "login_failures", "pinned"])
+    condition     = local.alarms["availability"].comparison_operator == "LessThanThreshold" && local.alarms["availability"].threshold == 95 && local.alarms["availability"].metric_queries["availability"].period == 60 && local.alarms["availability"].metric_queries["availability"].expression == "SELECT AVG(AvailabilityPercentage) FROM SCHEMA(\"AWS/RDS\", ProxyName, TargetGroup, TargetRole) WHERE ProxyName = 'shop-prod-orders' AND TargetRole != 'READ_ONLY' AND TargetRole != 'READONLY'" && jsonencode(local.alarms["borrow_latency"].dimensions) == jsonencode({ ProxyName = "shop-prod-orders" }) && toset(keys(output.alarm_arns)) == toset(["availability", "borrow_latency", "client_connections", "connect_failures", "connections", "login_failures", "pinned"])
     error_message = "Every alarm must name this proxy."
   }
 

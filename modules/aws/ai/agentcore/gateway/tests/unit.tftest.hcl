@@ -861,7 +861,7 @@ run "logs_traces_and_alarms" {
   }
 
   assert {
-    condition     = toset(keys(output.alarm_arns)) == toset(["system_errors", "user_errors", "latency", "denied"]) && local.alarms.system_errors.threshold == 5 && local.alarms.latency.evaluation_periods == 3 && local.alarms.system_errors.metric_queries.requests.expression == "SELECT SUM(SystemErrors) FROM \"AWS/Bedrock-AgentCore\" WHERE Resource = 'arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-tools-a1b2c3d4e5'" && local.alarms.denied.metric_queries.requests.expression == "SELECT SUM(DenyDecisions) FROM \"AWS/Bedrock-AgentCore\" WHERE PolicyEngine = 'shop_prod_tools_mocked-a1b2c3d4e5'"
+    condition     = toset(keys(output.alarm_arns)) == toset(["system_errors", "user_errors", "latency", "denied"]) && local.alarms.system_errors.threshold == 5 && local.alarms.latency.evaluation_periods == 3 && local.alarms.system_errors.metric_queries.requests.expression == "SELECT SUM(SystemErrors) FROM \"AWS/Bedrock-AgentCore\" WHERE Resource = 'arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-tools-a1b2c3d4e5'" && local.alarms.denied.metric_queries.requests.expression == "SELECT SUM(DenyDecisions) FROM \"AWS/Bedrock-AgentCore\" WHERE PolicyEngine = 'shop_prod_tools_mocked-a1b2c3d4e5' AND OperationName = 'AuthorizeAction'"
     error_message = "Each alarm must look at this gateway or its policy engine only."
   }
 }

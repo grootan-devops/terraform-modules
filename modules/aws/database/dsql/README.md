@@ -6,8 +6,8 @@ maintenance window. Two calls of the module make one database in two Regions, an
 With only the required inputs you get a cluster in one Region over three zones, encrypted with your key, protected against deletion, and
 closed for the internet. Backups, streams, alarms and alerts are off.
 
-> **A new cluster has no backup.** The provider cannot turn on point-in-time recovery yet. Turn it on once after the first apply, with one command:
-> see [Backup and restore](#backup-and-restore). Or use `backup`.
+> **A new cluster has no backup.** The provider cannot turn on point-in-time recovery yet. Turn it on once after the first apply, **in every environment**,
+> with one command: see [Backup and restore](#backup-and-restore). `backup` is a second way, not a replacement.
 
 You pay for work (DPU) and for storage, not for time. An idle cluster costs only its storage. See
 [prices](https://aws.amazon.com/rds/aurora/dsql/pricing/).
@@ -47,6 +47,8 @@ You pay for work (DPU) and for storage, not for time. An idle cluster costs only
 | --- | --- | --- | --- | --- |
 | `deletion_protection` | `false` | `true` | `true` | `true` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
+
+Turn on point-in-time recovery in every environment, by AWS CLI: 1 day in dev, 7 in uat, 14 in preprod, 35 in prod.
 
 It is the same size in every environment, because it grows by itself and costs nothing while idle. Turn on `backup` from uat on. A second Region only for prod, and test it once in preprod.
 
@@ -199,7 +201,7 @@ For `encryption = "aws_key"` the value is `AWS_OWNED_KMS_KEY`. Wait until the st
 | Default | **Off** | Off |
 | Turn it on | AWS CLI, see below | `backup` |
 
-Point-in-time recovery, for each cluster once:
+Point-in-time recovery, for each cluster once, with two Regions in both:
 
 ```bash
 aws dsql update-cluster --region us-east-1 --identifier <output id> --recovery-period-in-days 7
@@ -211,14 +213,24 @@ aws dsql update-cluster --region us-east-1 --identifier <output id> --recovery-p
 - **AWS Backup fails for an idle cluster:** it must be active. Let something connect shortly before the backup, or use point-in-time recovery.
 - For two Regions, AWS Backup needs a copy of the backup in both Regions to restore.
 
-**Restore:** it always makes a new cluster with another ID and address, by `aws dsql create-cluster --source ...` or in AWS Backup. Then:
+**Restore:** it always makes a new cluster with another ID and address. From AWS Backup use its console. To a point in time:
+
+```bash
+aws dsql get-cluster --region us-east-1 --identifier <old id> --query recoveryDetails
+aws dsql create-cluster --region us-east-1 \
+  --source '{"pointInTime":{"sourceClusterIdentifier":"<old id>","target":{"timestamp":"2026-12-24T10:00:00.000Z"}}}'
+aws dsql wait cluster-active --region us-east-1 --identifier <new id>
+```
+
+The first command shows how far you can go back. A deleted cluster can be restored too, as long as its days are not over; for it add `--include-deleted` to the first command. For two Regions follow the
+[steps of AWS](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/point-in-time-recovery.html). Then:
 
 1. Import it into a new call of the module: `terraform import module.orders_restored.aws_dsql_cluster.this <new id>`. For a cluster in two Regions
    do it for both, and for `aws_dsql_cluster_peering.this[0]` too.
    Two Regions: first give both new clusters the right key and protection with `aws dsql update-cluster --deletion-protection-enabled --kms-encryption-key <ARN>`, because
    Terraform cannot change them.
 2. Apply. This sets the key, the policy, deletion protection, streams and alarms again.
-3. Turn on point-in-time recovery for it, make a new VPC endpoint, and give the apps the new `private_endpoint`. Give the roles of the apps the new policy.
+3. After a restore from AWS Backup turn on point-in-time recovery again. A restore to a point in time keeps the days of the old cluster. Make a new VPC endpoint, and give the apps the new `private_endpoint`. Give the roles of the apps the new policy.
 
 ### Streams
 
@@ -305,11 +317,18 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| Point-in-time recovery | `aws dsql update-cluster --identifier <id> --recovery-period-in-days 7` | **Turn it on**, 7 days or more. Without it and without `backup`, deleted data is gone |
+| Point-in-time recovery | `aws dsql update-cluster --identifier <id> --recovery-period-in-days 7` | **Turn it on in every environment.** Without it and without `backup`, deleted data is gone. The provider is [working on it](https://github.com/hashicorp/terraform-provider-aws/issues/51812) |
 | Three Regions without a witness | `aws dsql create-cluster --multi-region-properties multiRegionEnabled=true` | Use two Regions and a witness |
 | Restore from a point in time | `aws dsql create-cluster --source ...`, then import | See [Backup and restore](#backup-and-restore) |
 | Advanced monitoring, such as statistics for each statement (metric groups) | The console, or `aws dsql update-cluster --metric-groups` | Off: it costs money |
 | Preview versions and clusters that delete themselves | The console | Never for real data |
+
+**Why not with `aws_cloudcontrolapi_resource`?** The CloudFormation type `AWS::DSQL::Cluster` has the days, but this resource is not safe for a database:
+
+- On a change it sends only what changed. AWS adds the rest from what it can read, and it [cannot read](https://docs.aws.amazon.com/cloudformation-cli/latest/userguide/resource-type-schema.html) the KMS key and the source of a restore.
+  So a change of the days or of a tag would reach AWS without your key, and [without a key AWS takes its own](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-dsql-cluster.html). Terraform would not show it. What AWS really does then is not confirmed.
+- It cannot import. A restored cluster, or one that is lost from the state, could never come back to Terraform.
+- It does not repair what somebody changes by hand, such as recovery that is turned off.
 
 ### What Terraform does not show
 
@@ -379,7 +398,7 @@ See [quotas](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quota
 | Feature | Behaviour |
 | --- | --- |
 | Deletion protection | On by default. In AWS always on: `false` only lets Terraform delete |
-| Backup and recovery | Point-in-time recovery only by AWS CLI, because the provider cannot set it. `backup` for AWS Backup, off by default |
+| Backup and recovery | **Off in a new cluster.** Turn on point-in-time recovery by AWS CLI, because the provider cannot set it. `backup` for AWS Backup, off by default |
 | KMS encryption | Your key by default, or the key of AWS |
 | Encryption in transit | Always TLS |
 | Logs | The audit log goes only to S3, with `observability/cloudwatch/export`. CloudTrail records changes, and connections as data events |

@@ -1152,18 +1152,18 @@ run "alarms_defaults" {
   }
 
   assert {
-    condition     = toset(keys(output.alarm_arns)) == toset(["prices_error_rate", "prices_rate_limited", "data_gateway_port_allocation_errors"]) && local.alarms["prices_error_rate"].threshold == 5 && local.alarms["prices_rate_limited"].threshold == 1 && local.alarms["data_gateway_port_allocation_errors"].threshold == 1
+    condition     = toset(keys(output.alarm_arns)) == toset(["prices_server_errors", "prices_rate_limited", "data_gateway_port_allocation_errors"]) && local.alarms["prices_server_errors"].threshold == 5 && local.alarms["prices_rate_limited"].threshold == 1 && local.alarms["data_gateway_port_allocation_errors"].threshold == 1
     error_message = "Only the alarms with a default threshold may exist."
   }
 
   assert {
-    condition     = local.alarms["prices_rate_limited"].dimensions["Service"] == "svc-0123456789abcdef0" && local.alarms["data_gateway_port_allocation_errors"].dimensions["Resource Gateway Id"] == "rgw-0123456789abcdef0"
+    condition     = local.alarms["prices_rate_limited"].metric_queries["all_zones"].expression == "SELECT SUM(HTTPCode_VpcLattice_429_Count) FROM \"AWS/VpcLattice\" WHERE Service = 'svc-0123456789abcdef0'" && local.alarms["data_gateway_port_allocation_errors"].dimensions["Resource Gateway Id"] == "rgw-0123456789abcdef0"
     error_message = "Each alarm must watch the thing of its label."
   }
 
   assert {
-    condition     = local.alarms["prices_error_rate"].metric_queries["errors"].dimensions["Service"] == "svc-0123456789abcdef0" && local.alarms["prices_error_rate"].metric_queries["errors"].metric_name == "HTTPCode_5XX_Count" && local.alarms["prices_error_rate"].metric_queries["requests"].metric_name == "TotalRequestCount" && local.alarms["prices_error_rate"].metric_queries["percent"].return_data && local.alarms["prices_error_rate"].metric_name == null
-    error_message = "The error rate must be the percentage of answers with 5xx of this service."
+    condition     = local.alarms["prices_server_errors"].metric_queries["all_zones"].expression == "SELECT SUM(HTTPCode_5XX_Count) FROM \"AWS/VpcLattice\" WHERE Service = 'svc-0123456789abcdef0'" && local.alarms["prices_server_errors"].metric_queries["all_zones"].period == 300 && local.alarms["prices_server_errors"].namespace == null && length(local.alarms["prices_server_errors"].dimensions) == 0
+    error_message = "The metrics of a service exist only for each zone, so the alarm must add up all zones."
   }
 }
 
@@ -1193,11 +1193,11 @@ run "alarms_all" {
     }
     alarms = {
       create   = true
-      disabled = ["rate_limited", "stock_error_rate", "prices_api_target_tls_errors"]
+      disabled = ["rate_limited", "stock_server_errors", "prices_api_target_tls_errors"]
       thresholds = {
         request_timeouts                    = 1
-        latency_p99                         = 500
-        stock_latency_p99                   = 900
+        latency                             = 500
+        stock_latency                       = 900
         denied_requests                     = 10
         prices_request_count                = 1000
         target_connection_errors            = 2
@@ -1218,8 +1218,8 @@ run "alarms_all" {
 
   assert {
     condition = toset(keys(output.alarm_arns)) == toset([
-      "prices_error_rate", "prices_request_timeouts", "prices_latency_p99", "prices_denied_requests", "prices_request_count",
-      "stock_request_timeouts", "stock_latency_p99", "stock_denied_requests",
+      "prices_server_errors", "prices_request_timeouts", "prices_latency", "prices_denied_requests", "prices_request_count",
+      "stock_request_timeouts", "stock_latency", "stock_denied_requests",
       "prices_api_target_connection_errors", "prices_api_target_connection_timeouts",
       "data_gateway_port_allocation_errors", "data_gateway_bytes_processed",
       "orders_resource_packets_dropped", "orders_resource_active_flows",
@@ -1229,17 +1229,17 @@ run "alarms_all" {
   }
 
   assert {
-    condition     = local.alarms["prices_latency_p99"].threshold == 500 && local.alarms["stock_latency_p99"].threshold == 900 && local.alarms["prices_api_target_connection_errors"].threshold == 9 && local.alarms["orders_resource_active_flows"].threshold == 50 && local.alarms["orders_vpc_active_flows"].threshold == 60
+    condition     = local.alarms["prices_latency"].threshold == 500 && local.alarms["stock_latency"].threshold == 900 && local.alarms["prices_api_target_connection_errors"].threshold == 9 && local.alarms["orders_resource_active_flows"].threshold == 50 && local.alarms["orders_vpc_active_flows"].threshold == 60
     error_message = "A threshold with a label must win."
   }
 
   assert {
-    condition     = local.alarms["prices_api_target_connection_errors"].dimensions["TargetGroup"] == "tg-0123456789abcdef0" && local.alarms["orders_resource_active_flows"].dimensions["Resource Configuration Id"] == "rcfg-0123456789abcdef0" && local.alarms["orders_vpc_active_flows"].dimensions["Service Network VPC Association Id"] == "snva-0123456789abcdef0"
+    condition     = local.alarms["prices_api_target_connection_errors"].metric_queries["all_zones"].expression == "SELECT SUM(ConnectionErrorCount) FROM \"AWS/VpcLattice\" WHERE TargetGroup = 'tg-0123456789abcdef0'" && local.alarms["orders_resource_active_flows"].dimensions["Resource Configuration Id"] == "rcfg-0123456789abcdef0" && local.alarms["orders_vpc_active_flows"].dimensions["Service Network VPC Association Id"] == "snva-0123456789abcdef0"
     error_message = "A VPC and a resource with the same label must each have their own alarm."
   }
 
   assert {
-    condition     = local.alarms["prices_latency_p99"].extended_statistic == "p99" && local.alarms["prices_latency_p99"].statistic == null && local.alarms["orders_resource_active_flows"].statistic == "Maximum" && local.alarms["prices_request_count"].period == 3600
+    condition     = local.alarms["prices_latency"].metric_queries["all_zones"].expression == "SELECT AVG(RequestTime) FROM \"AWS/VpcLattice\" WHERE Service = 'svc-0123456789abcdef0'" && local.alarms["prices_latency"].metric_queries["all_zones"].period == 300 && local.alarms["orders_resource_active_flows"].statistic == "Maximum" && local.alarms["prices_request_count"].metric_queries["all_zones"].period == 3600
     error_message = "The statistic and the period must fit the kind of alarm."
   }
 }
@@ -1285,7 +1285,7 @@ run "alarms_unknown_disabled" {
 
   variables {
     services = { prices = { listeners = { https = {} } } }
-    alarms   = { create = true, disabled = ["stock_error_rate"] }
+    alarms   = { create = true, disabled = ["stock_server_errors"] }
   }
 
   expect_failures = [var.alarms]

@@ -41,7 +41,7 @@ you can restore to any second of the last 35 days. Only your own account can use
 
 | Output | Goes to |
 | --- | --- |
-| `arn` | `analytics/opensearch/ingestion` `source_data.dynamodb.table_arn`, `analytics/redshift` `integrations[*].source_arn`, `database/dax` `tables[*].arn`, `integration/appsync/events` `data_sources[*].dynamodb.table_arn`, `integration/appsync/graphql` `data_sources[*].dynamodb.table_arn`, `integration/step-functions` `access.tables`, `storage/backup` `plans[*].resources.arns` |
+| `arn` | 9 inputs of other modules, such as `account-settings/data-catalog` `zero_etl[*].source_arns`, `analytics/glue` `zero_etl[*].sources[*].dynamodb_table.arn`, `analytics/opensearch/ingestion` `source_data.dynamodb.table_arn`, `analytics/redshift` `integrations[*].source_arn`, `database/dax` `tables[*].arn`, `integration/appsync/events` `data_sources[*].dynamodb.table_arn`, `integration/appsync/graphql` `data_sources[*].dynamodb.table_arn`, `integration/step-functions` `access.tables`. All are in `catalog.json` |
 | `reader_policy_json` | `security/iam/group` `inline_policies[*].json` |
 | `stream_arn` | `compute/lambda` `event_sources[*].arn`, `integration/eventbridge/pipe` `event_source.arn` |
 | `writer_policy_json` | `ai/agentcore/agent` `inline_policies`, `compute/batch` `job_definitions[*].inline_policies`, `compute/ec2` `inline_policies`, `compute/ecs` `services[*].inline_policies`, `compute/eks` `apps[*].inline_policies`, `compute/lambda` `inline_policies`, `compute/lambda-web` `execution_role.inline_policies`, `security/iam/role` `inline_policies[*].json` |
@@ -217,6 +217,17 @@ items = {
 - **Items are in the Terraform state.** No secrets and no personal data.
 - The role that runs Terraform needs `dynamodb:PutItem`, `GetItem`, `UpdateItem` and `DeleteItem`, and `kms:Decrypt` on your key.
 
+### Zero-ETL
+
+AWS can copy the table into a data lake or a warehouse and keep the copy up to date. The copy is made there, and the table only needs `point_in_time_recovery`, a key that is not `aws/dynamodb`, and a statement in `policy_statements`:
+
+| Copy to | Made by | Service in the statement |
+| --- | --- | --- |
+| S3 Tables or files in S3 | [`zero_etl` of `analytics/glue`](../../analytics/glue/README.md#zero-etl) | `glue.amazonaws.com` |
+| Redshift | [`integrations` of `analytics/redshift`](../../analytics/redshift/README.md#zero-etl) | `redshift.amazonaws.com` |
+
+The actions are `dynamodb:DescribeTable`, `dynamodb:ExportTableToPointInTime` and `dynamodb:DescribeExport`. With the last one the statement has the resource `*`, as AWS writes it, because an export has an ARN of its own. In the policy of a table this means only this table.
+
 ### Save the table to S3
 
 An export is a single action, so it is not in this module. One time:
@@ -360,7 +371,8 @@ Off by default. Each entry sends its events to one SNS topic. `enabled = false` 
 
 - They need a CloudTrail trail in this Region. The topic and its key must allow `events.amazonaws.com`, as in the complete example.
 - They also come when Terraform makes the change. They do not see calls for a copy in another Region.
-- AWS does not list `UpdateContinuousBackups` and the policy calls in its table of CloudTrail events. That they arrive is not confirmed.
+- The AWS table of CloudTrail events lacks `UpdateContinuousBackups` and the policy calls. An [example of AWS](https://github.com/aws-samples/sample-adlytics-ai/blob/main/infra/lib/constructs/agent-quality/record-integrity.ts) catches
+  `UpdateContinuousBackups` in the same way, by `tableName`.
 
 ## Requirements & Providers
 

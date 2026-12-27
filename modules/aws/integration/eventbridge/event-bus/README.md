@@ -310,8 +310,7 @@ Off by default. With `create = true` all exist except `<label>_backlog_age`.
 | `<label>_dead_letters_failed` | Not even the dead-letter queue took them | More than 0 |
 | `<label>_backlog_age` | The oldest event waits too long, in milliseconds | Only with a value in `thresholds` |
 
-The AWS page uses the name as the dimension for the metrics of publishing, and the name with the ID for subscribers. The first one is
-not confirmed: look at the two `publish_` alarms once after the first events.
+The dimension is the name of the bus for the metrics of publishing, and the name with the ID [for subscribers](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-observability.html).
 
 ## Requirements & Providers
 

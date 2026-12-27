@@ -352,10 +352,10 @@ module "lattice" {
     disabled      = ["prices_servers_target_tls_errors", "legacy_resource_active_flows"]
 
     thresholds = {
-      error_rate                     = 2
+      server_errors                  = 20
       rate_limited                   = 1
       request_timeouts               = 10
-      latency_p99                    = 2000
+      latency                        = 2000
       denied_requests                = 50
       prices_request_count           = 5000000
       target_connection_errors       = 20

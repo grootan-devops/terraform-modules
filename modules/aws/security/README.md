@@ -18,7 +18,7 @@ its own account. In a shared account only parts can be left out, such as resourc
 | A password, API key or login | [`secrets-manager`](secrets-manager/README.md), with a value that Terraform never sees |
 | Plain settings, or cheap secrets | [`ssm/parameter-store`](ssm/parameter-store/README.md) |
 | Rights for a function, container or service | [`iam/role`](iam/role/README.md). Most compute modules make their own |
-| HTTPS | [`acm`](acm/README.md) |
+| HTTPS, also for servers outside AWS that renew by ACME | [`acm`](acm/README.md) |
 | Login for the users of your app, and what they may do | [`cognito`](cognito/README.md), [`verified-permissions`](verified-permissions/README.md) |
 | Access to accounts for people, or for pipelines without keys | [`iam/identity-center`](iam/identity-center/README.md), [`iam/identity-provider`](iam/identity-provider/README.md) |
 | A login or group inside one account, only where identity center cannot be used | [`iam/user`](iam/user/README.md), [`iam/group`](iam/group/README.md) |

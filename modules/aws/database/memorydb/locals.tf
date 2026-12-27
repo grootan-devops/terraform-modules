@@ -86,7 +86,7 @@ locals {
     global_lag = {
       metric  = "MultiRegionClusterReplicationLag"
       default = var.global == null ? null : 60000
-      text    = "milliseconds pass until a write of another Region arrives here. If the Region has a problem, send your users to a healthy one."
+      text    = "milliseconds pass until a write of another Region arrives, for one of the multi-Region clusters in this Region. If the Region has a problem, send your users to a healthy one."
     }
     login_failures = {
       metric  = "AuthenticationFailures"
@@ -138,7 +138,7 @@ locals {
 
       metric_queries = {
         worst_node = {
-          expression  = "SELECT ${contains(keys(local.low_alarms), key) ? "MIN" : "MAX"}(${alarm.metric}) FROM \"AWS/MemoryDB\" WHERE ClusterName = '${local.cluster_name}'"
+          expression  = "SELECT ${contains(keys(local.low_alarms), key) ? "MIN" : "MAX"}(${alarm.metric}) FROM \"AWS/MemoryDB\"${key == "global_lag" ? "" : " WHERE ClusterName = '${local.cluster_name}'"}"
           label       = alarm.metric
           period      = 300
           return_data = true
