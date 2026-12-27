@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import catalog
+import fields
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -290,6 +291,34 @@ def standard_checks(module):
     return errors
 
 
+def module_at(base):
+    """Find the directory of a module source: an address of this library, or a path from base."""
+    def resolve(source):
+        ours = re.search(r"terraform-modules(?:\.git)?//(modules/[\w/-]+)", source)
+        return ROOT / ours.group(1) if ours else (base / source).resolve() if source.startswith(".") else None
+
+    return resolve
+
+
+def field_checks(module):
+    """Fields that Terraform would drop without a message, in the example, the README and all tests."""
+    if module.relative_to(ROOT).parts[:2] != ("modules", "aws"):
+        return []
+    errors = []
+    for path in sorted(module.rglob("*")):
+        text = path.read_text() if path.suffix in (".tf", ".md") or path.name.endswith(".tftest.hcl") else ""
+        if path.name.endswith(".tftest.hcl"):
+            tests = next(parent for parent in path.parents if parent.name == "tests")
+            found = fields.test_file_errors(text, tests.parent)
+        elif path.suffix == ".md":
+            blocks = re.findall(r"(?ms)^```(?:hcl|terraform)\n(.*?)^```", text)
+            found = [error for block in blocks for error in fields.call_errors(block, module_at(path.parent))]
+        else:
+            found = fields.call_errors(text, module_at(path.parent))
+        errors += [f"{path.relative_to(ROOT)}: {error}" for error in found]
+    return errors
+
+
 KMS_KEY_VARIABLES = ("kms_key_arn", "kms_key_id")
 
 
@@ -435,10 +464,11 @@ def own_answer(module, name, body, text):
         return "aws_vpc.this", {
             "id": f"vpc-{short}",
             "arn": f"arn:aws:ec2:{account}:vpc/vpc-{short}",
-            "ipv6_cidr_block": f"2a05:d018:{own[:4]}:{own[4:6]}00::/56",
+            # No 0 in front: AWS writes addresses without it.
+            "ipv6_cidr_block": f"2a05:d018:a{own[1:4]}:b{own[5]}00::/56",
         }
     if module == "network/security-group":
-        return "aws_security_group.this", {"id": f"sg-{short}"}
+        return "aws_security_group.this", {"id": f"sg-{short}", "arn": f"arn:aws:ec2:{account}:security-group/sg-{short}"}
     if module == "network/transit-gateway/vpc-attachment":
         return "aws_ec2_transit_gateway_vpc_attachment.this", {"id": f"tgw-attach-{short}"}
     if module == "security/iam/role":
@@ -625,6 +655,128 @@ def mock_answers(directory, scratch, text, home=MOCKS_ACCOUNT, zones=()):
     return parts
 
 
+# What a person passes to a sandbox test with -var, by the name of the variable.
+SANDBOX_VALUES = {
+    "server_certificate_arn": f"arn:aws:acm:{MOCKS_REGION}:{MOCKS_ACCOUNT}:certificate/0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f",
+    "sandbox_account_id": MOCKS_ACCOUNT,
+    "sandbox_other_account_id": "444455556666",
+    "sandbox_principal_arn": f"arn:aws:iam::{MOCKS_ACCOUNT}:role/sandbox",
+    "sandbox_role_arn": f"arn:aws:iam::{MOCKS_ACCOUNT}:role/sandbox",
+    "sandbox_source_role_arn": "arn:aws:iam::444455556666:role/sandbox",
+    "sandbox_region": MOCKS_REGION,
+    "sandbox_other_region": "us-east-1",
+    "sandbox_second_region": "us-east-1",
+    "sandbox_regions": [MOCKS_REGION, "us-east-1"],
+    "sandbox_zone": f"{MOCKS_REGION}a",
+    "sandbox_zone_a": f"{MOCKS_REGION}a",
+    "sandbox_zone_b": f"{MOCKS_REGION}b",
+    "sandbox_second_zone": f"{MOCKS_REGION}b",
+    "sandbox_zones": [f"{MOCKS_REGION}a", f"{MOCKS_REGION}b"],
+    "sandbox_subnet_id": "subnet-0a1b2c3d4e5f60711",
+    "sandbox_subnet_ids": ["subnet-0a1b2c3d4e5f60711", "subnet-0a1b2c3d4e5f60712", "subnet-0a1b2c3d4e5f60713"],
+    "sandbox_security_group_id": "sg-0a1b2c3d4e5f60711",
+    "sandbox_secret_arn": f"arn:aws:secretsmanager:{MOCKS_REGION}:{MOCKS_ACCOUNT}:secret:sandbox-AbCdEf",
+    "sandbox_table_arn": f"arn:aws:dynamodb:{MOCKS_REGION}:{MOCKS_ACCOUNT}:table/sandbox",
+    "sandbox_topic_arn": f"arn:aws:sns:{MOCKS_REGION}:{MOCKS_ACCOUNT}:sandbox",
+    "sandbox_code_bucket": "sandbox-code",
+    "sandbox_code_key": "app.zip",
+    "sandbox_domain": "sandbox.example.org",
+    "sandbox_zone_id": "Z0123456789ABCDEFGHIJ",
+    "sandbox_express_zone_id": "euw1-az1",
+    "sandbox_managed_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071",
+    "sandbox_database": "sandbox",
+    "sandbox_table": "orders",
+    "sandbox_column": "email",
+}
+
+
+def rehearsal(target, module, scratch):
+    """Write each sandbox test again below tests/rehearsal, with mock answers and without its asserts, and return its variables.
+
+    It shows what fails before AWS is asked: a changed input of another module, a value that a rule refuses, a missing variable.
+    The real provider must never run here, so every provider block becomes a mock.
+    """
+    folder = target / "tests/rehearsal"
+    names = set()
+    special_file = target / "tests/sandbox.auto.hcl"
+    special = special_file.read_text() if special_file.is_file() else ""
+    for path in sorted((target / "tests/sandbox").glob("*.tftest.hcl")):
+        text = re.sub(r"(?ms)^  assert \{\n.*?^  \}\n", "", path.read_text())
+        # Only the real AWS makes a check of a resource fail. A rule of an input fails here too.
+        text = re.sub(
+            r'(?ms)^run "[\w-]+" \{\n.*?^\}\n',
+            lambda run: "" if re.search(r"(?m)^  expect_failures = \[(?!var\.)", run.group(0)) else run.group(0),
+            text,
+        )
+        regions = {}
+
+        def mock(block):
+            alias = re.search(r'(?m)^  alias\s*=\s*"([^"]+)"', block.group(0))
+            region = re.search(r'(?m)^  region\s*=\s*"([^"]+)"', block.group(0))
+            # A provider with another Region or role as a variable is the second one.
+            other = "us-east-1" if re.search(r"(?m)^  region\s*=\s*var\.", block.group(0)) else MOCKS_REGION
+            account = "444455556666" if "assume_role" in block.group(0) else MOCKS_ACCOUNT
+            name = alias and alias.group(1)
+            regions[name] = region.group(1) if region else other
+            return mock_provider(scratch, target, name, regions[name], account)
+
+        text = re.sub(r'(?ms)^provider "aws" \{\}\n|^provider "aws" \{\n.*?^\}\n', mock, text)
+        if not regions or re.search(r'(?m)^\s*provider\s+"', text):
+            raise AssertionError(f"{module.relative_to(ROOT)}: {path.name} needs provider \"aws\" blocks that the gate can replace with mocks")
+        used = set(re.findall(r'(?m)^variable "(\w+)"', text))
+        names |= used
+        text = re.sub(
+            r'(?ms)^run "([\w-]+)" \{\n(.*?)^\}\n',
+            lambda run: f'run "{run.group(1)}" {{\n{run.group(2)}{run_answers(run, text, target, regions, special)}}}\n',
+            text,
+        )
+        # What stands outside of the runs in the special answers is for every run.
+        everywhere = re.sub(r'(?ms)^run "[\w-]+" \{\n.*?^\}\n', "", special)
+        folder.mkdir(exist_ok=True)
+        (folder / path.name).write_text(f"{text}\n{everywhere}")
+    missing = sorted(names - SANDBOX_VALUES.keys())
+    if missing:
+        raise AssertionError(f"tests/verify_modules.py: SANDBOX_VALUES has no value for {', '.join(missing)}")
+    return sorted(names)
+
+
+def run_answers(run, text, target, regions, special):
+    """Own IDs for the network, groups and roles that one run of a sandbox test makes, and the answers that only this run needs."""
+    name, body = run.group(1), run.group(2)
+    alias = re.search(r"\baws\s*=\s*aws\.(\w+)", body)
+    region = regions.get(alias and alias.group(1)) or next(iter(regions.values()))
+    # A zone that the test makes from the Region in an ARN.
+    body = re.sub(r'\$\{split\(":", [\w.]+\)\[3\]\}', region, body)
+    for variable, value in SANDBOX_VALUES.items():
+        for index, item in enumerate(value if isinstance(value, list) else [value]):
+            place = rf"var\.{variable}" + (rf"\[{index}\]" if isinstance(value, list) else r"\b")
+            body = re.sub(rf"\$\{{{place}\}}", item, re.sub(rf"\({place}\)", f'"{item}"', body))
+    source = re.search(r'(?ms)^  module \{\n\s*source\s*=\s*"([^"]+)"', body)
+    path = (target / source.group(1)).resolve() if source else target
+    # Two runs with one state are the same resources.
+    state = re.search(r'(?m)^  state_key\s*=\s*"([^"]+)"', body)
+    own = re.sub(r"\W", "-", state.group(1) if state else name if source else "main")
+    called = path.as_posix().partition("/modules/aws/")[2]
+    # The arguments of a run are two characters further to the right than those of a module.
+    body = re.sub(r"(?m)^  ", "", body)
+    parts = second_zones(path, "", region, body) if path.is_dir() else []
+    answer = own_answer(called, own, body, text)
+    if answer and answer[1]:
+        values = "\n".join(f"    {key} = {json.dumps(value)}" for key, value in answer[1].items())
+        parts.append(f"override_resource {{\n  target = {answer[0]}\n  values = {{\n{values}\n  }}\n}}\n")
+    if called == "network/vpc":
+        for tier, ranges in re.findall(r"(?s)([\w-]+)\s*=\s*\{\s*type\s*=.*?cidr_blocks\s*=\s*(\{.*?\})", body):
+            for zone in re.findall(r'"?\b([a-z]{2}-[a-z]+-\d[a-z])\b"?\s*=', ranges):
+                subnet = hashlib.md5(f"{own}/{tier}/{zone}".encode()).hexdigest()[:17]
+                parts.append(f'override_resource {{\n  target = aws_subnet.this["{tier}/{zone}"]\n  values = {{ id = "subnet-{subnet}" }}\n}}\n')
+    for wanted, block in re.findall(r'(?ms)^run "([\w-]+)" \{\n(.*?)^\}', special):
+        if wanted == name:
+            targets = set(re.findall(r"(?m)^\s*target\s*=.*$", block))
+            parts = [part for part in parts if not {line.strip() for line in targets} & {line.strip() for line in part.splitlines()}]
+            parts.append(block)
+    return "\n" + "\n".join(parts) if parts else ""
+
+
 def level_test(module, scratch):
     """Write a test that plans a module with the values of its README for each environment level."""
     tests = scratch / module.relative_to(ROOT) / "tests"
@@ -702,8 +854,17 @@ def tool_steps(module, scratch):
                 except AssertionError as error:
                     raise AssertionError(f"{NEW_PROJECT_HINT}\n{error}") from None
 
+    def sandbox_steps():
+        names = rehearsal(target, module, scratch)
+        values = [f"-var={name}={json.dumps(value) if isinstance(value, list) else value}" for name in names for value in [SANDBOX_VALUES[name]]]
+        run(["terraform", "init", "-backend=false", "-input=false", "-test-directory=tests/rehearsal"], target)
+        run(["terraform", "test", "-test-directory=tests/rehearsal", *values], target)
+
     for example in examples:
         yield lambda example=example: example_steps(example)
+    # Last: it may leave providers of helper modules in the lock file.
+    if any((module / "tests/sandbox").glob("*.tftest.hcl")):
+        yield sandbox_steps
 
 
 def tool_checks(module, scratch):
@@ -799,6 +960,7 @@ def main():
         failures.extend(kms_key_checks(module))
         failures.extend(environment_checks(module))
         failures.extend(global_name_checks(module))
+        failures.extend(field_checks(module))
     failures.extend(catalog.errors(ROOT))
     if discovered and not args.static_only:
         missing = [tool for tool in TOOLS if not shutil.which(tool)]

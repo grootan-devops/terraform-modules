@@ -411,6 +411,50 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         self.assertNotIn("eu-west-1", (scratch / "mocks/111122223333/us-east-1/aws.tfmock.hcl").read_text())
         self.assertNotIn("111122223333", (scratch / "mocks/444455556666/eu-central-1/aws.tfmock.hcl").read_text())
 
+    def sandbox_test(self, text):
+        (self.module / "tests/sandbox").mkdir(parents=True)
+        (self.module / "tests/sandbox/integration.tftest.hcl").write_text(text)
+        scratch = self.scratch()
+        self.patch(verify_modules, "MOCKS", Path(verify_modules.__file__).parent / "mocks/aws.tfmock.hcl")
+        target = scratch / self.module.relative_to(verify_modules.ROOT)
+        return target, scratch
+
+    def test_a_rehearsal_never_has_a_real_provider(self):
+        target, scratch = self.sandbox_test(
+            'variable "sandbox_zone" {\n  type = string\n}\n\nprovider "aws" {}\n\n'
+            'provider "aws" {\n  alias  = "spare"\n  region = "us-west-2"\n}\n\n'
+            'run "main" {\n  variables {\n    zone = var.sandbox_zone\n  }\n\n  assert {\n    condition     = output.id == "real"\n'
+            '    error_message = "AWS must answer."\n  }\n}\n\n'
+            'run "aws_refuses" {\n  expect_failures = [aws_sqs_queue.this]\n}\n\n'
+            'run "module_refuses" {\n  expect_failures = [var.zone]\n}\n'
+        )
+        self.assertEqual(verify_modules.rehearsal(target, self.module, scratch), ["sandbox_zone"])
+        text = (target / "tests/rehearsal/integration.tftest.hcl").read_text()
+        self.assertNotRegex(text, r'(?m)^\s*provider "')
+        self.assertEqual(text.count('mock_provider "aws"'), 2)
+        self.assertIn("mocks/111122223333/us-west-2", text)
+        self.assertNotIn("assert {", text)
+        self.assertNotIn("aws_refuses", text)
+        self.assertIn("module_refuses", text)
+        self.assertIn('provider "aws" {}', (target / "tests/sandbox/integration.tftest.hcl").read_text())
+
+    def test_a_sandbox_test_without_a_provider_is_not_run(self):
+        target, scratch = self.sandbox_test('run "main" {\n}\n')
+        with self.assertRaisesRegex(AssertionError, "needs provider"):
+            verify_modules.rehearsal(target, self.module, scratch)
+
+    def test_answers_for_one_run_of_a_rehearsal(self):
+        (self.module / "tests").mkdir(exist_ok=True)
+        (self.module / "tests/sandbox.auto.hcl").write_text(
+            'run "setup" {\n  override_resource {\n    target = aws_kms_key.this\n  }\n}\n\noverride_data {\n  target = data.aws_region.current\n}\n'
+        )
+        target, scratch = self.sandbox_test('provider "aws" {}\n\nrun "setup" {\n}\n\nrun "main" {\n}\n')
+        verify_modules.rehearsal(target, self.module, scratch)
+        setup, main = (target / "tests/rehearsal/integration.tftest.hcl").read_text().split('run "main"')
+        self.assertIn("aws_kms_key.this", setup)
+        self.assertNotIn("aws_kms_key.this", main)
+        self.assertIn("data.aws_region.current", main)
+
     def test_the_second_subnet_of_each_group_has_another_zone(self):
         call = '  compute_environments = {\n    main = {\n      subnet_ids = []\n    }\n    big = {\n      spot = true\n    }\n  }\n'
         with tempfile.TemporaryDirectory() as directory:

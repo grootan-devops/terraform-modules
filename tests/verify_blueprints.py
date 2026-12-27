@@ -26,6 +26,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import fields
 import verify_modules as verify
 
 BLUEPRINTS = verify.ROOT / "blueprints"
@@ -125,6 +126,8 @@ def shape_checks(blueprint, rel):
                 errors.append(f"{rel}/{path.relative_to(blueprint)}: {name} makes security a choice of an environment")
     for path in sorted((blueprint / "stacks").glob("*/main.tf")):
         errors += [f"{rel}/{path.relative_to(blueprint)}: {error}" for error in verify.alert_key_errors(path.read_text())]
+    for path in sorted((blueprint / "stacks").glob("*/*.tf")):
+        errors += [f"{rel}/{path.relative_to(blueprint)}: {error}" for error in fields.call_errors(path.read_text(), verify.module_at(path.parent))]
     return errors + leftovers(blueprint, rel) + only_modules(blueprint, rel)
 
 
