@@ -16,6 +16,7 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] Variables, outputs, checks and meta-arguments: file 13
 - [ ] No comments in the code: file 13 section 13.0
 - [ ] `id` and `arn`, plus only the outputs another module uses: file 04
+- [ ] Every provider argument is used, or left out with a reason, and the example shows every input: [arguments.md](../arguments.md)
 - [ ] Every invalid input fails at plan, each with an `expect_failures` test: file 08 section 8.9
 - [ ] `for_each`, and no `moved` or `removed`: file 05
 - [ ] Names, length limits and tags: file 12
@@ -45,7 +46,8 @@ Each item names the file that owns the rule. The checklist states no rule of its
 - [ ] Lists that the provider wants with at least one entry get `null` when they are empty: file 13
 - [ ] Cost sentences are compared with the price page, and each price by the hour or month is named: file 11
 - [ ] Metric names, dimensions, statistics and event fields are read from the AWS page, and its link is in the README: file 03
-- [ ] The sandbox test exists, and a person ran it before the first release: file 07
+- [ ] The sandbox test exists and uses each new input, or the README says why not: file 07
+- [ ] A person ran the sandbox test before the first release: file 07
 - [ ] `make verify MODULE=<path>` passes, and every skipped scanner rule has a reason: file 07
 - [ ] Inputs for another account or Region are tested, on and off: file 07
 - [ ] README: file 11

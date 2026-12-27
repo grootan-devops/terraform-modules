@@ -21,6 +21,7 @@ not tested.
 | Values | The module refuses the values of one level: the gate plans the module once for each level |
 | Example | `examples/main.tf` cannot be applied with the mock answers in `tests/mocks/aws.tfmock.hcl` |
 | New project | The example does not work when its IDs and ARNs are made in the same apply: a `count` or `for_each` asks for a value that nobody knows yet. Ask if an object is null, such as `role = { arn }`, and not if its ARN is. `try()` and `can()` do not help |
+| Arguments | An argument of the provider is neither used nor explained, or the example does not show an input. The rules are in [arguments.md](../arguments.md) |
 | Rehearsal | The sandbox test does not run through with mock answers: another module has a new input or rule, or a variable of the test has no block |
 
 - It needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and fails if one is missing.
@@ -108,6 +109,8 @@ Only what a mock cannot show. Do not repeat the unit tests here.
 - The main resource with the defaults, and that AWS accepts it.
 - Every policy the module writes: AWS checks its principals and actions only on a real call.
 - Each feature that depends on another service, account setting or Region, such as a grant or a replica.
+- Each new input whose value AWS can refuse, in the change that adds it. One that a sandbox cannot try, such as special hardware or
+  bought capacity, is named with the reason in the section "Sandbox test" of the README.
 - At least one `assert` per run on a value that AWS returns, such as the ID or ARN.
 
 Rules for the file:
@@ -146,7 +149,7 @@ it lists, and search for the `-sbx` tag. Write in the pull request that you ran 
 
 ## Examples
 
-Each module has **one example, `examples/main.tf`**. It is complete: every main feature, together with the modules that it needs, in the
+Each module has **one example, `examples/main.tf`**. It is complete: [every input](../arguments.md#examples), together with the modules that it needs, in the
 external caller `source` syntax so that it can be copied as it is. The gate applies it with mock answers.
 
 **The README links to it and never repeats it**, and the gate refuses a copy: two copies differ sooner or later, and a reader does not

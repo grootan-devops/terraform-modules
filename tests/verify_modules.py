@@ -14,6 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import arguments
 import catalog
 import fields
 
@@ -316,6 +317,17 @@ def field_checks(module):
         else:
             found = fields.call_errors(text, module_at(path.parent))
         errors += [f"{path.relative_to(ROOT)}: {error}" for error in found]
+    return errors
+
+
+def argument_checks(module, with_provider):
+    """Inputs that the example does not show, and arguments of the provider that nobody explains. Those need its schema."""
+    if module.relative_to(ROOT).parts[:2] != ("modules", "aws") or not catalog.has_contract(module):
+        return []
+    where = module.relative_to(ROOT)
+    errors = [f"{where}/examples/main.tf: does not show the input {name}" for name in arguments.unshown(module)]
+    if with_provider:
+        errors += [f"{where}: {name} is neither used nor explained, see docs/arguments.md" for name in arguments.missing(module)]
     return errors
 
 
@@ -961,6 +973,7 @@ def main():
         failures.extend(environment_checks(module))
         failures.extend(global_name_checks(module))
         failures.extend(field_checks(module))
+        failures.extend(argument_checks(module, not args.static_only))
     failures.extend(catalog.errors(ROOT))
     if discovered and not args.static_only:
         missing = [tool for tool in TOOLS if not shutil.which(tool)]
