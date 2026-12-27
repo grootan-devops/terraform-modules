@@ -9,18 +9,23 @@ in the README of its group: [the overview](../modules/aws/README.md) links to th
 | --- | --- |
 | A serverless API | The blueprint [`serverless-api`](../blueprints/serverless-api/README.md) |
 | A web app or API in containers with a database | The blueprint [`web-app`](../blueprints/web-app/README.md), wired and with values for dev to prod |
+| A phone app with a GraphQL API, login and a SQL database, without servers | The blueprint [`mobile-app`](../blueprints/mobile-app/README.md) |
 | Kubernetes | `network/vpc`, `compute/eks`, and `network/client-vpn` to reach it |
 | A website with files in S3 | `storage/s3/standard`, `network/cloudfront`, `network/waf`, `security/acm`, `network/route53/zone` |
 | Backups of many resources, with copies elsewhere | `account-settings/backup`, `storage/backup` |
 | To see how many modules work together in one company, with EKS, events, AI, reports and a VPN | The blueprint [`online-shop`](../blueprints/online-shop/README.md) |
 | Work in the background | The blueprint [`worker`](../blueprints/worker/README.md) |
 | To send email | `integration/ses/sending`, `network/route53/zone` |
+| To receive email, or to open unsafe files in isolation | The blueprint [`document-inbox`](../blueprints/document-inbox/README.md) |
+| A database, and you do not know which one yet | [Which one](../modules/aws/database/README.md), and the blueprint [`databases`](../blueprints/databases/README.md) with eight of them |
+| Small files or a few table items that belong to the infrastructure, such as settings or a mapping | `files` in `storage/s3/standard`, `items` in `database/dynamodb` |
 | A server, or a group of servers | `compute/ec2`, with `network/vpc`, `network/security-group` and `security/kms` |
 | Servers with the newest patches | `security/ssm/patching`. For your own rules on every server: `account-settings/ssm` |
 | Logs and alarms | `observability/cloudwatch/log-group`, `observability/cloudwatch/alarm`, `integration/sns` |
 | Many VPCs, accounts or offices connected | `network/ipam`, `network/transit-gateway/hub`, `network/transit-gateway/vpc-attachment`, `network/vpn`, `security/ram` |
 | Many AWS accounts, or one system in two Regions | The blueprint [`many-accounts`](../blueprints/many-accounts/README.md): `organization`, `security/iam/identity-center`, `security/ram` and all that connects them |
 | Basic security for an account, a zone, a registry and logins for pipelines | The blueprint [`account`](../blueprints/account/README.md) |
+| One firewall for the traffic of all VPCs | The blueprint [`central-firewall`](../blueprints/central-firewall/README.md) |
 | A data lake | The blueprint [`data-lake`](../blueprints/data-lake/README.md), and for rights on single columns or rows `analytics/lake-formation` |
 | An AI agent with tools and memory, or answers from your own documents | The blueprint [`ai-agent`](../blueprints/ai-agent/README.md) |
 

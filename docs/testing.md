@@ -47,7 +47,7 @@ terraform test          # tests/*.tftest.hcl; the suites need Terraform >= 1.10 
 
 | Level | What it covers | State today |
 | :---: | --- | --- |
-| 0 | `fmt`, `validate`, `tflint`, README tables, contract checks | Run by `make verify` |
+| 0 | `fmt`, `validate`, `tflint`, README tables, contract checks, [arguments of the provider](arguments.md) | Run by `make verify` |
 | 1 | Static security scanning with `trivy config` | Run by `make verify`; secret scanning runs in CI |
 | 2 | `terraform test` with `mock_provider`, no credentials | Every module directory, required by the gate: naming, tags, security defaults, parameters, validation |
 | 3 | Plan analysis for unexpected `delete` actions | Not wired in |

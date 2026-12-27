@@ -65,6 +65,26 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   - **Before you update from a preview of 4.0.0:** `compute/lambda` with `capacity_provider.create` makes the log group `/aws/lambda/capacity-provider/<name>` itself: import the old one first. Policies of `ai/agentcore/gateway` get the name of the gateway and are
     made again once. Tags of the call are no longer on backups of `storage/backup`, only the governance tags and `schedules[*].tags`.
   - **The gate finds more:** a field that an input does not have, which Terraform drops without a message, also in a project (`--project`), and a rehearsal of each sandbox test with mock answers.
+- `storage/s3/standard`: `files` uploads small files of the infrastructure, such as rules, settings or skills, and the output `file_versions` names their versions. `database/dynamodb`: `items` writes a few important
+  items, such as a mapping, from plain JSON.
+- Blueprints now use all 125 AWS modules. New: `mobile-app` (Amplify, GraphQL, Aurora DSQL), `databases` (eight private databases to pick from) and `document-inbox` (documents by mail, opened in isolation). `account` has settings
+  for ECS and SMS, users for programs outside AWS and license counters, and `central-firewall` copies traffic for an inspection tool.
+- **Every argument of the AWS provider is used, or its README says why not**, and every example shows every input of its module. `tests/arguments.py` checks both. New optional settings came with it, and without them everything stays as it was. The
+  biggest groups: servers and Auto Scaling in `compute/ec2`, node groups in `compute/eks`, fields and paths of rules in `network/waf`, schedules with start and end, waits after scaling, and `except_tags` in `storage/backup`.
+- `network/waf`: `anti_ddos` with the challenge sends the list of exempt paths that AWS requires. Without it AWS would probably have refused the web ACL.
+- **Before you update:** `network/vpc` always sends the DNS name settings of a subnet, and `compute/ec2` the stop protection of a single server, so settings made by hand there are put back. `storage/backup` refuses more than 30 `arns` in a restore test.
+- **Found by plans against a real account:** a first apply of `compute/ecs` with blue/green, canary or linear releases failed when the load balancer is in the same project, because a timeout depended on an ARN that did not exist yet.
+  In `blueprints/many-accounts` the layer `base` takes `shared_apps = { arn }`. All examples were planned with a real login, and each blueprint as one chain from the first layer to the last. Nothing was applied.
+- **The sandbox tests use the new settings**, or the README of the module names the ones that a sandbox cannot try, with the reason. No sandbox test has run in AWS yet.
+- `aws-ai-skill/`: `catalog.py fit` always shows the blueprint that has most of what you need, also when much must go from it.
+- `database/elasticache` and `database/rds/aurora` now really wait 600 and 300 seconds after each automatic scaling, as their READMEs say. The provider sent 0 for a missing value, so nodes and readers could come and go all the time.
+- `compute/eks`: nested virtualization also on the newer lists of AWS, such as `m7i` and `x8i`, and `wait_minutes` of a repair rule only from 10 to 120 in steps of 10. `ai/agentcore/agent`: `gateway.oauth_clients` takes
+  `client_authentication`, and `service_name` is checked like AWS does.
+- `integration/ses/receiving`: new output `rule_set_arn`.
+- **Found by moving a real project to the modules:** `compute/lambda` takes `code.file_hash` for a zip that Terraform makes itself, because the plan failed when the zip has an ARN in it that is only known after
+  the apply. `integration/eventbridge/scheduler` keeps `<aws.scheduler.scheduled-time>` and the other placeholders of AWS readable inside `jsonencode`, which wrote them as `\u003c...`. `ai/agentcore/agent` takes
+  `inline_policies` like `compute/lambda`, `memory.messages` for how many messages a harness gets, and `evaluation.online.service_name` to score traces that your own app writes. The README of
+  `integration/step-functions` says that events have no input and output with your own key.
 - `modules/aws/catalog.json` also has the AWS service and the resources of each module, and the services that have no module on purpose.
 - `storage/s3/standard`: new outputs `reader_policy_json` and `writer_policy_json`.
 - `network/waf`: `upload_paths` names the paths that may take files and bodies above 8 KB. They stay blocked everywhere else.

@@ -4,7 +4,7 @@ Only open work. What is built is in the README of each module, in the table "Bas
 
 ## Needs a sandbox run first
 
-- [ ] Each blueprint once in a sandbox account, as in [tests/blueprints/SANDBOX.md](tests/blueprints/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`, and last `online-shop` and `many-accounts`
+- [ ] Each blueprint once in a sandbox account, as in [tests/blueprints/SANDBOX.md](tests/blueprints/SANDBOX.md). Start with `serverless-api`, then `worker`, `web-app`, `account`, `data-lake`, `ai-agent`, `mobile-app`, `databases`, `document-inbox`, `central-firewall`, and last `online-shop` and `many-accounts`
 - [ ] Run the sandbox test of every module once in a test account, before the first release. None has run in AWS yet
 - [ ] EventBridge and an encrypted queue: AWS shows no condition for the key. The examples use `aws:PrincipalIsAWSService`. Look if a message arrives, in `integration/sqs`, `integration/eventbridge/*` and `compute/batch`
 - [ ] `network/cloudfront`: take away `rollout`, a cache policy, a key group and gRPC, and look that a second plan is empty. `network/load-balancer`: take away mutual TLS and the trust store
