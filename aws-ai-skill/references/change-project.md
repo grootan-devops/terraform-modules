@@ -15,6 +15,8 @@ its other ones are, and use the check of that project.
    value (`"{}"` for a policy), and a variable here.
    - **Who calls a function gets `alias_arn`**, the released version. `arn` is the newest code, and only for policies.
    - `Error: Cycle` means that both sides wait for each other. The README of one of them says which ARN to write by its name.
+   - `sets logs.retention, which log-group does not have` means a wrong field name. Terraform itself drops such a field without a message, and the default stays. Take the name
+     from the README of the module, never from memory.
    - `Invalid for_each argument` or `Invalid count argument`, "cannot be determined until apply", is a [bug of the module](../SKILL.md#report-to-devops). No `-target`.
 5. **Rights:** an output that ends with `_policy_json` goes to `inline_policies` of the role that needs it.
 6. **Key:** read "Key policy" in its README. The KMS key of the layer must allow the AWS service, and a module that sends into something encrypted needs that key too, such as

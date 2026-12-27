@@ -70,7 +70,8 @@ variable "alarms" {
   such as the number of requests, the alarm exists only with an entry in `thresholds`, and the README says so.
 - The caller can turn off all alarms (`create = false`) or single ones (`disabled`), and `disabled` wins over `thresholds`.
 - With several entries of a resource in one call, the key is `<label>_<alarm>`.
-- If AWS does not document every dimension, use a Metrics Insights query with the dimensions that are known.
+- If AWS does not document every dimension, use a Metrics Insights query with the dimensions that are known. Only then: AWS allows 200 alarms with such a query
+  in a Region, for all modules together, and does not raise it.
 - **No metric, but events:** if the service only sends events to EventBridge, such as Security Hub, offer `alerts` instead: a map
   that is empty by default, with `sns_topic_arn`, filters and `enabled` for each entry. The rule is on the `default` bus.
 - **Metrics and events:** if the service has both, offer both. An event such as a failed build has no metric that shows it.

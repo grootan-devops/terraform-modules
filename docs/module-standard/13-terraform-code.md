@@ -100,6 +100,9 @@ one for something you can check earlier.
 | `replace_triggered_by` | Only when AWS needs a replacement that the provider does not plan by itself. |
 | `prevent_destroy` | Never in a module: a caller cannot turn it off. Use deletion protection (file 03 section 3.8). |
 
+**Empty lists.** Some arguments of the provider refuse an empty list. Two optional lists in one block fail as soon as only one is set, so send `null` for an empty
+one: `skipped_ip_range_list = length(var.trusted) == 0 ? null : var.trusted`. Test each of the two alone.
+
 **Exception for databases, caches and tables.** A changed input must never replace them, because the data would be gone:
 
 - `ignore_changes` on each argument that would force a replacement, also the name and the key, together with a `postcondition` that stops the

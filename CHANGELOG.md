@@ -52,6 +52,19 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   - **Backups:** `storage/backup` `air_gapped` makes a real second backup, and `reports_role_arn` lets the reports into a bucket.
   - `compute/lambda`: a release by a pipeline no longer brings the first code back. `network/waf` protects Amplify apps with `scope = "cloudfront"`. `network/client-vpn` `allow_single_zone` for dev. `observability/cloudwatch/cross-account-observability` takes a stream in another Region.
   - **READMEs that led to an error:** who calls a function gets `alias_arn`, zero-ETL from Aurora and RDS, proxies with secrets of your own key, log buckets with `ready`, and names for CloudFront origins.
+- **A second round of the audit** read each module to the last line, with every input, README, example and sandbox test, and compared limits, prices and events with AWS. About 300 findings are fixed. The most important:
+  - **Things that did not work:** `analytics/opensearch/ingestion` read nothing from Kinesis without `fan_out`, and read files from S3 several times. A search over `connections` of `analytics/opensearch/domain` was refused. `analytics/glue` started
+    jobs of a trigger by hand in the apply, and its memory alarm never rang. `account-settings/backup` failed in a Region that lacks a service: `services = { DSQL = null }` leaves one out. `security/cognito` could not plan with only `blocked_ip_ranges`
+    or only `trusted_ip_ranges`. A changed `scope` in `management/resource-explorer` did nothing. `compute/eks` had no right for Windows nodes. A replaced log source blocked its delivery in six modules.
+  - **Changes that lost something without a word:** a changed `lifecycle_hooks` in `compute/ec2` deleted the Auto Scaling group. `observability/cloudwatch/log-group` refuses `skip_destroy` together with `log_streams`, whose logs went anyway. `analytics/glue`
+    refuses two Iceberg tables in one folder. With `durable`, `async.on_failure` of `compute/lambda` is now the dead-letter queue, because AWS sends nothing to a destination there.
+  - **READMEs now say:** ECR reads no secret with your own key, `central_logs` copies masked data unmasked, a guardrail does not count for the endpoint `bedrock-mantle`, Macie reads samples of files by itself, a detached data disk leaves the server stopped,
+    and what costs money by the hour or month in each module.
+  - **Rules like AWS:** wider where AWS allows more, such as tag keys with spaces and `@`, `.jar` files, a bucket as `on_failure` of streams, `/` as the path of an access point, and 100 steps in a log pipeline. Stricter only where AWS always refuses, such as five
+    values in a rule of a load balancer, four rate limits in `network/waf`, `iops` and `throughput` of disks, HTTP/3 with `client_certificates`, and environment variables above 4 KB in `ai/agentcore/agent`.
+  - **Before you update from a preview of 4.0.0:** `compute/lambda` with `capacity_provider.create` makes the log group `/aws/lambda/capacity-provider/<name>` itself: import the old one first. Policies of `ai/agentcore/gateway` get the name of the gateway and are
+    made again once. Tags of the call are no longer on backups of `storage/backup`, only the governance tags and `schedules[*].tags`.
+  - **The gate finds more:** a field that an input does not have, which Terraform drops without a message, also in a project (`--project`), and a rehearsal of each sandbox test with mock answers.
 - `modules/aws/catalog.json` also has the AWS service and the resources of each module, and the services that have no module on purpose.
 - `storage/s3/standard`: new outputs `reader_policy_json` and `writer_policy_json`.
 - `network/waf`: `upload_paths` names the paths that may take files and bodies above 8 KB. They stay blocked everywhere else.

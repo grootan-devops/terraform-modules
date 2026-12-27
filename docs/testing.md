@@ -51,7 +51,7 @@ terraform test          # tests/*.tftest.hcl; the suites need Terraform >= 1.10 
 | 1 | Static security scanning with `trivy config` | Run by `make verify`; secret scanning runs in CI |
 | 2 | `terraform test` with `mock_provider`, no credentials | Every module directory, required by the gate: naming, tags, security defaults, parameters, validation |
 | 3 | Plan analysis for unexpected `delete` actions | Not wired in |
-| 4 | Sandbox test against a real AWS account, `tests/sandbox/` | Run by hand, never by the gate: [file 07](module-standard/07-verification-and-rollout.md#run-the-sandbox-test) |
+| 4 | Sandbox test against a real AWS account, `tests/sandbox/` | Rehearsed with mock answers by `make verify`. The real run is by hand, never by the gate: [file 07](module-standard/07-verification-and-rollout.md#run-the-sandbox-test) |
 | 5 | Upgrade tests across a `moved` block | Not wired in |
 | 6 | Terraform core and provider version matrix | Not wired in |
 

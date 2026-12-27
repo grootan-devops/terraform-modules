@@ -10,6 +10,7 @@ not tested.
 | Step | Fails when |
 | --- | --- |
 | Contract checks | A rule in `tests/verify_modules.py` is broken |
+| Fields | A module call in the example, the README or a test sets a field that the input does not have. Terraform drops such a field without a message: `logs = { retention = 7 }` plans, and the logs keep their default |
 | `terraform fmt -check` | A file is not formatted |
 | `tflint` with the AWS ruleset | The module or an example has a finding |
 | `trivy config` | The module or an example has a finding of any severity |
@@ -20,10 +21,12 @@ not tested.
 | Values | The module refuses the values of one level: the gate plans the module once for each level |
 | Example | `examples/main.tf` cannot be applied with the mock answers in `tests/mocks/aws.tfmock.hcl` |
 | New project | The example does not work when its IDs and ARNs are made in the same apply: a `count` or `for_each` asks for a value that nobody knows yet. Ask if an object is null, such as `role = { arn }`, and not if its ARN is. `try()` and `can()` do not help |
+| Rehearsal | The sandbox test does not run through with mock answers: another module has a new input or rule, or a variable of the test has no block |
 
 - It needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and fails if one is missing.
 - Terraform runs in a scratch copy with mock providers. The gate never calls AWS.
-- The sandbox test is not part of the gate, because it creates real resources.
+- The real sandbox test is not part of the gate, because it creates real resources. The rehearsal runs a copy of it in the scratch folder, with a mock in place
+  of each provider and without the asserts. It shows mistakes before somebody pays for a run. It does not show what AWS refuses.
 
 ## The check of the blueprints
 
@@ -32,6 +35,7 @@ not tested.
 | Step | Fails when |
 | --- | --- |
 | Shape | Environments have different settings, a setting makes security a choice, an output that a layer wants does not exist, or nobody uses a setting or an invented output |
+| Fields | As for a module: a stack sets a field that the input does not have |
 | Only our modules | There is a `resource` block, a provisioner, or a module that is not ours, or modules of several releases. `central-firewall` alone may have resources, because there is no module for the firewall |
 | `fmt`, `tflint`, `trivy` | As for a module |
 | Apply with mock answers | A layer of an environment does not take the outputs of the layers before, or a module refuses a value. Settings of `second_step` are tried off and on |
@@ -66,8 +70,9 @@ Every module has these two:
 | `tests/unit.tftest.hcl` | Is the module's logic right? | No, mock providers |
 | `tests/sandbox/integration.tftest.hcl` | Does AWS accept what the module creates? | Yes, real resources that cost money |
 
-Two more are only for the gate, when it needs help: `tests/levels.auto.hcl` has inputs that the values of a level need, such as a key,
-and `tests/example.auto.hcl` has answers of AWS that only this example needs.
+Three more are only for the gate, when it needs help: `tests/levels.auto.hcl` has inputs that the values of a level need, such as a key,
+`tests/example.auto.hcl` has answers of AWS that only this example needs, and `tests/sandbox.auto.hcl` those that only the rehearsal of the sandbox test needs:
+in a `run` block for the run with this name, and outside for all runs.
 
 They stay in separate folders. A plain `terraform test` reads only `tests/`, so it can never start the
 sandbox test by accident. The examples need no test file: the gate validates them.
@@ -110,6 +115,10 @@ Rules for the file:
 - The README has a "Sandbox test" section: which Regions the test cannot use, and what stays behind after
   the run.
 - No account ID, profile, Region or credential in the file. The shell supplies them.
+- A value from the shell is a variable `sandbox_<name>` with its own block: `variable "sandbox_zone" { type = string }`. Without the block Terraform reads the value
+  as an expression and stops. The gate has a mock value for each name in `SANDBOX_VALUES` in `tests/verify_modules.py`.
+- Variables at the top of the file go to every run, also to the `setup_` runs of other modules. Set `alarms = {}` or the like there when they must not have them.
+- Terraform destroys the state that a run used last first. Give what depends on another state a later run.
 - Use the smallest size, the shortest deletion window, and no deletion protection, so that Terraform can
   remove everything.
 - Use an `application` value that ends in `-sbx`, so leftovers are easy to find by tag.
@@ -127,8 +136,10 @@ export AWS_PROFILE=<sandbox-profile>
 export AWS_REGION=us-east-1
 aws sts get-caller-identity   # stop if this is not the sandbox account
 terraform init -test-directory=tests/sandbox
-terraform test -test-directory=tests/sandbox
+terraform test -verbose -test-directory=tests/sandbox
 ```
+
+The checks cannot see a change in place. Read the plan of each run with `no_change` in its name: it must say "No changes".
 
 Terraform removes the resources at the end, also when a check fails. If the run is interrupted, delete what
 it lists, and search for the `-sbx` tag. Write in the pull request that you ran it, and the result.
