@@ -17,6 +17,10 @@ mock_provider "aws" {
     defaults = { region = "eu-west-1" }
   }
 
+  mock_resource "aws_signer_signing_profile" {
+    defaults = { arn = "arn:aws:signer:eu-west-1:111122223333:/signing-profiles/shop_dev_images_own_20261227", name = "shop_dev_images_own_20261227" }
+  }
+
   mock_resource "aws_cloudwatch_event_rule" {
     defaults = { arn = "arn:aws:events:eu-west-1:111122223333:rule/mocked" }
   }
@@ -37,7 +41,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_ecr_replication_configuration.this) + length(aws_ecr_registry_policy.this) + length(aws_ecr_pull_time_update_exclusion.this) + length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = length(aws_ecr_replication_configuration.this) + length(aws_ecr_registry_policy.this) + length(aws_ecr_pull_time_update_exclusion.this) + length(aws_cloudwatch_event_rule.alert) + length(aws_cloudcontrolapi_resource.signing) + length(aws_signer_signing_profile.this) + length(output.signing_policy_json) == 0
     error_message = "Everything else is off."
   }
 }
@@ -303,4 +307,167 @@ run "alert_event_fails" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "signing" {
+  command   = apply
+  state_key = "signing"
+
+  variables {
+    tags = { Team = "platform" }
+    signing = {
+      own     = { repositories = ["shop/*", "base"], valid_months = 24, other_accounts = ["555566667777"] }
+      central = { profile = { arn = "arn:aws:signer:eu-west-1:444455556666:/signing-profiles/central" } }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.signing[0].desired_state) == {
+      Rules = [
+        { SigningProfileArn = "arn:aws:signer:eu-west-1:444455556666:/signing-profiles/central" },
+        { SigningProfileArn = "arn:aws:signer:eu-west-1:111122223333:/signing-profiles/shop_dev_images_own_20261227", RepositoryFilters = [{ Filter = "base", FilterType = "WILDCARD_MATCH" }, { Filter = "shop/*", FilterType = "WILDCARD_MATCH" }] },
+      ]
+    }
+    error_message = "Each entry must be a rule, and a rule without repositories counts for all."
+  }
+
+  assert {
+    condition     = jsonencode(keys(aws_signer_signing_profile.this)) == jsonencode(["own"]) && aws_signer_signing_profile.this["own"].name_prefix == "shop_dev_images_own_" && aws_signer_signing_profile.this["own"].platform_id == "Notation-OCI-SHA384-ECDSA" && aws_signer_signing_profile.this["own"].signature_validity_period[0].type == "MONTHS" && aws_signer_signing_profile.this["own"].signature_validity_period[0].value == 24 && aws_signer_signing_profile.this["own"].tags["Name"] == "shop-dev-images-own" && aws_signer_signing_profile.this["own"].tags["Team"] == "platform"
+    error_message = "The module makes a profile for images only where the caller names none."
+  }
+
+  assert {
+    condition     = length(aws_signer_signing_profile_permission.this) == 1 && aws_signer_signing_profile_permission.this["own/555566667777"].principal == "555566667777" && aws_signer_signing_profile_permission.this["own/555566667777"].action == "signer:SignPayload" && aws_signer_signing_profile_permission.this["own/555566667777"].profile_name == "shop_dev_images_own_20261227" && aws_signer_signing_profile_permission.this["own/555566667777"].statement_id == "Sign555566667777"
+    error_message = "Only the named account may sign with the profile."
+  }
+
+  assert {
+    condition     = jsondecode(output.signing_policy_json["central"]).Statement == [{ Sid = "SignImages", Effect = "Allow", Action = ["signer:SignPayload"], Resource = ["arn:aws:signer:eu-west-1:444455556666:/signing-profiles/central"] }]
+    error_message = "The policy may allow only signing, with this profile."
+  }
+}
+
+run "signing_off_again" {
+  command   = apply
+  state_key = "signing"
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.signing) + length(aws_signer_signing_profile.this) + length(aws_signer_signing_profile_permission.this) == 0
+    error_message = "Without the input nothing may stay."
+  }
+}
+
+run "signing_names_fit_the_limit" {
+  command   = plan
+  state_key = "signing_long"
+
+  variables {
+    name    = "images-with-a-very-long-name-that-goes-on-and-on"
+    signing = { a-label-with-16x = { valid_months = 1 } }
+  }
+
+  assert {
+    condition     = length(aws_signer_signing_profile.this["a-label-with-16x"].name_prefix) == 38 && endswith(aws_signer_signing_profile.this["a-label-with-16x"].name_prefix, "_a_label_with_16x_")
+    error_message = "The provider takes at most 38 characters and only letters, digits and _."
+  }
+}
+
+run "signing_profile_of_another_region_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { profile = { arn = "arn:aws:signer:us-east-1:444455556666:/signing-profiles/central" } } }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.signing]
+}
+
+run "signing_too_many_fails" {
+  command = plan
+
+  variables {
+    signing = { for number in range(11) : "rule-${number}" => {} }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_label_fails" {
+  command = plan
+
+  variables {
+    signing = { Shop = {} }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_filter_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { repositories = ["Shop/*"] } }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_months_zero_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { valid_months = 0 } }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_months_fraction_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { valid_months = 1.5 } }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_account_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { other_accounts = ["1234"] } }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_profile_with_version_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { profile = { arn = "arn:aws:signer:eu-west-1:444455556666:/signing-profiles/central/a1b2c3d4e5" } } }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_profile_and_months_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { profile = { arn = "arn:aws:signer:eu-west-1:444455556666:/signing-profiles/central" }, valid_months = 12 } }
+  }
+
+  expect_failures = [var.signing]
+}
+
+run "signing_profile_and_accounts_fails" {
+  command = plan
+
+  variables {
+    signing = { a = { profile = { arn = "arn:aws:signer:eu-west-1:444455556666:/signing-profiles/central" }, other_accounts = ["444455556666"] } }
+  }
+
+  expect_failures = [var.signing]
 }

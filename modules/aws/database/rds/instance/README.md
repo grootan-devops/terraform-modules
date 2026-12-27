@@ -543,7 +543,7 @@ This way is not tested against AWS.
 | Upgrade | What to do |
 | --- | --- |
 | Minor version | Nothing: AWS does it in the maintenance window (`updates.auto_minor`) |
-| Major version | `updates = { allow_major = true, immediately = true }` and the new `engine_version`. It stops the database: about 10 minutes for mysql, says AWS, and longer for large ones |
+| Major version | `updates = { allow_major = true, immediately = true }` and the new `engine_version`. It stops the database: about 10 minutes for mysql, says AWS, and longer for large ones. For less downtime see [Blue/green upgrade by hand](#bluegreen-upgrade-by-hand) |
 
 1. Try it first on a copy with `restore`. Read the notes of AWS for [PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_UpgradeDBInstance.PostgreSQL.html)
    [MySQL](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_UpgradeDBInstance.MySQL.html), [Oracle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_UpgradeDBInstance.Oracle.html)
@@ -557,27 +557,62 @@ This way is not tested against AWS.
 - **With `auto_minor = false`, AWS still upgrades** when the minor version reaches its end. The next plan then wants to go back, and AWS refuses. Raise `engine_version` to the version that runs.
 - mysql, mariadb, Oracle, SQL Server and Db2 with `final_snapshot = false`: old automatic backups can keep the old option group in use. The apply then ends with "in use" after 15 minutes, although the upgrade is done. Apply again when these backups are gone.
 
-**With less downtime (blue/green), by hand, only for postgres, mysql and mariadb.** AWS makes a copy, you change it, and then the names are swapped, usually in less than a minute. The module does not offer it, because the provider deletes the old
-database and its backups right after the swap, whatever `deletion_protection` and `final_snapshot` say. **This way is not tested:**
+### Blue/green upgrade by hand
 
-1. Read [the limits](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/blue-green-deployments-considerations.html). postgres needs `"rds.logical_replication" = "1"` and a restart for a major version. Remove `integrations` first.
-2. Make a parameter group for the new version, and the copy:
+Less downtime for postgres, mysql and mariadb: AWS makes a copy, you change and test it, and then the names are swapped, usually in less than a minute. **The module does not do this**, because Terraform would follow the wrong database:
+
+| Way | Why not |
+| --- | --- |
+| `blue_green_update` of the provider | It swaps without a test in between, and [deletes the old database](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/rds/instance.go) right after it: without a final snapshot, and also with `deletion_protection` |
+| `AWS::RDS::Deployment` through Cloud Control | It only makes the copy. [AWS cannot swap with it](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/blue-green-deployments-considerations.html), so a person does that outside Terraform. The provider then still follows the **old** database, because it finds a database by its `resource_id` and not by its name. The ARN of the source also has the old name now, and a new source makes a new copy |
+
+After the swap the plan of this module stops with "The database is `<name>-old1` in AWS", so nothing happens by mistake. **Do not set `instance_name` to that name.** The steps below come from the documents of AWS and the source of the provider, and **have not been tried**:
+
+1. Read [the limits](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/blue-green-deployments-considerations.html). Remove `integrations` of the database first. Backups must be on. postgres needs `"rds.logical_replication" = "1"` in `parameters` and a restart for a major version.
+2. Make a parameter group for the new version with another name than the module uses, and the copy:
 
    ```bash
-   aws rds create-blue-green-deployment --blue-green-deployment-name <name> --source <arn of the database> \
-     --target-engine-version <version> --target-db-parameter-group-name <group>
+   aws rds create-db-parameter-group --db-parameter-group-name <name>-green --db-parameter-group-family postgres18 --description "Blue/green"
+   aws rds create-blue-green-deployment --blue-green-deployment-name <name>-upgrade --source <arn of the database> \
+     --target-engine-version <version> --target-db-parameter-group-name <name>-green
    ```
 
-   For mysql leave out the version, because the database has an own option group, and upgrade the copy after it is made.
-3. Test the copy, then `aws rds switchover-blue-green-deployment --blue-green-deployment-identifier <id>`. The old database is now `<name>-old1`, and the plan stops, because Terraform still follows it.
-4. Let Terraform follow the new one, set the new `engine_version`, and apply. `connect_policy_json` gets the new `resource_id`: until then IAM login fails.
+   For a major version of mysql leave out the version, because the database has an own option group, and upgrade the copy after it is made.
+3. **IAM login:** the copy has another `resource_id`, and keeps it. Allow it before the swap, or apps cannot log in after it. Read it, and add `rds-db:connect` on `arn:aws:rds-db:<region>:<account>:dbuser:<new resource_id>/<user>` to the role of each app, and to the role of the proxy:
+
+   ```bash
+   aws rds describe-db-instances --query "DBInstances[?starts_with(DBInstanceIdentifier, '<name>-green-')].[DBInstanceIdentifier,DbiResourceId]"
+   ```
+
+4. Test the copy, and wait until it has no lag. Stop all applies of this module, and swap:
+
+   ```bash
+   aws rds switchover-blue-green-deployment --blue-green-deployment-identifier <bgd-...> --switchover-timeout 300
+   ```
+
+   If it takes longer, AWS goes back and changes nothing. Afterwards the new database has the old name and endpoint, and the old one is `<name>-old1`.
+5. Let Terraform follow the new database. Do the same for each entry of `replicas`, because AWS swaps them too. For a major version also let go of the old parameter group, which the old database still uses:
 
    ```bash
    terraform state rm 'module.<call>.aws_db_instance.this'
    terraform import 'module.<call>.aws_db_instance.this' <name>
+   terraform state rm 'module.<call>.aws_db_instance.replica["<label>"]'
+   terraform import 'module.<call>.aws_db_instance.replica["<label>"]' <name of the replica>
+   terraform state rm 'module.<call>.aws_db_parameter_group.this'
    ```
 
-5. The new database has no backups from before the copy. Keep the old one as long as you may need to go back, then delete it by hand.
+6. Set the new `engine_version`, and plan. **No database may be replaced or created.** Right are: a new parameter group that is put on the database, settings that only Terraform knows (`password_wo_version`, `skip_final_snapshot`, `final_snapshot_identifier`, `delete_automated_backups`, `apply_immediately`), and policies with the new `resource_id`. Apply, and restart the database at a quiet time, so that all parameters count.
+7. Look at `backup_copy`: it can still belong to the old database, which is not confirmed. If the plan shows no change, make it new with `-replace='module.<call>.aws_db_instance_automated_backups_replication.this[0]'`. With AWS Backup, add the new database to the plan.
+8. **The new database has no backups from before the copy.** Keep the old one as long as you may need them. It costs the same as before. Then clean up:
+
+   ```bash
+   aws rds delete-blue-green-deployment --blue-green-deployment-identifier <bgd-...>
+   aws rds modify-db-instance --db-instance-identifier <name>-old1 --no-deletion-protection --apply-immediately
+   aws rds delete-db-instance --db-instance-identifier <name>-old1 --final-db-snapshot-identifier <name>-old1-final
+   aws rds delete-db-parameter-group --db-parameter-group-name <name>-green
+   ```
+
+Before the swap you can stop at any time: `aws rds delete-blue-green-deployment --blue-green-deployment-identifier <bgd-...> --delete-target` removes the copy and leaves your database alone. Turn off its deletion protection first.
 
 ### Proxy
 
@@ -743,7 +778,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Database Activity Streams for Oracle and SQL Server | The provider has it only for Aurora: `aws rds start-activity-stream` |
 | Event subscriptions of RDS (`aws_db_event_subscription`) | `alerts` does the same with EventBridge, with your encrypted topic |
 | IPv6 (`network_type = "DUAL"`) | Niche. Apps in the VPC reach IPv4 |
-| Blue/green updates (`blue_green_update`) | The provider deletes the old database and its backups right after the swap. By hand: see [Upgrades](#upgrades) |
+| Blue/green updates (`blue_green_update`, or `AWS::RDS::Deployment` through Cloud Control) | Terraform would delete or follow the wrong database. By hand: see [Blue/green upgrade by hand](#bluegreen-upgrade-by-hand) |
 | `upgrade_storage_config` | Only for old disks: a single action on a replica |
 | A default CA for the whole account (`aws_rds_certificate`) | Choose it for each database with `ca_certificate` |
 
@@ -782,7 +817,7 @@ The Terraform provider has no working argument for these settings (checked with 
 | `PAM authentication failed` or access denied with a token | Error in the app, log type `iam-db-auth-error` | Look at `iam_users`, the SQL user, and if `resource_id` changed |
 | The secret has no value | The plan or apply fails with `ResourceNotFoundException` | Write the value first |
 | The secret is in another account | `AccessDeniedException` | The policy of the secret and the policy of its own KMS key must allow the role that runs Terraform. `aws/secretsmanager` as the key does not work there. The Region must be the one of the database |
-| The plan stops with "The database is ... in AWS, but the inputs give ..." | After a new name, or after a blue/green swap | See [Rename](#rename) and [Upgrades](#upgrades) |
+| The plan stops with "The database is ... in AWS, but the inputs give ..." | After a new name, or after a blue/green swap | See [Rename](#rename) and [Blue/green upgrade by hand](#bluegreen-upgrade-by-hand) |
 | `The replica ... is no replica any more` | Plan or apply | Somebody promoted it. Take it out of the state and out of `replicas` |
 | The disk is full | Alarm `free_storage`, alert `low_storage` | Raise `storage`. A full disk stops the database |
 | The KMS key is off or deleted | Alert `availability` and `failure` | Turn the key on **within 7 days** and start the database. A database with replicas is lost at once, except its backups |

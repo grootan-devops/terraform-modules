@@ -6,8 +6,45 @@ variables {
   name        = "test"
 }
 
+run "setup_log_group" {
+  module {
+    source = "../log-group"
+  }
+
+  variables {
+    log_group_name = "/alarm-sbx/dev/test"
+    encryption     = "aws_key"
+  }
+}
+
 run "every_kind" {
   variables {
+    log_alarms = {
+      log = {
+        description                        = "Sandbox test."
+        log_group_arns                     = [run.setup_log_group.arn]
+        query                              = "filter @message like /ERROR/"
+        run_every_minutes                  = 60
+        comparison_operator                = "GreaterThanThreshold"
+        threshold                          = 1
+        treat_missing_data                 = "notBreaching"
+        log_lines                          = 1
+        warm_up_period_duration_in_minutes = 5
+        tags_in_messages                   = { only = ["Name"] }
+      }
+
+      groups = {
+        description         = "Sandbox test."
+        log_group_arns      = [run.setup_log_group.arn]
+        query               = "filter ispresent(latency)"
+        aggregation         = "avg(latency) by host, zone | sort desc"
+        run_every_minutes   = 1440
+        window_minutes      = 60
+        comparison_operator = "LessThanThreshold"
+        threshold           = 1
+      }
+    }
+
     alarms = {
       simple = {
         description                        = "Sandbox test."
@@ -43,14 +80,14 @@ run "every_kind" {
     composite_alarms = {
       any = {
         description = "Sandbox test."
-        rule        = "ALARM(simple) OR (ALARM(band) AND NOT OK(simple))"
+        rule        = "ALARM(simple) OR (ALARM(band) AND NOT OK(log))"
         suppressor  = { alarm = "simple" }
       }
     }
 
     mute_rules = {
       once = {
-        alarm_keys = ["simple", "any"]
+        alarm_keys = ["simple", "log", "any"]
         expression = "at(2035-01-01T00:00)"
         duration   = "PT1H"
       }
@@ -58,7 +95,27 @@ run "every_kind" {
   }
 
   assert {
-    condition     = length([for arn in values(output.alarm_arns) : arn if can(regex(":cloudwatch:.*:alarm:alarm-sbx-dev-test-", arn))]) == 4
-    error_message = "CloudWatch must accept each kind of alarm, the composite alarm and the mute rule."
+    condition     = length([for arn in values(output.alarm_arns) : arn if can(regex(":cloudwatch:.*:alarm:alarm-sbx-dev-test-", arn))]) == 6
+    error_message = "CloudWatch must accept each kind of alarm, also on logs, the composite alarm and the mute rule."
+  }
+}
+
+run "log_alarm_changed" {
+  variables {
+    log_alarms = {
+      log = {
+        description         = "Sandbox test."
+        log_group_arns      = [run.setup_log_group.arn]
+        query               = "filter @message like /WARN/"
+        run_every_minutes   = 60
+        comparison_operator = "GreaterThanThreshold"
+        threshold           = 2
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(output.alarm_arns) == ["log"]
+    error_message = "AWS must take a changed search, and an alarm without the optional parts."
   }
 }

@@ -204,6 +204,32 @@ variable "catalog_access" {
   }
 }
 
+variable "zero_etl" {
+  description = "Which sources zero-ETL integrations of AWS Glue may copy into this catalog, by a label. source_arns are DynamoDB tables or Glue connections, databases are names of databases with files in S3, and table_buckets names of table buckets of S3 Tables. Needed by zero_etl of analytics/glue. Empty (default) allows none."
+  type = map(object({
+    source_arns   = set(string)
+    databases     = optional(set(string), [])
+    table_buckets = optional(set(string), [])
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for label, entry in var.zero_etl : can(regex("^[a-z][a-z0-9-]*$", label)) && length(entry.source_arns) > 0 && length(entry.databases) + length(entry.table_buckets) > 0])
+    error_message = "zero_etl entries need source_arns, and databases or table_buckets, and labels with lowercase letters, digits and -. Got ${join(", ", keys(var.zero_etl))}."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for entry in values(var.zero_etl) : [for arn in entry.source_arns : can(regex("^arn:aws[a-z-]*:(dynamodb:[a-z0-9-]+:[0-9]{12}:table|glue:[a-z0-9-]+:[0-9]{12}:connection)/[^*/]+$", arn))]]))
+    error_message = "zero_etl[*].source_arns must be ARNs of DynamoDB tables or Glue connections, without *."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for entry in values(var.zero_etl) : concat([for database in entry.databases : can(regex("^[a-z0-9_-]{1,255}$", database))], [for bucket in entry.table_buckets : can(regex("^[a-z0-9-]{3,63}$", bucket))])]))
+    error_message = "zero_etl[*].databases and table_buckets must be names with lowercase letters, digits and -, for databases also _, without *."
+  }
+}
+
 variable "alerts" {
   description = "Messages to an SNS topic when somebody changes these settings, by your own label, off by default. events chooses encryption, lake_formation and sharing (all by default). It needs a CloudTrail trail. enabled = false pauses it. The topic and its key must allow events.amazonaws.com."
   type = map(object({

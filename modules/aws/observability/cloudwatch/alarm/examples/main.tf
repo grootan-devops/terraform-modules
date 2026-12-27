@@ -233,6 +233,43 @@ module "alarms" {
     }
   }
 
+  log_alarms = {
+    payment_errors = {
+      description                        = "More than 10 failed payments in 5 minutes, twice in a row. The message has some of the log lines."
+      log_group_arns                     = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-prod-payment"]
+      kms_key_arns                       = ["arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f"]
+      query                              = "fields @timestamp, @message | filter level = \"ERROR\" and step = \"payment\""
+      comparison_operator                = "GreaterThanThreshold"
+      threshold                          = 10
+      evaluation_periods                 = 3
+      datapoints_to_alarm                = 2
+      treat_missing_data                 = "notBreaching"
+      log_lines                          = 5
+      warm_up_period_duration_in_minutes = 15
+    }
+
+    slow_endpoints = {
+      description         = "An endpoint needs more than 2 seconds on average. The message names the endpoint."
+      log_group_arns      = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-prod-api", "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-prod-payment"]
+      query               = "filter ispresent(duration_ms)"
+      aggregation         = "avg(duration_ms) by endpoint | sort desc"
+      run_every_minutes   = 15
+      window_minutes      = 30
+      delay_seconds       = 180
+      comparison_operator = "GreaterThanThreshold"
+      threshold           = 2000
+      alarm_actions       = [module.alerts.arn, "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-pager"]
+      ok_actions          = []
+      tags_in_messages    = { only = ["Application", "Team"] }
+    }
+  }
+
+  log_alarm_roles = {
+    query_policy_arns        = ["arn:aws:iam::111122223333:policy/orders-prod-unmask-logs"]
+    log_lines_policy_arns    = ["arn:aws:iam::111122223333:policy/orders-prod-more-rights"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+  }
+
   composite_alarms = {
     unhealthy = {
       description  = "Customers notice this: errors or slow answers, and no deploy is running. Follow the orders runbook."
@@ -243,7 +280,7 @@ module "alarms" {
 
     outage = {
       description               = "At least two signals are bad at once. Call the person on duty."
-      rule                      = "AT_LEAST(2, ALARM, (error_rate, latency_p99, healthy_hosts))"
+      rule                      = "AT_LEAST(2, ALARM, (error_rate, latency_p99, healthy_hosts, payment_errors))"
       alarm_actions             = [module.alerts.arn, "arn:aws:lambda:us-east-1:111122223333:function:orders-prod-pager"]
       ok_actions                = [module.alerts.arn]
       insufficient_data_actions = [module.alerts.arn]
@@ -259,7 +296,7 @@ module "alarms" {
 
   mute_rules = {
     weekly_maintenance = {
-      alarm_keys  = ["queue_depth", "unhealthy", "outage"]
+      alarm_keys  = ["queue_depth", "slow_endpoints", "unhealthy", "outage"]
       expression  = "cron(0 2 * * SUN)"
       duration    = "PT2H"
       timezone    = "Europe/Berlin"

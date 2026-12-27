@@ -18,6 +18,8 @@ With only the required inputs GuardDuty is on, and **all paid extras are off**, 
 | --- | --- | --- |
 | `findings_export.bucket_name` | `storage/s3/standard` `ready` | Keeps findings for longer than 90 days |
 | `findings_export.kms_key_arn` | `security/kms` `arn` | Encrypts them |
+| `trusted_entity_lists[*].location` | `storage/s3/standard` `name` | The bucket of the file, as `s3://<name>/<file>` |
+| `threat_entity_lists[*].location` | `storage/s3/standard` `name` | The same |
 | `malware_scans[*].bucket_name` | `storage/s3/standard` `name` | Scans new files of users. **With `notifications` or `alerts` on the bucket set `notifications = { eventbridge = true }` there**, or its next apply stops the scan |
 | `malware_scans[*].kms_key_arn` | `security/kms` `arn` | Reads and tags the encrypted files |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a finding |
@@ -37,6 +39,7 @@ flowchart LR
   account[Events, VPC traffic, DNS] --> detector["aws_guardduty_detector.this"]
   features[features] --> detector
   detector -->|findings_export| bucket[storage/s3/standard]
+  lists[Files in S3] --> entities["aws_cloudcontrolapi_resource.entity_list[label]"] --> detector
   detector --> filter["aws_guardduty_filter.this[name]"]
   detector --> rule["aws_cloudwatch_event_rule.alert[label]"] --> topic[integration/sns]
   uploads[Your bucket] --> plan["aws_guardduty_malware_protection_plan.this[label]"] --> rule
@@ -50,7 +53,9 @@ flowchart LR
 | `aws_guardduty_detector_feature.this["<feature>"]` | One per extra, on or off | `features` |
 | `aws_guardduty_publishing_destination.this` | Off | `findings_export` |
 | `aws_guardduty_filter.this["<name>"]` | One per entry | `filters` |
-| `aws_guardduty_ipset.this["<name>"]`, `aws_guardduty_threatintelset.this["<name>"]` | One per entry | `trusted_ip_lists`, `threat_lists` |
+| `aws_cloudcontrolapi_resource.entity_list["trusted/<name>"]`, `["threat/<name>"]` | One per entry | `trusted_entity_lists`, `threat_entity_lists` |
+| `terraform_data.entity_list` | One for each entity list. Nothing in AWS: it makes Terraform replace a changed list | - |
+| `aws_guardduty_ipset.this["<name>"]`, `aws_guardduty_threatintelset.this["<name>"]` | One per entry | `trusted_ip_lists`, `threat_ip_lists` |
 | `aws_guardduty_malware_protection_plan.this["<label>"]`, `module.scan_role["<label>"]` | One per entry | `malware_scans` |
 | `aws_guardduty_organization_admin_account.this` | Off | `delegated_admin_account_id` |
 | `aws_guardduty_organization_configuration.this`, `aws_guardduty_organization_configuration_feature.this` | Off | `organization` |
@@ -85,7 +90,35 @@ Each one has 30 free days, then you pay by use: [prices](https://aws.amazon.com/
 
 ### Lists of addresses
 
-AWS calls the plain IP lists of `trusted_ip_lists` and `threat_lists` old, and recommends entity lists, which also know domain names. The provider cannot make those yet. GuardDuty still supports the IP lists.
+A list is a file in S3. No finding comes for what is on a trusted list, and each contact with something on a threat list makes one. AWS has two kinds and recommends the first:
+
+| | Entity lists | IP lists |
+| --- | --- | --- |
+| Inputs | `trusted_entity_lists`, `threat_entity_lists` | `trusted_ip_lists`, `threat_ip_lists` |
+| Take it | **Always, up to 1,000 entries** | Only for more addresses |
+| Entries | IPv4 addresses, ranges, domain names such as `*.example.org`. Threat lists also SHA-256 hashes of files | IPv4 addresses and ranges |
+| Compared with | CloudTrail, VPC traffic and DNS queries | CloudTrail and VPC traffic |
+| Most entries | 1,000 for each list | 2,000 trusted, 250,000 for each threat list |
+| Lists for each account and Region | 1 trusted, 6 threat | 1 trusted, 6 threat |
+
+AWS cannot raise [these limits](https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_limits.html). Both kinds work together. A list costs nothing extra.
+
+- **Only public addresses count**, and no IPv6. If something is on a trusted and a threat list, the trusted one wins.
+- **Only the administrator account can have lists.** They count for all member accounts.
+- **New entries in the same file change nothing:** GuardDuty reads a file only when the list is activated. Upload it under a new name and change `location`.
+- A list works after some minutes, at most 40. GuardDuty reads the file after the apply, so look at **Lists** in the console: a wrong file shows there as `Error`, not in Terraform. The file has at most 35 MB.
+- The bucket of an entity list should be in the same account. With `bucket_owner` you name another one, but the AWS pages disagree if GuardDuty takes it, so this is not confirmed.
+- With your key on the bucket, its policy must let `AWSServiceRoleForAmazonGuardDuty` decrypt: `decrypt_only_arns` of `security/kms`. The role exists only after GuardDuty was on once.
+
+The provider has no resource for entity lists, so the module makes them with Cloud Control. The role that runs Terraform needs `s3:GetObject` on the file, `guardduty:` `CreateTrustedEntitySet`, `GetTrustedEntitySet`, `ListTrustedEntitySets`, `DeleteTrustedEntitySet`, the same four for `ThreatEntitySet`, `guardduty:TagResource`, `guardduty:ListDetectors`, and `cloudformation:` `CreateResource`, `GetResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType`.
+
+### Lifecycle and recreation
+
+| Change | Result |
+| --- | --- |
+| Any field of an entity list, `tags`, or a part of the name | The list is made again, because GuardDuty does not activate a changed list by itself. It is missing for some minutes |
+| Name of the entry in `trusted_entity_lists` | The apply can fail: AWS allows one list, and the old one may still be there. Apply again |
+| An entity list changed by hand | The plan does not show it. Cloud Control does not compare it with your code |
 
 ### Accounts and Regions
 
@@ -102,10 +135,9 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| Entity lists with domain names | Console or CLI | Better than the IP lists |
 | Malware scan of backups | `malware_scan` of `storage/backup` | |
 
-Not covered: `destination_type` of `findings_export`. AWS can export only to S3.
+Not covered: `destination_type` of `findings_export`, because AWS can export only to S3, and `role_arn`, `schema` and `type_version_id` of the Cloud Control resource, because the role that runs Terraform makes the list with the current version of the type.
 
 ## Security & Compliance Guardrails
 
@@ -114,7 +146,7 @@ Not covered: `destination_type` of `findings_export`. AWS can export only to S3.
 
 ### Key policy
 
-The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateDataKey`. The key of a scanned bucket must allow the role in `scan_role_arns`.
+The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateDataKey`. The key of a scanned bucket must allow the role in `scan_role_arns`, and the key of a bucket with lists the service role of GuardDuty, see [Lists of addresses](#lists-of-addresses).
 
 ### Baseline features
 
@@ -143,11 +175,11 @@ The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateD
 
 ### Sandbox test
 
-`tests/sandbox` turns on GuardDuty with one paid extra and a filter, then turns the extra off. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` turns on GuardDuty with one paid extra, a filter, and one trusted and one threat entity list from a bucket. Then it turns the extra and the lists off. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **Use an account and Region where GuardDuty is off.** AWS allows one detector, so the test fails where it is on. At the end it deletes its detector with all findings.
 - It starts the 30 free days of the account.
-- It does not test scans of files, lists, the export, alerts, members and an organization.
+- It does not test scans of files, IP lists, `bucket_owner`, the export, alerts, members and an organization.
 
 ## Requirements & Providers
 
@@ -163,7 +195,7 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The old `da
 The code: [`examples/main.tf`](examples/main.tf).
 
 - `delegation`: the management account names the security account.
-- `guardduty`: the security account of the organization, with extras, an export, a filter, lists, a scan of uploads, a partner account and alerts.
+- `guardduty`: the security account of the organization, with extras, an export, a filter, both kinds of lists, a scan of uploads, a partner account and alerts.
 - `partner`: the account outside of the organization that accepts the invitation.
 - `app_scan`: an app in an account where GuardDuty is on already.
 
@@ -184,8 +216,10 @@ These cannot be combined: `create_detector` and `existing_detector_id`; `runtime
 | `features` | See [Plans](#plans). **Paid.** | `object({...})` | `{}` | No |
 | `findings_export` | `{ bucket_name, kms_key_arn, prefix }`. | `object({...})` | `null` | No |
 | `filters` | Name to `{ description, archive = false, position, criteria }`. | `map(object({...}))` | `{}` | No |
+| `trusted_entity_lists` | Name to `{ location, format = "TXT", enabled = true, bucket_owner }`. At most 1. See [Lists of addresses](#lists-of-addresses). | `map(object({...}))` | `{}` | No |
+| `threat_entity_lists` | The same, at most 6. | `map(object({...}))` | `{}` | No |
 | `trusted_ip_lists` | Name to `{ location, format = "TXT", enabled = true }`. At most 1. | `map(object({...}))` | `{}` | No |
-| `threat_lists` | The same, at most 6. | `map(object({...}))` | `{}` | No |
+| `threat_ip_lists` | The same, at most 6. | `map(object({...}))` | `{}` | No |
 | `malware_scans` | Label to `{ bucket_name, prefixes = [], tag_files = true, kms_key_arn, role }`. **Paid.** | `map(object({...}))` | `{}` | No |
 | `delegated_admin_account_id` | Account that manages the organization. | `string` | `null` | No |
 | `organization` | `{ auto_enable = "ALL", features = {} }`. | `object({...})` | `null` | No |

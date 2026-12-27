@@ -115,13 +115,9 @@ Creation templates of ECR are not used: this module already is the template.
 | Create it in another Region | `providers = { aws = aws.<alias> }`. Public ones are always in us-east-1. Public repositories exist once for the whole account, so name them in one of the calls only |
 | Copy it to other Regions | `replication` of `account-settings/ecr`. Make the repository there too, or it gets the defaults of AWS |
 
-### What this module cannot set
+### Signed images
 
-Checked with provider 6.75.0 on 2026-12-24.
-
-| Setting | How to set it | Recommendation |
-| --- | --- | --- |
-| Signing of images by ECR | Console or CLI | |
+ECR can sign each image when it is pushed. This is one setting for the whole registry: `signing` of [`account-settings/ecr`](../../account-settings/ecr/README.md#signing). The role of your pipeline then needs `signing_policy_json` of that module next to `push_policy_json`.
 
 ## Security & Compliance Guardrails
 

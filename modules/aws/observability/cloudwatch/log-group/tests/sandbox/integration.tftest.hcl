@@ -57,6 +57,19 @@ run "setup_kms" {
   }
 }
 
+run "setup_bucket" {
+  state_key = "bucket"
+
+  module {
+    source = "../../../storage/s3/standard"
+  }
+
+  variables {
+    kms_key_arn   = run.setup_kms.arn
+    force_destroy = true
+  }
+}
+
 run "every_feature" {
   state_key = "every_feature"
 
@@ -92,6 +105,24 @@ run "every_feature" {
     anomaly_detector = { create = true }
     saved_queries    = { errors = "fields @message | filter level = 'ERROR'" }
 
+    scheduled_queries = {
+      daily = {
+        query          = "stats count(*) by level"
+        schedule       = "cron(0 7 * * ? *)"
+        timezone       = "Europe/Berlin"
+        window_minutes = 60
+        s3             = { bucket_arn = run.setup_bucket.arn, path = "daily/", kms_key_arn = run.setup_kms.arn }
+      }
+
+      sql = {
+        query          = "SELECT count(*) FROM `/loggroup-sbx/test`"
+        language       = "SQL"
+        schedule       = "cron(0 8 * * ? *)"
+        window_minutes = 60
+        enabled        = false
+      }
+    }
+
     alarms = {
       create     = true
       thresholds = { errors_count = 1, incoming_bytes = 1000000, incoming_events = 1 }
@@ -99,7 +130,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = output.kms_key_arn == run.setup_kms.arn && output.anomaly_detector_arn != null && output.metric_filter_names["errors"] == "loggroup-sbx-dev-test-errors"
+    condition     = output.kms_key_arn == run.setup_kms.arn && output.anomaly_detector_arn != null && length(output.scheduled_query_arns) == 2 && output.metric_filter_names["errors"] == "loggroup-sbx-dev-test-errors"
     error_message = "AWS must accept the key and every feature."
   }
 

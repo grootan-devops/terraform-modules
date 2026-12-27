@@ -253,7 +253,44 @@ refuses that while a cluster is still leaving, apply once more. Then turn the pr
 - Before a major version, stop the activity stream and look at replication slots and at the parameters: the module makes a new parameter group for
   the new version. In a global database AWS puts the default parameters in place first, and Terraform changes them back at the end of the apply. Restart
   the instances after it.
-- Blue/green deployments are the way with the shortest outage. See [What this module cannot set](#what-this-module-cannot-set).
+- Blue/green deployments are the way with the shortest outage. See [Blue/green upgrade by hand](#bluegreen-upgrade-by-hand).
+
+### Blue/green upgrade by hand
+
+AWS makes a copy of the cluster, you change and test it, and then the names are swapped, usually in less than a minute. **The module does not do this.** `aws_rds_cluster` has no argument for it. With `AWS::RDS::Deployment`
+through Cloud Control Terraform could only make the copy: [AWS cannot swap with it](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/blue-green-deployments-considerations.html), and does not say which clusters it deletes when the resource is taken away.
+
+After the swap Terraform is on the right cluster without an import: the provider finds the cluster and its instances by their names, and AWS gives the old names to the new ones. The steps come from the documents of AWS and the source of the provider, and **have not been tried**:
+
+1. Read [the limits](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/blue-green-deployments-considerations.html). Take `integrations` out first, and apply. aurora-postgresql needs `"rds.logical_replication" = "1"` in `parameters`, aurora-mysql `binlog_format`, and both a restart. With `global` the source is the global database and not this cluster: follow the guide of AWS.
+2. Make a parameter group for the new version with another name than the module uses, and the copy:
+
+   ```bash
+   aws rds create-db-cluster-parameter-group --db-cluster-parameter-group-name <name>-green --db-parameter-group-family aurora-postgresql18 --description "Blue/green"
+   aws rds create-blue-green-deployment --blue-green-deployment-name <name>-upgrade --source <arn of the cluster> \
+     --target-engine-version <version> --target-db-cluster-parameter-group-name <name>-green
+   ```
+
+3. **IAM login:** the copy has another `resource_id`, and keeps it. Allow it before the swap, or apps cannot log in after it. Read it, and add `rds-db:connect` on `arn:aws:rds-db:<region>:<account>:dbuser:<new resource_id>/<user>` to the role of each app, and to the role of the proxy:
+
+   ```bash
+   aws rds describe-db-clusters --query "DBClusters[?starts_with(DBClusterIdentifier, '<name>-green-')].[DBClusterIdentifier,DbClusterResourceId]"
+   ```
+
+4. Test the copy, and wait until it has no lag. Stop all applies of this module, and swap:
+
+   ```bash
+   aws rds switchover-blue-green-deployment --blue-green-deployment-identifier <bgd-...> --switchover-timeout 300
+   ```
+
+   If it takes longer, AWS goes back and changes nothing. Afterwards the new cluster has the old names and endpoints, and the old one is `<name>-old1`.
+5. For a major version let go of the old parameter group, which the old cluster still uses: `terraform state rm 'module.<call>.aws_rds_cluster_parameter_group.this'`.
+6. Set the new `engine_version`, and plan. Before that the plan stops, because the version differs. **No cluster may be replaced or created**, and no instance either: `instances[*].availability_zone` can do that when AWS put the new instance into another zone. Take the zone out then.
+   Right are: a new parameter group that is put on the cluster, and policies with the new `resource_id`. AWS [does not copy](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/blue-green-deployments-considerations.html) `associated_roles` and `reader_autoscaling`, so the plan should add them again. If it does not, use `-replace` for them. Apply, and restart the instances at a quiet time.
+7. An `activity_stream` has a new Kinesis stream. Put `integrations` back.
+8. **The new cluster has no backups from before the copy.** Keep the old one as long as you may need them. It costs money. Then delete the blue/green deployment (`aws rds delete-blue-green-deployment`), the instances and the cluster with `-old1`, and the parameter group `<name>-green`.
+
+Before the swap you can stop at any time: `aws rds delete-blue-green-deployment --blue-green-deployment-identifier <bgd-...> --delete-target` removes the copy and leaves your cluster alone. Turn off its deletion protection first.
 
 ### Parameters
 
@@ -559,7 +596,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| Blue/green deployment for Aurora | `aws rds create-blue-green-deployment`. The new cluster takes the old name, but Terraform then has the old instances in its state: import the new ones | Only when a short outage is too long |
+| Blue/green deployment | See [Blue/green upgrade by hand](#bluegreen-upgrade-by-hand) | Only when a short outage is too long |
 | Extended Support off, after a restore to a point in time | `aws rds modify-db-cluster --db-cluster-identifier <name> --engine-lifecycle-support open-source-rds-extended-support-disabled` | Do it. The plan warns until it is done. One AWS page says that Extended Support is for the life of a cluster, another that this command ends it: not confirmed |
 | More than 256 ACU | The provider allows 256, AWS up to 384 with some versions: `aws rds modify-db-cluster --serverless-v2-scaling-configuration` | A fixed class |
 | Restore of a Limitless Database | See [Limitless](#limitless) | |

@@ -141,6 +141,33 @@ variable "kms_key_arn" {
   }
 }
 
+variable "types" {
+  description = "User-defined types of the keyspace, by name: field name to type, such as address = { street = \"text\", city = \"text\" }. A column uses it as address or frozen<address>. A field can use another type of this map as frozen<address>, one level deep, and collections such as list<frozen<address>>. Only a type without _ in its name fits a column. A change of the fields deletes the type and makes it again, which AWS refuses while a table or type uses it."
+  type        = map(map(string))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for name in keys(var.types) : can(regex("^[a-z][a-z0-9_]{0,47}$", name)) && !can(regex("^(varchar|list|set|map|tuple|frozen|${local.simple_type})$", name))])
+    error_message = "types names must start with a lowercase letter, have at most 48 lowercase letters, digits and _, and not be a type of Cassandra such as text or list. Invalid: ${join(", ", [for name in keys(var.types) : name if !can(regex("^[a-z][a-z0-9_]{0,47}$", name)) || can(regex("^(varchar|list|set|map|tuple|frozen|${local.simple_type})$", name))])}."
+  }
+
+  validation {
+    condition     = alltrue([for fields in values(var.types) : try(length(fields) > 0 && alltrue([for field in keys(fields) : can(regex("^[a-z][a-z0-9_]{0,127}$", field))]), false)])
+    error_message = "types[*] need at least one field, and field names must start with a lowercase letter and have at most 128 lowercase letters, digits and _. Invalid: ${join(", ", [for name, fields in var.types : name if !try(length(fields) > 0 && alltrue([for field in keys(fields) : can(regex("^[a-z][a-z0-9_]{0,127}$", field))]), false)])}."
+  }
+
+  validation {
+    condition     = length([for name, fields in var.types : name if !try(alltrue([for type in values(fields) : can(regex(local.field_type_pattern, type)) && length(setsubtract(flatten(regexall("frozen<([a-z0-9_]+)>", type)), keys(var.types))) == 0]), false)]) == 0
+    error_message = "types[*] fields take the types of a column without counter, frozen<type> of another type in this map, and list, set or map of them. What is inside a collection must be frozen. Invalid: ${join(", ", [for name, fields in var.types : name if !try(alltrue([for type in values(fields) : can(regex(local.field_type_pattern, type)) && length(setsubtract(flatten(regexall("frozen<([a-z0-9_]+)>", type)), keys(var.types))) == 0]), false)])}."
+  }
+
+  validation {
+    condition     = length([for name, fields in var.types : name if !try(alltrue([for other in flatten([for type in values(fields) : regexall("frozen<([a-z0-9_]+)>", type)]) : length(flatten([for type in values(var.types[other]) : regexall("frozen<([a-z0-9_]+)>", type)])) == 0]), true)]) == 0
+    error_message = "types can use another type only one level deep: a type that others use must have no other type inside. Invalid: ${join(", ", [for name, fields in var.types : name if !try(alltrue([for other in flatten([for type in values(fields) : regexall("frozen<([a-z0-9_]+)>", type)]) : length(flatten([for type in values(var.types[other]) : regexall("frozen<([a-z0-9_]+)>", type)])) == 0]), true)])}."
+  }
+}
+
 variable "tables" {
   description = "Tables by name (lowercase letters, digits and _). A removed or renamed table is DELETED. For a new column the plan stops and shows the AWS CLI command that adds it. Keys, static_columns, column types and removed columns cannot change in AWS, so the plan stops. client_side_timestamps cannot be turned off again. ttl cannot be turned off again. Fields: columns (name to type), partition_key, clustering_key (list of { name, order }), static_columns, ttl ({ default_seconds }), client_side_timestamps, point_in_time_recovery, capacity ({ read, write }, each { min, max, target_percent }; without it you pay for each request). See Tables in the README."
   type = map(object({
@@ -199,7 +226,7 @@ variable "tables" {
 
   validation {
     condition     = alltrue([for table in values(var.tables) : try(alltrue([for type in values(table.columns) : can(regex(local.column_type_pattern, type))]), false)])
-    error_message = "tables[*].columns types must be ascii, bigint, blob, boolean, counter, date, decimal, double, float, inet, int, smallint, text, time, timestamp, timeuuid, tinyint, uuid or varint, or list<type>, set<type> or map<type, type> of them. Use text for varchar. The provider takes no deeper types. Tables with an invalid type: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for type in values(table.columns) : can(regex(local.column_type_pattern, type))]), false)])}."
+    error_message = "tables[*].columns types must be ascii, bigint, blob, boolean, counter, date, decimal, double, float, inet, int, smallint, text, time, timestamp, timeuuid, tinyint, uuid or varint, or list<type>, set<type> or map<type, type> of them, or a name of types without _, also as frozen<name>. Use text for varchar. The provider takes no deeper types. Tables with an invalid type: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for type in values(table.columns) : can(regex(local.column_type_pattern, type))]), false)])}."
   }
 
   validation {
@@ -213,8 +240,8 @@ variable "tables" {
   }
 
   validation {
-    condition     = alltrue([for table in values(var.tables) : try(alltrue([for column in concat(table.partition_key, table.clustering_key[*].name) : !can(regex("^(counter$|list<|set<|map<)", lookup(table.columns, column, "")))]), false)])
-    error_message = "tables[*] key columns must not be of type counter, list, set or map. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for column in concat(table.partition_key, table.clustering_key[*].name) : !can(regex("^(counter$|list<|set<|map<)", lookup(table.columns, column, "")))]), false)])}."
+    condition     = alltrue([for table in values(var.tables) : try(alltrue([for column in concat(table.partition_key, table.clustering_key[*].name) : !can(regex("^(counter$|list<|set<|map<|frozen<|${local.own_column_type}$)", lookup(table.columns, column, "")))]), false)])
+    error_message = "tables[*] key columns must not be of type counter, list, set or map, or a type of types. Invalid tables: ${join(", ", [for name, table in var.tables : name if !try(alltrue([for column in concat(table.partition_key, table.clustering_key[*].name) : !can(regex("^(counter$|list<|set<|map<|frozen<|${local.own_column_type}$)", lookup(table.columns, column, "")))]), false)])}."
   }
 
   validation {

@@ -82,6 +82,7 @@ run "single" {
 
   variables {
     name                = "one"
+    maintenance_times   = { weekend = { days = ["saturday", "sunday"], start_hour = 23, hours = 2 } }
     security_group_ids  = [run.setup_security_group.id]
     kms_key_arn         = run.setup_kms.arn
     ipv6                = { addresses = 1, primary = true }
@@ -121,6 +122,11 @@ run "single" {
     condition     = startswith(aws_ebs_volume.this["copy"].id, "vol-") && aws_ebs_volume.this["copy"].size == 1
     error_message = "The disk must take its size from the snapshot."
   }
+
+  assert {
+    condition     = strcontains(aws_cloudcontrolapi_resource.maintenance[0].id, ":instance-event-window/iew-")
+    error_message = "The maintenance times must exist, and their ID must be the end of the ARN."
+  }
 }
 
 run "single_again" {
@@ -129,6 +135,7 @@ run "single_again" {
 
   variables {
     name                = "one"
+    maintenance_times   = { weekend = { days = ["saturday", "sunday"], start_hour = 23, hours = 2 } }
     security_group_ids  = [run.setup_security_group.id]
     kms_key_arn         = run.setup_kms.arn
     ipv6                = { addresses = 1, primary = true }
@@ -160,6 +167,7 @@ run "single_stop_protection" {
 
   variables {
     name                = "one"
+    maintenance_times   = { weekend = { days = ["saturday", "sunday"], start_hour = 23, hours = 2 } }
     security_group_ids  = [run.setup_security_group.id]
     kms_key_arn         = run.setup_kms.arn
     ipv6                = { addresses = 1, primary = true }
@@ -193,6 +201,7 @@ run "single_stop_protection_off" {
 
   variables {
     name                = "one"
+    maintenance_times   = { weekend = { days = ["saturday", "sunday"], start_hour = 23, hours = 2 } }
     security_group_ids  = [run.setup_security_group.id]
     kms_key_arn         = run.setup_kms.arn
     ipv6                = { addresses = 1, primary = true }
@@ -224,6 +233,7 @@ run "group" {
 
   variables {
     name                = "many"
+    maintenance_times   = { sunday = { days = ["sunday"], start_hour = 0, hours = 24 } }
     encryption          = "aws_key"
     security_group_ids  = [run.setup_security_group.id]
     data_disks          = { copy = { device_name = "/dev/sdf", snapshot_id = run.setup_snapshot.id, initialization_rate = 100 } }
@@ -274,6 +284,7 @@ run "group_rolling_update" {
 
   variables {
     name                = "many"
+    maintenance_times   = { sunday = { days = ["sunday"], start_hour = 0, hours = 24 } }
     encryption          = "aws_key"
     security_group_ids  = [run.setup_security_group.id]
     data_disks          = { copy = { device_name = "/dev/sdf", snapshot_id = run.setup_snapshot.id, initialization_rate = 100 } }

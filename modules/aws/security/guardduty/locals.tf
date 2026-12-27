@@ -37,6 +37,13 @@ locals {
 
   member_features = merge([for label in keys(var.members) : { for feature, setting in lookup(local.features, "member/${label}", {}) : "${label}/${feature}" => merge(setting, { label = label, feature = feature }) }]...)
 
+  entity_lists = {
+    for list in concat(
+      [for label, list in var.trusted_entity_lists : merge(list, { label = label, kind = "Trusted" })],
+      [for label, list in var.threat_entity_lists : merge(list, { label = label, kind = "Threat" })],
+    ) : "${lower(list.kind)}/${list.label}" => merge(list, { name = "${local.rendered_name}-${list.label}" })
+  }
+
   scan_buckets = { for label, scan in var.malware_scans : label => "arn:${local.partition}:s3:::${scan.bucket_name}" }
   scan_rule    = "arn:${local.partition}:events:${local.region}:${local.account_id}:rule/DO-NOT-DELETE-AmazonGuardDutyMalwareProtectionS3*"
 

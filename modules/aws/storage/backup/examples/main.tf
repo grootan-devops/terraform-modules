@@ -128,8 +128,13 @@ module "backup" {
       resources = { arns = ["arn:aws:elasticfilesystem:*:*:file-system/*"] }
     }
 
+    buckets = {
+      schedules = { daily = { at = "01:00", keep_days = 35 } }
+      resources = { tags = { Backup = "bucket" } }
+    }
+
     servers = {
-      schedules = { daily = { at = "23:00", keep_days = 14 } }
+      schedules = { daily = { at = "23:00", keep_days = 14, continuous = false } }
       resources = { tags_like = { Backup = "server*" } }
     }
   }
@@ -144,7 +149,21 @@ module "backup" {
   }
 
   restore_tests = {
-    orders = { resource_type = "DynamoDB", every = "month", tags = { Critical = "yes" } }
+    orders = { resource_type = "DynamoDB", every = "month", tags = { Critical = "yes" }, continuous = true }
+  }
+
+  legal_holds = {
+    case-2026-17 = {
+      title         = "Case 2026-17"
+      description   = "Asked for by the legal team, ticket LEGAL-17"
+      resource_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/shop-prod-orders"]
+      made_between  = { from = "2026-01-01", to = "2026-06-30" }
+    }
+
+    tax-audit = {
+      description = "Tax audit of 2025, until the letter of the tax office"
+      vault_names = ["shop-prod-main", "shop-prod-main-air-gapped"]
+    }
   }
 
   include_s3   = true

@@ -96,6 +96,18 @@ locals {
         Action    = access.write ? concat(local.read_actions, local.write_actions) : local.read_actions
         Resource  = concat(["${local.glue_arn}:catalog"], flatten([for database in sort(access.databases) : ["${local.glue_arn}:database/${database}", "${local.glue_arn}:table/${database}/*"]]))
       }],
+      [for label, entry in var.zero_etl : {
+        Sid       = "ZeroEtl${replace(title(replace(label, "-", " ")), " ", "")}"
+        Effect    = "Allow"
+        Principal = { Service = ["glue.amazonaws.com"] }
+        Action    = ["glue:AuthorizeInboundIntegration"]
+        Resource = concat(
+          length(entry.databases) > 0 ? ["${local.glue_arn}:catalog"] : [],
+          [for database in sort(entry.databases) : "${local.glue_arn}:database/${database}"],
+          [for bucket in sort(entry.table_buckets) : "${local.glue_arn}:catalog/s3tablescatalog/${bucket}"],
+        )
+        Condition = { StringEquals = { "aws:SourceArn" = sort(entry.source_arns) } }
+      }],
     )
   })
 

@@ -21,6 +21,8 @@ With only the required inputs it encrypts new entries of the catalog and passwor
 | `password_key.arn` | `security/kms` `arn` | An own key for the passwords of connections |
 | `lake_formation.admins` | `security/iam/role` `arn` | Who may give rights on data |
 | `identity_center.instance_arn` | `security/iam/identity-center` `instance_arn` | Rights for people and groups of your company |
+| `zero_etl[*].source_arns` | `database/dynamodb` `arn` | Tables that Glue may copy into the lake |
+| `zero_etl[*].table_buckets` | `storage/s3/table` `name` | Where the copies may go |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the catalog |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a changed setting |
 
@@ -40,7 +42,7 @@ flowchart LR
   role["module.encryption_role"] -->|encryption_role| enc
   lf[lake_formation] --> set["aws_lakeformation_data_lake_settings.this"]
   idc[identity_center] --> conn["aws_lakeformation_identity_center_configuration.this"]
-  share[catalog_access] --> pol["aws_glue_resource_policy.this"]
+  share[catalog_access, zero_etl] --> pol["aws_glue_resource_policy.this"]
   alerts[alerts] --> rule["aws_cloudwatch_event_rule.alert"] --> sns[integration/sns]
   enc -->|id, user_policy_json| use[analytics/glue, analytics/athena, analytics/lake-formation]
 ```
@@ -51,7 +53,7 @@ flowchart LR
 | `module.encryption_role[0]` ([`security/iam/role`](../../security/iam/role/README.md)) | With `customer_key` | `encryption_role` |
 | `aws_lakeformation_data_lake_settings.this[0]` | When asked | `lake_formation` |
 | `aws_lakeformation_identity_center_configuration.this[0]` | When asked | `identity_center` |
-| `aws_glue_resource_policy.this[0]` | When asked | `catalog_access` |
+| `aws_glue_resource_policy.this[0]` | When asked | `catalog_access`, `zero_etl` |
 | `aws_cloudwatch_event_rule.alert["<label>"]`, `aws_cloudwatch_event_target.alert["<label>"]` | One for each entry | `alerts` |
 | `terraform_data.region`, `terraform_data.default_access` | Always | Keep the name of the role, and make the settings again when `default_access` changes |
 
@@ -99,6 +101,21 @@ flowchart LR
 
 There is one policy for the catalog. **If one exists already, the first apply fails**: import it, and the next apply replaces it: `terraform import '<module>.aws_glue_resource_policy.this[0]' <region>`. The policy of the module always lets AWS RAM share (`glue:ShareResource`), so grants of Lake Formation to other accounts go on working.
 
+### Zero-ETL
+
+[`zero_etl` of `analytics/glue`](../../analytics/glue/README.md#zero-etl) copies tables of DynamoDB and objects of other systems into the lake. The [policy of the catalog](https://docs.aws.amazon.com/glue/latest/dg/zero-etl-target.html) must allow it, or the copy never starts. Apply this first:
+
+```hcl
+zero_etl = {
+  orders = { source_arns = [module.orders.arn], table_buckets = [module.lake.name] }
+}
+```
+
+- `glue.amazonaws.com` gets only `glue:AuthorizeInboundIntegration`, only for these sources and targets.
+- Write `databases` as names, such as `"shop_prod_lake_crm"`. The output of `analytics/glue` would make a circle, because the copy waits for this policy.
+- For a source with a connection, the ARN is `arn:aws:glue:<region>:<account>:connection/<name>`.
+- The person who makes the copy needs `glue:CreateInboundIntegration`. A copy from another account is not covered.
+
 ### Alerts
 
 | Event | Sent when somebody changes |
@@ -143,7 +160,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 - The key is checked: enabled, yours, symmetric, in the same account and Region.
 - The encryption role may use only this key, and Glue may pass it on only for this catalog. It trusts `glue.amazonaws.com` without a limit to the account, because AWS does not document that Glue sends one here.
-- Nothing is shared by default. `catalog_access` takes only exact roles, users or accounts, never everybody.
+- Nothing is shared by default. `catalog_access` takes only exact roles, users or accounts, never everybody. `zero_etl` takes only exact sources and targets.
 - The lists of admins are complete: a plan shows everybody who was added by hand.
 
 ### Key policy
@@ -179,7 +196,7 @@ Checked on 2026-12-25: none of these settings is on the AWS lists of ending serv
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Two keys, an admin role, Lake Formation as the guard of new tables, IAM Identity Center, two shares and alerts.
+Two keys, an admin role, Lake Formation as the guard of new tables, IAM Identity Center, two shares, two sources for zero-ETL and alerts.
 
 These cannot be combined: `encryption_role.role` and its other fields; `encryption_role` settings and `aws_key` or `off`; the same role in `admins` and `read_only_admins`.
 
@@ -198,6 +215,7 @@ These cannot be combined: `encryption_role.role` and its other fields; `encrypti
 | `lake_formation` | Settings of Lake Formation for this account and Region. Null (default) leaves them alone. **They overwrite what is there, also the list of admins.** admins may grant everything: add the role that runs Terraform. default_access decides who guards new databases and tables: iam (default) or lake_formation. cross_account_version is 3, 4 (default) or 5, and 5 cannot go back. full_table_access_engines lets jobs of analytics/glue with access.lake_formation, and other query engines, use whole tables. data_filtering = { account_ids, session_tag_values } lets EMR and other engines filter rows and columns themselves. log_query_roles writes the role of a query into the CloudTrail log of S3. trusted_account_ids may see the ARNs of your users in their logs. | `object({...})` | `null` | No |
 | `identity_center` | Connects Lake Formation with IAM Identity Center, as { instance_arn }, so that you can grant tables to people and groups. Null (default) is off. Another instance replaces the connection. | `object({ instance_arn = string })` | `null` | No |
 | `catalog_access` | Roles and accounts that may use databases of this catalog with IAM rights, by a label, mostly from other accounts. Empty (default) shares nothing and makes no policy. principal_arns are roles, users or `arn:aws:iam::<account>:root`, databases are names, or * at the end of a name, and write adds changing tables. It opens only the catalog: the files need their own policy. For rights by column or row use grants of analytics/lake-formation. | `map(object({...}))` | `{}` | No |
+| `zero_etl` | Which sources zero-ETL integrations of AWS Glue may copy into this catalog, by a label: `{ source_arns, databases = [], table_buckets = [] }`. Needed by zero_etl of analytics/glue. | `map(object({...}))` | `{}` | No |
 | `alerts` | Messages to an SNS topic when somebody changes these settings, by your own label, off by default. events chooses encryption, lake_formation and sharing (all by default). It needs a CloudTrail trail. enabled = false pauses it. The topic and its key must allow events.amazonaws.com. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification

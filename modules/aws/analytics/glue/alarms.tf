@@ -23,7 +23,29 @@ locals {
     } if var.alarms.create && !contains(var.alarms.disabled, key) && (local.alarm_kinds[alarm.kind].threshold != null || contains(keys(var.alarms.thresholds), key))
   }
 
-  alarm_keys = keys(local.alarm_catalog)
+  zero_etl_alarm_keys = { for key, source in local.zero_etl_sources : "${replace(key, "/", "_")}_failed" => key }
+
+  zero_etl_alarms = {
+    for key, source in local.zero_etl_alarm_keys : key => {
+      description         = "The zero-ETL integration ${local.zero_etl_sources[source].name} could not copy. Look at the log group /aws-glue/zeroETL-integrations/logs/ and repair it within 7 days. After that AWS gives up, and the integration must be made again."
+      evaluation_periods  = 1
+      datapoints_to_alarm = 1
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = lookup(var.alarms.thresholds, key, 1)
+      treat_missing_data  = "notBreaching"
+
+      metric_queries = {
+        failed = {
+          expression  = "SELECT SUM(IngestionFailed) FROM \"AWS/Glue/ZeroETL\" WHERE integrationArn = '${split("|", aws_cloudcontrolapi_resource.zero_etl[source].id)[0]}'"
+          label       = "Failed copies"
+          period      = 300
+          return_data = true
+        }
+      }
+    } if var.alarms.create && !contains(var.alarms.disabled, key)
+  }
+
+  alarm_keys = concat(keys(local.alarm_catalog), keys(local.zero_etl_alarm_keys))
 
   job_states = { job_failed = "FAILED", job_timeout = "TIMEOUT", job_stopped = "STOPPED", job_succeeded = "SUCCEEDED" }
 
@@ -93,7 +115,7 @@ module "alarms" {
   name          = "${var.name}-glue"
   tags          = var.tags
   sns_topic_arn = var.alarms.sns_topic_arn
-  alarms        = local.alarms
+  alarms        = merge(local.alarms, local.zero_etl_alarms)
 }
 
 resource "aws_cloudwatch_event_rule" "alert" {

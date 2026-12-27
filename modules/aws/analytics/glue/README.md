@@ -25,6 +25,8 @@ Nothing is made by default. A job needs only a label and a script: it then has i
 | `crawlers[*].s3[*].queue.arn` | `integration/sqs` `arn` | New files, in place of a look at all of them |
 | `tables[*].kms_key.arn` | `security/kms` `arn` | An own key for one table |
 | `linked_databases[*].database` | `analytics/glue` `database_names` | Tables of another account or Region |
+| `zero_etl[*].sources[*].dynamodb_table.arn` | `database/dynamodb` `arn` | A table that AWS copies into the lake |
+| `zero_etl[*].table_bucket.arn` | `storage/s3/table` `arn` | Where the copy goes |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts files, logs and bookmarks |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 | `alerts[*].sns_topic_arn` | `integration/sns` `arn` | Who hears of a failed job |
@@ -81,6 +83,9 @@ flowchart LR
 | `aws_glue_workflow.this["<label>"]`, `aws_glue_trigger.this["<label>"]` | One per entry | `workflows`, `triggers` |
 | `aws_glue_registry.this[0]`, `aws_glue_schema.this["<label>"]` | When asked | `schemas` |
 | `terraform_data.region`, `terraform_data.iceberg_table["<label>"]` | Always, per Iceberg table | Keep the names of roles, and refuse changes that only Iceberg can make |
+| `aws_cloudcontrolapi_resource.zero_etl["<target>/<source>"]` | One per source | `zero_etl[*].sources` |
+| `aws_cloudcontrolapi_resource.zero_etl_target["<target>"]`, `module.zero_etl_roles["<target>"]` | One per target. The role not with `role` | `zero_etl` |
+| `aws_cloudcontrolapi_resource.zero_etl_source["<connection>"]`, `module.zero_etl_source_role[0]` | With sources that use a connection | `zero_etl_source_role` |
 | `module.alarms`, `aws_cloudwatch_event_rule.alert`, `aws_cloudwatch_event_target.alert` | Off | `alarms`, `alerts` |
 
 ### Choosing inputs
@@ -90,6 +95,7 @@ flowchart LR
 | Read files, a database or an API, change it and write tables | `jobs` |
 | Data that never stops, from Kinesis or Kafka | `jobs` with `type = "streaming"` |
 | Files into tables without own code | `analytics/firehose` |
+| Tables of DynamoDB, or objects of Salesforce, SAP, ServiceNow or Zendesk in the lake, without a job | `zero_etl`, see [Zero-ETL](#zero-etl) |
 | The list of tables for files that others write | `crawlers`, or `tables` when you know the columns. `tables` is cheaper and never surprises |
 | Bronze, silver and gold | [`storage/s3/table`](../../storage/s3/table/README.md) and `access.table_buckets`. AWS cleans these tables up by itself |
 | Iceberg tables in a normal bucket | `tables` with `format = "iceberg"`. `optimize` cleans them up, only in [some Regions](https://docs.aws.amazon.com/glue/latest/dg/regions-optimizers.html): elsewhere set `optimize = { enabled = false }`. **Nothing else may write into `location`**: AWS deletes files there that the table does not know |
@@ -162,6 +168,50 @@ The script, `python_files`, `jars`, `temp_folder`, `spark_ui_folder`, the logs, 
 - **Keys in the secret:** `user` and `password` for `AZURESQL`, `TERADATA` and `VERTICA`, `username` and `password` for `SAPHANA`, `sfUser` and `sfPassword` for `SNOWFLAKE`, `spark.cosmos.accountKey` for `AZURECOSMOS`. For `BIGQUERY` and `OPENSEARCH` the pages of [AWS](https://docs.aws.amazon.com/glue/latest/dg/aws-glue-programming-etl-connect.html) and of the [provider](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/glue_connection) name different keys: try it first.
 - A password in `url` or `properties` fails at plan. A crawler of Snowflake needs type `JDBC` and `user=` in `url`: `jdbc:snowflake://<account>.snowflakecomputing.com/?user=<user>&db=<db>&role=<role>&warehouse=<warehouse>`, in this order.
 
+### Zero-ETL
+
+AWS copies the source into Iceberg tables and keeps them up to date. There is no script and no worker.
+
+```mermaid
+flowchart LR
+  table[database/dynamodb] --> copy["zero_etl"]
+  saas["Salesforce, SAP, ServiceNow, Zendesk ..."] -->|connection| copy
+  copy -->|table_bucket| lake[storage/s3/table]
+  copy -->|database| files[Iceberg files in a bucket]
+  policy["zero_etl of account-settings/data-catalog"] -->|allows| copy
+```
+
+| From | To | Use |
+| --- | --- | --- |
+| DynamoDB, or a system with a connection | S3 Tables, or a database with files in S3 | `zero_etl` here |
+| DynamoDB | Redshift | `integrations` of [`analytics/redshift`](../redshift/README.md#zero-etl) |
+| RDS, Aurora | Redshift | `integrations` of [`database/rds/instance`](../../database/rds/instance/README.md) or [`database/rds/aurora`](../../database/rds/aurora/README.md) |
+
+**Before the first apply**, in this order:
+
+1. **The policy of the catalog must allow the copy.** Set `zero_etl` in [`account-settings/data-catalog`](../../account-settings/data-catalog/README.md#zero-etl) with the source and the target. This module cannot do it: an account has only one such policy.
+2. **DynamoDB:** point-in-time recovery must be on, which is the default of `database/dynamodb`. The table must use your key or the one that AWS owns, not `aws/dynamodb`. Its policy must allow `glue.amazonaws.com`, see `orders` in the [example](examples/main.tf).
+3. **A connection:** most of these systems ask a person to log in, so make the connection in the console and give its name in `connection`. The role reads the secrets of `connections` by itself. For a connection of yours it needs `zero_etl_source_role.managed_policy_arns` with `secretsmanager:GetSecretValue` on its secret.
+4. **S3 Tables:** `s3_tables_catalog` of `account-settings/s3` must be on. **A database** needs `location`. Choose S3 Tables when you can: AWS cleans them up by itself. In a normal bucket turn on compaction for the new tables by hand, because Terraform does not know them.
+5. With Lake Formation, give the roles of the output `zero_etl_role_arns` the right to make, change and delete tables. Salesforce always needs this for a database.
+
+- **In S3 Tables the copy goes into a new namespace `zetl_<ID of the integration>`.** The type of AWS has no field for another name yet.
+- `every_minutes` is from 15 to 8640. A longer time costs less. From 1440 on, AWS copies DynamoDB day by day.
+- `data_filter` says which objects of the system are copied, such as `include: Account`. AWS calls it Maxwell syntax and shows no example for these systems: try it first.
+- `once = true` copies one time and never again. Remove the entry when it is done: an account has only 25 integrations.
+- One target has one role and one key for all its sources, so each database and table bucket can be in only one entry, also across calls of this module. The same table can go into a target only once.
+- Limits: 100 TB for a DynamoDB table, 1000 columns for a table, 15 integrations for a source, 50 for a target. Do not rename columns in the source. [All limits](https://docs.aws.amazon.com/glue/latest/dg/zero-etl-limitations.html).
+- Only [some Regions](https://docs.aws.amazon.com/glue/latest/dg/zero-etl-supported-regions.html) have it. It does not work in China, and in GovCloud not with this module, because the types of AWS take only `arn:aws:`.
+- **Price:** AWS takes money for the data that it copies, for the export of DynamoDB and for the storage. See [Glue prices](https://aws.amazon.com/glue/pricing/).
+
+**When it stops:** a missing right puts the integration into `NEEDS_ATTENTION`, and the apply does not have to fail. AWS tries again for 7 days, and then the integration is `FAILED` for good: make it again with `terraform apply -replace`. Look at the status after the first apply: `aws glue describe-integrations`. The alarm `<target>_<source>_failed` tells you later.
+
+**Logs** are in `/aws-glue/zeroETL-integrations/logs/`, one group for all integrations of the account and Region. AWS makes it without an end and without your key, and this module does not own it. Set an end once: `aws logs put-retention-policy --log-group-name <group> --retention-in-days 30`.
+
+The provider has no resource for it, so the module uses Cloud Control (`AWS::Glue::Integration` and `AWS::Glue::IntegrationResourceProperty`). Who applies needs `glue:CreateIntegration`, `glue:DescribeIntegrations`, `glue:ModifyIntegration`, `glue:DeleteIntegration`, `glue:CreateInboundIntegration`, `glue:CreateIntegrationResourceProperty`, `glue:GetIntegrationResourceProperty`, `glue:UpdateIntegrationResourceProperty`, `glue:DeleteIntegrationResourceProperty`, `glue:GetConnection`, `glue:GetConnections`, `glue:GetTags`, `glue:TagResource`, `glue:UntagResource`, `iam:PassRole` for the roles, `kms:CreateGrant` and `kms:DescribeKey` on the key, and for Cloud Control `cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType`.
+
+**Not confirmed without AWS:** that AWS takes `every_minutes` as a plain number such as `60`; which rights Glue needs on your key for the data in between and on the key of a DynamoDB table, because AWS does not describe them; and that Cloud Control waits until the integration is `ACTIVE`.
+
 ### Tables of another account or Region
 
 A database of somebody else becomes a link, which Athena, Redshift and jobs use like an own database:
@@ -204,6 +254,11 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 | Left out | Reason |
 | --- | --- |
+| Zero-ETL into Redshift, and from Oracle Database@AWS, whose only target is Redshift (`SourceProperties`) | `analytics/redshift` has the integrations for Redshift. See the table in [Zero-ETL](#zero-etl) |
+| Zero-ETL into another account | Both accounts must then allow each other. Copy in one account, and share the tables with `analytics/lake-formation` |
+| `EventBusArn` of a zero-ETL target, and `alerts` for it | The events come to the `default` bus anyway: source `aws.glue-zero-etl`, detail types that start with `Glue Zero ETL`. AWS does not describe a field that names the integration, so an alert would be for the whole account. The alarm is only for yours |
+| `AdditionalEncryptionContext` of an integration | The key is only for this module |
+| `role_arn`, `schema` and `type_version_id` of the Cloud Control resources | They are made with the rights of the person who applies, and the provider reads the current version of the type |
 | Ray jobs, and their `runtime` | Closed to new customers |
 | Python shell jobs, and `max_capacity` | Bound to old Python 3.9. AWS shows how to move away from them. Spark jobs take `workers` |
 | Glue 5.0 and older, `G.025X` for `etl` | Newer versions exist, and AWS does not allow it |
@@ -230,6 +285,9 @@ Checked with provider 6.75.0 on 2026-12-25.
 
 | Change | Result |
 | --- | --- |
+| `zero_etl`: a source, its target, `every_minutes`, `once`, a label, `encryption` or `kms_key_arn` | **The integration is made again and copies everything again.** In S3 Tables this is a new namespace, and the old one stays until you delete it |
+| `zero_etl`: `data_filter`, `description`, roles and `network_connection` | In place |
+| Taking an entry out of `zero_etl` | The copy stops. **The tables and files stay** and cost money. Delete them by hand |
 | `databases[*].name`, or `application`, `environment` and `name` when databases or Iceberg tables exist | **Refused at plan.** AWS would delete the database with its list of tables |
 | `location`, `columns`, `partition_by`, `sort_by`, `key_columns`, `database` and `name` of an Iceberg table | **Refused at plan.** Use `ALTER TABLE` in a job or in Athena, and leave the input as it is |
 | `description` and `properties` of an Iceberg table | Ignored after the first time, so that Terraform never puts back an old state of a table that jobs change |
@@ -242,7 +300,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 ## Security & Compliance Guardrails
 
 - Every job and crawler has its own role with only the named data.
-- `*` is only there where AWS has no resource: `cloudwatch:PutMetricData` (limited to the namespaces of Glue), the look at the network (`ec2:Describe...`), and `glue:GetJobBookmark`, `glue:ResetJobBookmark`, `glue:GetSecurityConfiguration`, `glue:PostLineageEvent` and `lakeformation:GetDataAccess`.
+- `*` is only there where AWS has no resource: `cloudwatch:PutMetricData` (limited to the namespaces of Glue), the look at the network (`ec2:Describe...`), and `glue:GetJobBookmark`, `glue:ResetJobBookmark`, `glue:GetSecurityConfiguration`, `glue:PostLineageEvent` and `lakeformation:GetDataAccess`. For `zero_etl` also `s3tables:ListTableBuckets`, `glue:ListEntities` and `glue:RefreshOAuth2Tokens`.
 - `s3:ListBucket` is for the whole bucket, also when a job may read only one folder: names are visible, files are not.
 - The roles trust `glue.amazonaws.com` without a limit to the account, as AWS documents it. Only somebody with `iam:PassRole` in this account can use them.
 - A job without `temp_folder` may not use the shared bucket `aws-glue-assets-...` that Glue likes to make: the role has no right for it.
@@ -274,6 +332,7 @@ With `customer_key` **jobs write their files to S3 with this key, also into a bu
 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
+| `<target>_<source>_failed` | 1 failed copy of `zero_etl` in 5 minutes | Look at the log group `/aws-glue/zeroETL-integrations/logs/`, and repair it within 7 days |
 | `<job>_failed` | 1 failed run | Look at the log group `/aws/glue/<name>/<job>/error` |
 | `<job>_memory`, only with a threshold | Your percent of the memory of the executors | A bigger `worker_type` |
 | `<job>_batch_time`, only for streaming and with a threshold | Your milliseconds for one batch | More `workers` |
@@ -293,7 +352,9 @@ Checked on 2026-12-25: of Glue only Ray jobs are on the AWS lists of ending serv
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Files and a database go to bronze, silver and gold in S3 Tables each night, bad rows go to quarantine, live clicks go to bronze, and messages come when something breaks.
+Files and a database go to bronze, silver and gold in S3 Tables each night, bad rows go to quarantine, live clicks go to bronze, the table `orders` of DynamoDB and objects of Salesforce are copied without a job, and messages come when something breaks.
+
+In `zero_etl` these cannot be combined: `database` and `table_bucket`; `dynamodb_table` and `connection`, `data_filter` or `once`; `once` and `every_minutes`; `role` and the policies, keys and boundary for the role of the module.
 
 These cannot be combined: `role` and `access` (only `table_buckets`), `managed_policy_arns` or `permissions_boundary_arn`; `flex` and `streaming` or workers above `G.2X`; `bookmarks` and `streaming`; `new_folders_only` and `queue`; `queue` and `sample_size` or another source; `catalog` and another source; more than one of `schedule`, `event` and `after`; `event` and `enabled = false`. `scala_class` replaces a Python script. The other sources of a crawler and the other types of connections are in the tables above.
 
@@ -319,7 +380,9 @@ These cannot be combined: `role` and `access` (only `table_buckets`), `managed_p
 | `triggers` | What starts jobs and crawlers of this call, by label: jobs and at most 2 crawlers, as labels. Set one of schedule (cron in UTC), event = { batch_size, batch_window_seconds } for EventBridge (needs workflow), and after = { jobs, crawlers, any, state }, which waits for others to end with SUCCEEDED (default), FAILED, TIMEOUT or STOPPED, and counts only runs that a trigger started. Without all three you start it by hand. enabled = false pauses schedule and after; to pause event, disable its EventBridge rule. | `map(object({...}))` | `{}` | No |
 | `schemas` | Schemas of messages in a registry of this call, by label, for producers and consumers of streams: format AVRO (default), JSON or PROTOBUF, definition, and compatibility (BACKWARD). A changed definition adds a version. | `map(object({...}))` | `{}` | No |
 | `log_retention_in_days` | Days that the logs of jobs stay (3). AWS always writes them. The logs of crawlers and of optimize go to log groups of AWS for the whole account. | `number` | `3` | No |
-| `alarms` | CloudWatch alarms for each job, off by default: set create = true, which also turns on the paid metrics of the jobs. Keys: `<job>_failed` (1 failed run), and only with an entry in thresholds `<job>_memory` (percent of the memory of the executors) and `<job>_batch_time` (milliseconds for one batch of a streaming job). | `object({...})` | `{}` | No |
+| `zero_etl` | Label of a target to `{ database or table_bucket = { arn }, network_connection, kms_key_arns = [], role = { arn }, managed_policy_arns = [], permissions_boundary_arn, sources = { <label> = { dynamodb_table = { arn } or connection, description, data_filter, every_minutes, once = false } } }`. **Paid by the copied data.** See [Zero-ETL](#zero-etl). | `map(object({...}))` | `{}` | No |
+| `zero_etl_source_role` | The role with which zero_etl reads through connections: `{ role = { arn }, managed_policy_arns = [], permissions_boundary_arn }`. | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms for each job and each source of zero_etl, off by default: set create = true, which also turns on the paid metrics of the jobs. Keys: `<job>_failed` (1 failed run), and only with an entry in thresholds `<job>_memory` (percent of the memory of the executors) and `<job>_batch_time` (milliseconds for one batch of a streaming job). Also `<target>_<source>_failed` for each source of zero_etl (1 failed copy). | `object({...})` | `{}` | No |
 | `alerts` | Messages to an SNS topic, by label, off by default. events: job_failed, job_timeout, job_stopped, job_succeeded, job_late, crawler_failed and quality_failed; the default is all but job_stopped, job_succeeded and job_late. Only for jobs, crawlers and rules of this call. enabled = false pauses it. The topic and its key must allow events.amazonaws.com. | `map(object({...}))` | `{}` | No |
 
 ## Outputs Specification
@@ -339,6 +402,7 @@ These cannot be combined: `role` and `access` (only `table_buckets`), `managed_p
 | `workflow_names` | Label of each workflow to its name. | No |
 | `workflow_arns` | Label of each workflow to its ARN, for a rule of integration/eventbridge/rules that starts it. | No |
 | `schema_arns` | Label of each schema to its ARN, for producers and consumers. | No |
+| `zero_etl_role_arns` | Label of each target of zero_etl to the ARN of the role that writes there, for grants of Lake Formation, bucket policies and key policies. | No |
 | `alarm_arns` | Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off. | No |
 | `alert_rule_arns` | Rule of each alert to its ARN, `<label>-<kind>`. Use it in the policy of the SNS topic. | No |
 
@@ -358,7 +422,9 @@ These cannot be combined: `role` and `access` (only `table_buckets`), `managed_p
 
 ### Sandbox test
 
-`tests/sandbox` makes a bucket, a database with four Iceberg tables and a JSON table, three crawlers, three jobs, a connection, an alert, a workflow and a schema. The Iceberg tables try sorting, key columns and each way to join files. A second plan must keep all of it. Then it plans to take all but the database away. It starts no job and no crawler. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+**`zero_etl.tftest.hcl`** copies an empty DynamoDB table into a database in S3. It changes the settings of the Data Catalog of the account and Region, and fails when the catalog has a policy already. The Region must have zero-ETL. The log group of AWS and the copied tables stay. Not covered: S3 Tables as the target, which needs their catalog, and connections, which need an account at the other system.
+
+`integration.tftest.hcl` makes a bucket, a database with four Iceberg tables and a JSON table, three crawlers, three jobs, a connection, an alert, a workflow and a schema. The Iceberg tables try sorting, key columns and each way to join files. A second plan must keep all of it. Then it plans to take all but the database away. It starts no job and no crawler. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Log groups below `/aws-glue/iceberg-...` can stay, because AWS makes them.
 - For the crawlers and the alert it also makes an empty DynamoDB table, a secret without a value and a topic. They go at the end.

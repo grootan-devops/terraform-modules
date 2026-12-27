@@ -34,6 +34,12 @@ output "group_name" {
   value       = local.group_name
 }
 
+output "index_names" {
+  description = "Name of each index to the same name, only when the index exists. Pass one to store.opensearch_serverless.index_name of ai/knowledge-base, and the knowledge base waits for its index."
+  type        = map(string)
+  value       = { for name, index in aws_cloudcontrolapi_resource.index : name => name }
+}
+
 output "user_policy_json" {
   description = "IAM policy that each role in reader_arns, writer_arns and admin_arns also needs. What it may do is decided by the three inputs. Attach it with inline_policies of security/iam/role."
   type        = string

@@ -243,6 +243,27 @@ module "log_group" {
     slowest = "fields @timestamp, duration | sort duration desc | limit 20"
   }
 
+  scheduled_queries = {
+    errors_of_the_week = {
+      description         = "Errors by route, for the meeting on Monday."
+      query               = "filter level = 'ERROR' | stats count(*) as errors by route | sort errors desc"
+      language            = "CWLI"
+      schedule            = "cron(0 7 ? * MON *)"
+      timezone            = "Europe/Berlin"
+      window_minutes      = 10080
+      enabled             = true
+      more_log_group_arns = [module.debug_logs.arn]
+      more_kms_key_arns   = ["arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-0a1b-4c2d-8e3f-0a1b2c3d4e5f"]
+      s3                  = { bucket_arn = module.archive_bucket.arn, path = "reports/errors/", kms_key_arn = module.kms.arn }
+    }
+  }
+
+  scheduled_query_roles = {
+    query_policy_arns        = ["arn:aws:iam::111122223333:policy/orders-prod-unmask-logs"]
+    delivery_policy_arns     = ["arn:aws:iam::111122223333:policy/orders-prod-more-rights"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+  }
+
   alarms = {
     create        = true
     sns_topic_arn = module.alerts.arn

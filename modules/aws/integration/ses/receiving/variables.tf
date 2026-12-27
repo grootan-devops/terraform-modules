@@ -82,13 +82,13 @@ variable "kms_key_arn" {
 }
 
 variable "allowed_recipients" {
-  description = "Who gets mail here. Everything else is refused. A domain with @ in front (@example.com), an address (orders@example.com), the ARN of an address list that exists already, or * for every address. * is not allowed for a public open endpoint, because it would take mail for the whole internet."
+  description = "Who gets mail here. Everything else is refused. A domain with @ in front (@example.com), an address (orders@example.com), the ARN of an address list of another call, or * for every address. * is not allowed for a public open endpoint, because it would take mail for the whole internet."
   type        = set(string)
   nullable    = false
 
   validation {
-    condition     = length(var.allowed_recipients) > 0 && alltrue([for recipient in var.allowed_recipients : try(recipient == "*" || can(regex("^([A-Za-z0-9._%+=-]{1,64})?@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]$", recipient)) || can(regex("^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:mailmanager-address-list/al-[a-z0-9]+$", recipient)), false)])
-    error_message = "allowed_recipients needs at least one of @example.com, orders@example.com, the ARN of an address list, or *. Domains in lowercase. Got ${jsonencode(var.allowed_recipients)}."
+    condition     = (length(var.allowed_recipients) > 0 || contains(values(var.address_lists)[*].recipients, "allowed")) && alltrue([for recipient in var.allowed_recipients : try(recipient == "*" || can(regex("^([A-Za-z0-9._%+=-]{1,64})?@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]$", recipient)) || can(regex("^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:mailmanager-address-list/al-[a-z0-9]+$", recipient)), false)])
+    error_message = "allowed_recipients needs at least one of @example.com, orders@example.com, the ARN of an address list, or *. Domains in lowercase. It may be empty only when an entry in address_lists has recipients = \"allowed\". Got ${jsonencode(var.allowed_recipients)}."
   }
 
   validation {
@@ -130,6 +130,25 @@ variable "blocked_recipients" {
   validation {
     condition     = alltrue([for recipient in var.blocked_recipients : can(regex("^([A-Za-z0-9._%+=-]{1,64})?@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]$", recipient))])
     error_message = "blocked_recipients must be addresses or domains with @ in front. Got ${jsonencode(var.blocked_recipients)}."
+  }
+}
+
+variable "address_lists" {
+  description = "Lists of up to 100,000 addresses and domains, by a label. The module makes them empty: addresses are personal data and would be in the Terraform state, so you fill a list with a file or an API call, see the README. recipients = allowed takes mail for everybody in the list, and blocked refuses it. Without recipients only rules use the list: write its label as the value of IN_ADDRESS_LIST or NOT_IN_ADDRESS_LIST. Taking an entry away deletes the list with its addresses."
+  type = map(object({
+    recipients = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.address_lists) <= 100 && alltrue([for label in keys(var.address_lists) : can(regex("^[a-z][a-z0-9-]{0,31}$", label))])
+    error_message = "address_lists takes at most 100 entries. Labels start with a lowercase letter and have at most 32 lowercase letters, digits and -. Got: ${join(", ", keys(var.address_lists))}."
+  }
+
+  validation {
+    condition     = alltrue([for list in values(var.address_lists) : list.recipients == null ? true : contains(["allowed", "blocked"], list.recipients)])
+    error_message = "address_lists[*].recipients must be allowed, blocked or left out. Wrong for: ${join(", ", [for label, list in var.address_lists : label if !(list.recipients == null ? true : contains(["allowed", "blocked"], list.recipients))])}."
   }
 }
 

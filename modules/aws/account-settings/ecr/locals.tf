@@ -31,6 +31,9 @@ locals {
 
   scan_rules = { for frequency, filters in { SCAN_ON_PUSH = var.scanning.scan_on_push, CONTINUOUS_SCAN = var.scanning.continuous_scan } : frequency => filters if length(filters) > 0 }
 
+  own_signing          = { for label, rule in var.signing : label => rule if rule.profile == null }
+  signing_profile_arns = { for label, rule in var.signing : label => rule.profile == null ? aws_signer_signing_profile.this[label].arn : rule.profile.arn }
+
   account_settings = merge(
     { BASIC_SCAN_TYPE_VERSION = "AWS_NATIVE", REGISTRY_POLICY_SCOPE = "V2" },
     var.blob_mounting == null ? {} : { BLOB_MOUNTING = var.blob_mounting ? "ENABLED" : "DISABLED" },

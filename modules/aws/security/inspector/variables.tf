@@ -233,3 +233,58 @@ variable "filters" {
     error_message = "filters[*].packages entries must set at least one field. Invalid keys: ${join(", ", [for key, filter in var.filters : key if !(filter == null || try(alltrue([for package in filter.packages : length([for value in values(package) : value if value != null]) > 0]), false))])}."
   }
 }
+
+variable "cis_scans" {
+  description = "Repeated checks of the operating system of EC2 instances against the CIS Benchmarks, by a label. PAID for each instance and run, also in the free trial. instance_tags chooses the instances: a tag key to its values. level 1 (default) has the basic settings, 2 also the strict ones. every: week (default), day or month; on_weekdays, SUNDAY without it, for week, and only one for month; time and time_zone. accounts: SELF (default), or in the administrator account ALL_ACCOUNTS or account IDs. A change of accounts, instance_tags or on_weekdays makes the scan again."
+  type = map(object({
+    instance_tags = map(set(string))
+    level         = optional(number, 1)
+    every         = optional(string, "week")
+    on_weekdays   = optional(set(string), null)
+    time          = optional(string, "03:00")
+    time_zone     = optional(string, "UTC")
+    accounts      = optional(set(string), ["SELF"])
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))]) == 0
+    error_message = "cis_scans keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 64. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key))])}."
+  }
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !try(length(scan.instance_tags) >= 1 && length(scan.instance_tags) <= 5 && alltrue([for tag, values in scan.instance_tags : can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=@-]{1,128}$", tag)) && length(values) >= 1 && length(values) <= 5 && alltrue([for value in values : length(value) >= 1 && length(value) <= 256])]), false)]) == 0
+    error_message = "cis_scans[*].instance_tags needs 1 to 5 tag keys with letters, digits, spaces and _ . : / = @ -, each with 1 to 5 values of 1 to 256 characters. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !try(length(scan.instance_tags) >= 1 && length(scan.instance_tags) <= 5 && alltrue([for tag, values in scan.instance_tags : can(regex("^[\\p{L}\\p{Z}\\p{N}_.:/=@-]{1,128}$", tag)) && length(values) >= 1 && length(values) <= 5 && alltrue([for value in values : length(value) >= 1 && length(value) <= 256])]), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !try(contains([1, 2], scan.level), false)]) == 0
+    error_message = "cis_scans[*].level must be 1 or 2. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !try(contains([1, 2], scan.level), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !try(contains(["day", "week", "month"], scan.every), false)]) == 0
+    error_message = "cis_scans[*].every must be day, week or month. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !try(contains(["day", "week", "month"], scan.every), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !(scan.on_weekdays == null ? true : try(scan.every != "day" && length(scan.on_weekdays) >= 1 && (scan.every == "week" || length(scan.on_weekdays) == 1) && length(setsubtract(scan.on_weekdays, ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"])) == 0, false))]) == 0
+    error_message = "cis_scans[*].on_weekdays must be names such as MONDAY: one or more with every = week, one with month, and none with day. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !(scan.on_weekdays == null ? true : try(scan.every != "day" && length(scan.on_weekdays) >= 1 && (scan.every == "week" || length(scan.on_weekdays) == 1) && length(setsubtract(scan.on_weekdays, ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"])) == 0, false))])}."
+  }
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", scan.time)) || !can(regex("^[A-Za-z0-9_+/-]{1,50}$", scan.time_zone))]) == 0
+    error_message = "cis_scans[*].time must be such as 03:00, and time_zone a name such as UTC or Europe/Berlin. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", scan.time)) || !can(regex("^[A-Za-z0-9_+/-]{1,50}$", scan.time_zone))])}."
+  }
+
+  validation {
+    condition     = length([for key, scan in var.cis_scans : key if !try(length(scan.accounts) >= 1 && length(scan.accounts) <= 10000 && alltrue([for account in scan.accounts : can(regex("^([0-9]{12}|ALL_ACCOUNTS|SELF)$", account))]) && (length(scan.accounts) == 1 || length(setintersection(scan.accounts, ["ALL_ACCOUNTS", "SELF"])) == 0), false)]) == 0
+    error_message = "cis_scans[*].accounts must be only SELF, only ALL_ACCOUNTS, or up to 10,000 account IDs. Invalid keys: ${join(", ", [for key, scan in var.cis_scans : key if !try(length(scan.accounts) >= 1 && length(scan.accounts) <= 10000 && alltrue([for account in scan.accounts : can(regex("^([0-9]{12}|ALL_ACCOUNTS|SELF)$", account))]) && (length(scan.accounts) == 1 || length(setintersection(scan.accounts, ["ALL_ACCOUNTS", "SELF"])) == 0), false)])}."
+  }
+
+  validation {
+    condition     = length(var.cis_scans) == 0 || alltrue([for key, value in var.tags : length(key) >= 2 && length(key) <= 127 && try(length(value) >= 1 && length(value) <= 255, false)])
+    error_message = "With cis_scans every key in tags needs 2 to 127 characters and every value 1 to 255. Invalid keys: ${join(", ", [for key, value in var.tags : key if !(length(key) >= 2 && length(key) <= 127 && try(length(value) >= 1 && length(value) <= 255, false))])}."
+  }
+}

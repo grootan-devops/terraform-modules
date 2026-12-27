@@ -80,6 +80,7 @@ flowchart LR
 | `aws_network_interface.extra["<label>"]`, `aws_network_interface_attachment.extra["<label>"]` | Off | `single.network_cards` |
 | `aws_lb_target_group_attachment.this["<label>"]` | With `single`, one per entry | `target_group_arns` |
 | `aws_scheduler_schedule.this["start"]`, `["stop"]`, `module.schedule_role` | Off | `single.schedule` |
+| `aws_cloudcontrolapi_resource.maintenance`, `aws_scheduler_schedule.maintenance`, `module.maintenance_role` | Off | `maintenance_times` |
 | `aws_backup_selection.this` | Off | `backup` |
 | `terraform_data.image` | With `single` | Replaces the server when `image` changes |
 | `aws_launch_template.this`, `aws_autoscaling_group.this` | With `group` | `group` and the common inputs |
@@ -186,6 +187,29 @@ A hook stops a server for a while before it gets traffic (`launch`) or before it
 - The hooks are in the group from its first server on. A later change of a hook does not touch the running servers: the group ignores its first list
   (`initial_lifecycle_hook`), and each hook is changed by itself.
 
+### Maintenance times
+
+Now and then AWS must stop, reboot or end a server, for example because its hardware gets old. `maintenance_times` names the hours in which AWS may do this, for the single server and for all servers of a group:
+
+```hcl
+maintenance_times = {
+  nights = { days = ["tuesday", "wednesday"], start_hour = 1, hours = 3 }
+}
+```
+
+- **All hours are UTC**, also in summer. A block has 2 to 24 hours, and all blocks together at least 4 hours a week. A block may go over midnight.
+- **It does not count for** urgent maintenance, work on the network, `recovery` of a broken server, or your own changes. An event that AWS has already planned keeps its time.
+- All servers of a group have the same hours, so AWS may work on several at once.
+- The hours count for all servers with the tag `Name` of this call, so new servers of a group are in at once. **A tag can be in only one event window**, so do not put this `Name` into another one.
+
+How it is made: the provider has no resource for it, so the module makes the event window through Cloud Control (`AWS::EC2::InstanceEventWindow`). This type cannot name the servers. A schedule therefore calls `AssociateInstanceEventWindow`, right after the apply and then once a day. **Terraform does not see whether this call worked.** Look at it a few minutes after the first apply: the answer must show the tag under `AssociationTarget`.
+
+```bash
+aws ec2 describe-instance-event-windows --filters Name=event-window-name,Values=<application>-<environment>-<name>
+```
+
+The person who applies needs `ec2:CreateInstanceEventWindow`, `ec2:ModifyInstanceEventWindow`, `ec2:DeleteInstanceEventWindow`, `ec2:DescribeInstanceEventWindows`, `ec2:CreateTags`, `ec2:DeleteTags` and for Cloud Control `cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType`, besides the rights for roles and schedules. AWS names no price for event windows, and one call a day is far below the free amount of EventBridge Scheduler. More: [event windows](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/event-windows.html).
+
 ### Servers for ECS
 
 Pass `arn` to a capacity provider of ECS. Set `scaling = { cpu = 0 }`, because only ECS may scale the group. Set `scale_in_protection = true` and `rolling_update = { protected_servers = "Refresh" }` when ECS protects busy servers, `metadata.hop_limit = 2` when containers read the metadata, and an ECS image in `image.ssm_parameter_name`. **Set `tags = { AmazonECSManaged = "true" }` too:** ECS adds this tag to the group, without it here Terraform takes it away, and ECS cannot scale the group any more.
@@ -251,6 +275,7 @@ Checked with provider 6.75.0 on 2026-12-27.
 | `network_interface`, `instance_id`, `allow_reassociation` of the fixed address | The address sits on the network card, so it stays when the server is replaced |
 | `public_ipv4_pool` | Use `single.elastic_ip.ipam_pool_id`, or make the address yourself and pass `existing` |
 | Outposts, Local Zones and Wavelength: `outpost_arn`, `customer_owned_ipv4_pool`, `network_border_group`, `associate_carrier_ip_address`, `spread_level` | Made for Regions |
+| `role_arn`, `schema` and `type_version_id` of the event window | It is made with the rights of the person who applies, and AWS takes its current version of the type |
 | `quic_server_id` | Set it in `target_groups[*].targets` of `network/load-balancer` |
 | `path` of the instance profile | Nobody uses the profile but the module |
 | `context`, `spread_domain` | Reserved by AWS, without a use |
@@ -260,7 +285,7 @@ Checked with provider 6.75.0 on 2026-12-27.
 - Only IMDSv2 is allowed, so a hole in your app cannot simply read the rights of the server.
 - No public address, no key and no open port by default.
 - **`user_data` is not secret.** Read secrets on the server with its role.
-- The role of the schedule may start and stop only this server.
+- The role of the schedule may start and stop only this server. The role of `maintenance_times` may only connect its own event window.
 
 ### Key policy
 
@@ -348,6 +373,7 @@ The topic must allow `events.amazonaws.com`, see the complete example.
 | `single.elastic_ip.ipam_pool_id` | A new public address |
 | `single.subnet_id` | A new server with a new address. With data disks only in the same zone |
 | Anything of the template with `group` | A rolling update |
+| `maintenance_times` | The same event window with new hours. Taking it away deletes the window, and AWS chooses the time again |
 
 - **Turn off the protection first.** Before a change that replaces or destroys a single server, apply `termination_protection = false` alone. Otherwise the apply stops half way: the data disks are off, but the old server is still there. Then set it to `false` and apply again.
 - **`stop_protection = true` also stops Terraform** when a change needs a stop, such as another `instance_type`. Set it to `false` and apply first.
@@ -359,6 +385,8 @@ The topic must allow `events.amazonaws.com`, see the complete example.
 
 | You see | Reason | Do |
 | --- | --- | --- |
+| A destroy, or an apply without `maintenance_times`, cannot delete the event window | It is still connected to the tag. AWS does not document if Cloud Control deletes a connected window | `aws ec2 delete-instance-event-window --force-delete --instance-event-window-id <id>`, then run Terraform again |
+| The event window has no `AssociationTarget` an hour after the apply | The call of the schedule failed, for example because the tag is in another window | Look at `TargetErrorCount` of EventBridge Scheduler, and take the tag out of the other window |
 | A group starts servers that end at once, with `Client.InternalError` | The key does not allow the Auto Scaling role | [Key policy](#key-policy) |
 | Servers of a group are replaced again and again | The health check of the target group fails, or a hook ends with `ABANDON` | Look at the activity of the group, raise `health_check_grace` |
 | The apply waits 10 minutes and fails | The servers do not get healthy | The same. `wait_for_capacity = "0"` does not wait |
@@ -374,7 +402,7 @@ Quotas: vCPUs for each family, 5 Elastic IPs for each Region, 5 security groups 
 
 | Run | Shows |
 | --- | --- |
-| `single`, `single_again` | One server in partition 2 of a placement group, with your key, `ipv6`, `metadata.ipv6`, `connection_tracking`, a schedule, and a disk from a snapshot with `initialization_rate`. The second plan must change nothing |
+| `single`, `single_again` | One server with `maintenance_times`, in partition 2 of a placement group, with your key, `ipv6`, `metadata.ipv6`, `connection_tracking`, a schedule, and a disk from a snapshot with `initialization_rate`. The second plan must change nothing |
 | `single_stop_protection`, `single_stop_protection_off` | `stop_protection` on and off again, on the same server |
 | `group` | One server in a group, with hooks, `on_abandoned_hook`, `suspended_processes`, an own metric in `scaling.metrics`, `scale_in = false`, a forecast with `forecast_lead_seconds`, and the network settings and the disk from above |
 | `group_rolling_update` | A new version of the template starts a rolling update with `standby_servers`. `on_abandoned_hook` and `suspended_processes` go back |
@@ -384,6 +412,7 @@ Quotas: vCPUs for each family, 5 Elastic IPs for each Region, 5 security groups 
 - It works only in `us-east-1`, because the zones are in the file. `c8i-flex.large` must be offered in `us-east-1a`, and that zone is another one in each account.
 - You pay for up to five small servers and their disks while the test runs, the key, the alarms of the scaling, and a little for the fast loading of the disks.
 - The key stays in "Pending deletion" for 7 days, and the service-linked roles of Auto Scaling and License Manager stay. If the run breaks off after `single_stop_protection`, turn off the stop protection of the server by hand, then delete it. If AWS still counts a server for the license, delete the license later in License Manager.
+- It does not see if the schedule has connected the event window. Look at it with the command in [Maintenance times](#maintenance-times) while the test runs. The end of the test shows if Cloud Control deletes a connected window. If it does not, delete the windows with `--force-delete`.
 - It does not wait for the end of the rolling update, and it lets no hook end with `ABANDON`, because that server would stay.
 
 Not in the test:
@@ -408,8 +437,8 @@ The code: [`examples/main.tf`](examples/main.tf).
 
 | Call | Shows |
 | --- | --- |
-| `web` | A web app in a group behind a load balancer: Spot, scaling, hooks, IPv6, and rights for a bucket |
-| `reports` | A single server with a fixed address, a data disk, a backup and office hours |
+| `web` | A web app in a group behind a load balancer: Spot, scaling, hooks, IPv6, maintenance times, and rights for a bucket |
+| `reports` | A single server with a fixed address, a data disk, a backup, office hours and maintenance times |
 | `simulation` | Heavy computing: a cluster in one zone with reserved room, no second thread, a warm pool, another image and the key of AWS |
 | `signing` | A single server with Nitro Enclaves, an own role, an existing key pair and no Session Manager |
 
@@ -455,6 +484,7 @@ These cannot be combined: `single` and `group`, `role` and more policies, `spot`
 | `lifecycle_hooks` | Label to `{ on, wait_seconds, if_no_answer, metadata, notify = { target_arn, role_arn } }`. | `map(object({...}))` | `{}` | No |
 | `warm_pool` | `{ state = "Stopped", min_size = 0, max_prepared, reuse = false }`. | `object({...})` | `null` | No |
 | `backup` | `{ plan_id, role_arn }`. | `object({...})` | `null` | No |
+| `maintenance_times` | Label to `{ days, start_hour, hours }` in UTC. See [Maintenance times](#maintenance-times). | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`. | `object({...})` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`. | `map(object({...}))` | `{}` | No |
 

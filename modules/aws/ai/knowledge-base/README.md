@@ -33,6 +33,7 @@ its own metrics. Add `data_sources`, and the role may read exactly these. Logs, 
 | `store.s3_vectors.index_arn` | `storage/s3/vector` `index_arns` | Your own store for the vectors, cheap |
 | `store.s3_vectors.kms_key_arn` | `security/kms` `arn` | Reads and writes it |
 | `store.opensearch_serverless.collection_arn` | `analytics/opensearch/serverless` `arn` | A faster store, with a price by the hour |
+| `store.opensearch_serverless.index_name` | `analytics/opensearch/serverless` `index_names` | The index in it, made with the right fields |
 | `store.aurora.cluster_arn` | `database/rds/aurora` `arn` | Vectors next to your other data |
 | `image_storage.bucket_arn` | `storage/s3/standard` `arn` | Images from the documents |
 | `image_storage.kms_key_arn` | `security/kms` `arn` | Encrypts them |
@@ -114,7 +115,7 @@ For `type = "vector"`. The module creates no store: it takes the ARN, and gives 
 | `store` | You give | Good to know |
 | --- | --- | --- |
 | `s3_vectors` | `index_arn`, `kms_key_arn` | **The cheapest without load:** you pay for storage and requests only. Create it with [`storage/s3/vector`](../../storage/s3/vector/README.md) and `for_bedrock = true`. Not for hierarchical pieces with many tokens |
-| `opensearch_serverless` | `collection_arn`, `index_name`, `fields` | [`analytics/opensearch/serverless`](../../analytics/opensearch/serverless/README.md) with `writer_arns = { knowledge = module.<name>.role_arn }` and `network = { bedrock = true }`. The index needs the engine `faiss`. See [Order with OpenSearch Serverless](#order-with-opensearch-serverless) |
+| `opensearch_serverless` | `collection_arn`, `index_name`, `fields` | [`analytics/opensearch/serverless`](../../analytics/opensearch/serverless/README.md) with `writer_arns = { knowledge = module.<name>.role_arn }` and `network = { bedrock = true }`. It also makes the index: see [Order with OpenSearch Serverless](#order-with-opensearch-serverless) |
 | `opensearch` | `domain_arn`, `endpoint`, `index_name`, `fields` | A domain with public access: AWS does not support one in a VPC here. Allow the role in the domain too |
 | `aurora` | `cluster_arn`, `database_name`, `table_name`, `secret_arn`, `secret_kms_key_arn`, `columns` | Aurora PostgreSQL with pgvector and the Data API, in the same account |
 | `neptune_analytics` | `graph_arn`, `model_arn`, `invoke_arns`, `fields` | Adds a graph of people, things and how they belong together. The model builds it at each sync, which costs money. Only with S3 sources. The provider docs say that the model must be an inference profile |
@@ -122,14 +123,35 @@ For `type = "vector"`. The module creates no store: it takes the ARN, and gives 
 | `pinecone` | `endpoint`, `secret_arn`, `secret_kms_key_arn`, optional `namespace`, `fields` | The secret has `apiKey` |
 | `redis` | `endpoint`, `index_name`, `secret_arn`, `secret_kms_key_arn`, optional `fields` | Redis Enterprise Cloud. The secret has the login and the certificates |
 
-- **The store and its index must exist before the apply**, with the vector size of the model. Titan Text Embeddings V2 has 1024, 512 or 256.
-  [This AWS page](https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html) shows how to make each index.
+- **The store and its index must exist before the knowledge base**, with the vector size of the model. Titan Text Embeddings V2 has 1024, 512 or 256.
+  `storage/s3/vector` and `analytics/opensearch/serverless` make the index in the same apply. For the other stores make it yourself:
+  [this AWS page](https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html) shows how to make each index.
 - `fields` and `columns` are the names in your index. The defaults are `embedding`, `AMAZON_BEDROCK_TEXT_CHUNK` and `AMAZON_BEDROCK_METADATA`;
   for Aurora `id`, `embedding`, `chunks` and `metadata`; for Neptune `text` and `metadata`.
 - For MongoDB, Pinecone and Redis, whoever runs Terraform and whoever starts a sync, also the role of a schedule, needs
   `bedrock:AssociateThirdPartyKnowledgeBase` on `*`. The role of the module gets it for this one secret. Your data leaves AWS.
 
 ### Order with OpenSearch Serverless
+
+The collection makes the index, and the knowledge base takes its name from there and so waits for it:
+
+```hcl
+module "vectors" {
+  type                = "vector"
+  network             = { bedrock = true }
+  writer_arns         = { knowledge = module.knowledge.role_arn }
+  terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+  indexes             = { handbook = { vectors = { embedding = { dimensions = 1024 } }, for_bedrock = true } }
+}
+
+module "knowledge" {
+  store = { opensearch_serverless = { collection_arn = module.vectors.arn, index_name = module.vectors.index_names["handbook"] } }
+}
+```
+
+- `dimensions` is the same number as in `embedding`, and `vectors[*].binary` goes with `embedding.binary`. The field names fit without `fields`.
+- `terraform_role_arns` are the roles that run Terraform. They manage the index and never see a document. More: [Indexes](../../analytics/opensearch/serverless/README.md#indexes).
+- Add a field of the type `keyword` for each metadata name that a search filters by.
 
 The access policy of the collection names the role, and the knowledge base takes the collection. With `writer_arns = { knowledge = module.<name>.role_arn }`
 Terraform sees no order between the policy and the knowledge base. On a destroy the policy can go first, and the source then ends in `DELETE_UNSUCCESSFUL`.
@@ -447,10 +469,11 @@ the AWS lists of retired services, and none of the arguments in use was deprecat
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-Three knowledge bases with one key, topic and bucket:
+Four knowledge bases with one key, topic and bucket:
 
 - `handbook` is `managed`: a bucket with access lists, SharePoint, a website and documents of an app, shared with a role in another account.
 - `products` is `vector` on S3 Vectors: a bucket of a partner, a model that reads pictures, and a function that adds data. A schedule starts its sync.
+- `support` is `vector` on OpenSearch Serverless: `support_vectors` makes the collection, its index and the rights for both.
 - `rules` is a small `managed` one with your own `role`. The role and its rights must exist.
 
 These cannot be combined, so they are not in one call: `store`, `image_storage`, `parsing`, `transformation`, `keep_vectors`, `hierarchical` and `semantic` with

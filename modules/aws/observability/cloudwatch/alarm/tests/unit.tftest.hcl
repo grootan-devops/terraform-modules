@@ -11,6 +11,30 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = {
+      properties = "{\"Arn\":\"arn:aws:cloudwatch:us-east-1:111122223333:alarm:log\"}"
+    }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::111122223333:role/mock"
+    }
+  }
+
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
   mock_resource "aws_cloudwatch_alarm_mute_rule" {
     defaults = {
       arn = "arn:aws:cloudwatch:us-east-1:111122223333:alarm-mute-rule:mock"
@@ -96,6 +120,14 @@ variables {
     evaluation_interval    = 30
     promql_pending_period  = 300
     promql_recovery_period = 120
+  }
+
+  log_alarm = {
+    description         = "Errors in the log. Search it with the query of the alarm."
+    log_group_arns      = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders"]
+    query               = "filter @message like /ERROR/"
+    comparison_operator = "GreaterThanThreshold"
+    threshold           = 10
   }
 
   mute_rule = {
@@ -2368,4 +2400,597 @@ run "composite_null_input" {
     condition     = length(aws_cloudwatch_composite_alarm.this) == 0
     error_message = "Null must behave like not set."
   }
+}
+
+run "log_alarms_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.log_alarm) + length(module.log_query_role) + length(module.log_lines_role) + length(data.aws_region.current) + length(terraform_data.region) == 0
+    error_message = "Without log_alarms there must be no alarm, no role and no lookup."
+  }
+}
+
+run "log_alarm_defaults" {
+  state_key = "log"
+  command   = apply
+
+  variables {
+    sns_topic_arn = var.topic_arn
+    log_alarms    = { errors = var.log_alarm }
+  }
+
+  assert {
+    condition = aws_cloudcontrolapi_resource.log_alarm["errors"].type_name == "AWS::CloudWatch::LogAlarm" && jsondecode(aws_cloudcontrolapi_resource.log_alarm["errors"].desired_state) == {
+      AlarmName               = "orders-dev-api-errors"
+      AlarmDescription        = "Errors in the log. Search it with the query of the alarm."
+      ActionsEnabled          = true
+      AlarmActions            = [var.topic_arn]
+      OKActions               = [var.topic_arn]
+      InsufficientDataActions = []
+      ComparisonOperator      = "GreaterThanThreshold"
+      Threshold               = 10
+      QueryResultsToEvaluate  = 1
+      QueryResultsToAlarm     = 1
+      TreatMissingData        = "missing"
+      ActionLogLineCount      = 0
+      Tags = [
+        { Key = "Application", Value = "orders" },
+        { Key = "Environment", Value = "dev" },
+        { Key = "ManagedBy", Value = "Terraform" },
+        { Key = "Name", Value = "orders-dev-api-errors" },
+      ]
+      ScheduledQueryConfiguration = {
+        QueryString           = "filter @message like /ERROR/"
+        AggregationExpression = "count(*)"
+        LogGroupIdentifiers   = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders"]
+        ScheduledQueryRoleARN = "arn:aws:iam::111122223333:role/mock"
+        ScheduleConfiguration = { ScheduleExpression = "rate(5 minutes)", StartTimeOffset = 420, EndTimeOffset = 120 }
+        Tags = [
+          { Key = "Application", Value = "orders" },
+          { Key = "Environment", Value = "dev" },
+          { Key = "ManagedBy", Value = "Terraform" },
+          { Key = "Name", Value = "orders-dev-api-errors" },
+        ]
+      }
+    }
+    error_message = "The log alarm must have exactly these settings."
+  }
+
+  assert {
+    condition     = module.log_query_role[0].name == "orders-dev-api-log-alarm-query-us-east-1" && length(module.log_lines_role) == 0
+    error_message = "One role for the searches, and none for log lines."
+  }
+
+  assert {
+    condition = jsonencode(local.log_query_statements) == jsonencode([
+      { Sid = "SearchLogs", Effect = "Allow", Action = ["logs:StartQuery", "logs:GetQueryResults"], Resource = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders", "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders:*"] },
+      { Sid = "ActionsWithoutResource", Effect = "Allow", Action = ["logs:StopQuery", "logs:DescribeLogGroups"], Resource = "*" },
+    ])
+    error_message = "The role may search only this log group."
+  }
+
+  assert {
+    condition     = output.alarm_arns["errors"] == "arn:aws:cloudwatch:us-east-1:111122223333:alarm:log" && output.alarm_names["errors"] == "orders-dev-api-errors"
+    error_message = "The outputs must have the log alarm."
+  }
+}
+
+run "log_alarms_off_again" {
+  state_key = "log"
+  command   = apply
+
+  variables {
+    alarms     = { queue_depth = var.simple_alarm }
+    log_alarms = null
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.log_alarm) + length(module.log_query_role) == 0 && length(output.alarm_arns) == 1
+    error_message = "Null must remove the log alarm and its role, and keep the others."
+  }
+}
+
+run "log_alarm_every_field" {
+  command = apply
+
+  variables {
+    sns_topic_arn = var.topic_arn
+    log_alarms = {
+      every = {
+        description                                             = "Slow answers. Look at the trace."
+        log_group_arns                                          = ["arn:aws:logs:us-east-1:111122223333:log-group:one", "arn:aws:logs:eu-west-1:444455556666:log-group:two"]
+        kms_key_arns                                            = ["arn:aws:kms:us-east-1:111122223333:key/11111111-2222-3333-4444-555555555555"]
+        query                                                   = "filter ispresent(latency)"
+        aggregation                                             = "max(latency)"
+        run_every_minutes                                       = 1
+        window_minutes                                          = 10
+        delay_seconds                                           = 0
+        comparison_operator                                     = "LessThanOrEqualToThreshold"
+        threshold                                               = 0.5
+        evaluation_periods                                      = 5
+        datapoints_to_alarm                                     = 3
+        treat_missing_data                                      = "notBreaching"
+        actions_enabled                                         = false
+        alarm_actions                                           = ["arn:aws:ssm:us-east-1:111122223333:opsitem:3"]
+        ok_actions                                              = []
+        insufficient_data_actions                               = [var.topic_arn]
+        log_lines                                               = 50
+        warm_up_period_duration_in_minutes                      = 30
+        warm_up_only_start_evaluating_after_warm_up_period_ends = true
+        tags_in_messages                                        = { only = ["Name", "Application"] }
+      }
+      plain = merge(var.log_alarm, { aggregation = "avg(latency) by host, zone | sort desc", tags_in_messages = { except = ["ManagedBy"] } })
+      all   = merge(var.log_alarm, { tags_in_messages = {} })
+    }
+    log_alarm_roles = {
+      query_policy_arns        = ["arn:aws:iam::111122223333:policy/unmask"]
+      log_lines_policy_arns    = ["arn:aws:iam::111122223333:policy/lines"]
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for state in [jsondecode(aws_cloudcontrolapi_resource.log_alarm["every"].desired_state)] : alltrue([
+        state.ScheduledQueryConfiguration.LogGroupIdentifiers == ["arn:aws:logs:us-east-1:111122223333:log-group:one", "arn:aws:logs:eu-west-1:444455556666:log-group:two"],
+        state.ScheduledQueryConfiguration.AggregationExpression == "max(latency)",
+        state.ScheduledQueryConfiguration.ScheduleConfiguration == { ScheduleExpression = "rate(1 minute)", StartTimeOffset = 600, EndTimeOffset = 0 },
+        state.ComparisonOperator == "LessThanOrEqualToThreshold", state.Threshold == 0.5,
+        state.QueryResultsToEvaluate == 5, state.QueryResultsToAlarm == 3,
+        state.TreatMissingData == "notBreaching", state.ActionsEnabled == false,
+        state.AlarmActions == ["arn:aws:ssm:us-east-1:111122223333:opsitem:3"], state.OKActions == [], state.InsufficientDataActions == [var.topic_arn],
+        state.ActionLogLineCount == 50, state.ActionLogLineRoleArn == "arn:aws:iam::111122223333:role/mock",
+        state.WarmUpConfiguration == { WarmUpPeriodDurationInMinutes = 30, OnlyStartEvaluatingAfterWarmUpPeriodEnds = true },
+        state.ActionConfiguration == { AlarmTagsPropagation = { Enabled = true, IncludedTagKeys = ["Application", "Name"] } },
+      ])
+    ])
+    error_message = "Every field must reach the alarm."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.log_alarm["plain"].desired_state).ActionConfiguration == { AlarmTagsPropagation = { Enabled = true, ExcludedTagKeys = ["ManagedBy"] } } && jsondecode(aws_cloudcontrolapi_resource.log_alarm["all"].desired_state).ActionConfiguration == { AlarmTagsPropagation = { Enabled = true } }
+    error_message = "except must leave tags out, and an empty object must send all."
+  }
+
+  assert {
+    condition     = jsonencode(local.log_query_statements[2]) == jsonencode({ Sid = "ReadEncryptedLogs", Effect = "Allow", Action = ["kms:Decrypt", "kms:DescribeKey"], Resource = ["arn:aws:kms:us-east-1:111122223333:key/11111111-2222-3333-4444-555555555555"] })
+    error_message = "The query role must be able to read with the key."
+  }
+
+  assert {
+    condition     = jsonencode(local.log_lines_statements) == jsonencode([{ Sid = "ReadLogLines", Effect = "Allow", Action = ["logs:GetQueryResults"], Resource = ["arn:aws:logs:us-east-1:111122223333:log-group:one", "arn:aws:logs:us-east-1:111122223333:log-group:one:*", "arn:aws:logs:eu-west-1:444455556666:log-group:two", "arn:aws:logs:eu-west-1:444455556666:log-group:two:*"] }])
+    error_message = "The role for log lines may read only the groups of alarms with log_lines."
+  }
+
+  assert {
+    condition     = module.log_lines_role[0].name == "orders-dev-api-log-alarm-lines-us-east-1"
+    error_message = "An alarm with log_lines needs its own role."
+  }
+}
+
+run "log_alarm_own_roles" {
+  command = apply
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { log_lines = 5 }) }
+    log_alarm_roles = {
+      query_role     = { arn = "arn:aws:iam::111122223333:role/own-query" }
+      log_lines_role = { arn = "arn:aws:iam::111122223333:role/own-lines" }
+    }
+  }
+
+  assert {
+    condition     = length(module.log_query_role) + length(module.log_lines_role) == 0 && jsondecode(aws_cloudcontrolapi_resource.log_alarm["errors"].desired_state).ScheduledQueryConfiguration.ScheduledQueryRoleARN == "arn:aws:iam::111122223333:role/own-query" && jsondecode(aws_cloudcontrolapi_resource.log_alarm["errors"].desired_state).ActionLogLineRoleArn == "arn:aws:iam::111122223333:role/own-lines"
+    error_message = "With own roles the module must make none."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.log_alarm["errors"].desired_state).AlarmActions == []
+    error_message = "Without a topic there must be no action."
+  }
+}
+
+run "log_alarm_limits" {
+  command = plan
+
+  variables {
+    log_alarms = {
+      low  = merge(var.log_alarm, { run_every_minutes = 1, window_minutes = 1, delay_seconds = 0, evaluation_periods = 1, warm_up_period_duration_in_minutes = 1 })
+      high = merge(var.log_alarm, { run_every_minutes = 43200, delay_seconds = 0, evaluation_periods = 100, datapoints_to_alarm = 100, warm_up_period_duration_in_minutes = 2880, aggregation = "count(*) by a, b, c, d, e | sort asc", log_group_arns = [for i in range(50) : "arn:aws:logs:us-east-1:111122223333:log-group:g${i}"] })
+      gov  = merge(var.log_alarm, { log_group_arns = ["arn:aws-us-gov:logs:us-gov-west-1:111122223333:log-group:g"] })
+    }
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.log_alarm) == 3
+    error_message = "The lowest and highest values must be accepted."
+  }
+}
+
+run "log_alarm_in_composite_and_mute_rule" {
+  command = apply
+
+  variables {
+    alarms     = { queue_depth = var.simple_alarm }
+    log_alarms = { errors = var.log_alarm }
+    composite_alarms = {
+      outage = { description = "Both are bad.", rule = "ALARM(queue_depth) AND ALARM(errors)", suppressor = { alarm = "errors" } }
+    }
+    mute_rules = { night = { alarm_keys = ["errors", "queue_depth", "outage"], expression = "cron(0 2 * * *)", duration = "PT1H" } }
+  }
+
+  assert {
+    condition     = aws_cloudwatch_composite_alarm.this["outage"].alarm_rule == "ALARM(\"orders-dev-api-queue_depth\") AND ALARM(\"orders-dev-api-errors\")" && one(aws_cloudwatch_composite_alarm.this["outage"].actions_suppressor).alarm == "orders-dev-api-errors"
+    error_message = "A composite alarm must find a log alarm by its key."
+  }
+
+  assert {
+    condition     = one(aws_cloudwatch_alarm_mute_rule.this["night"].mute_targets).alarm_names == toset(["orders-dev-api-errors", "orders-dev-api-outage", "orders-dev-api-queue_depth"])
+    error_message = "A mute rule must find a log alarm by its key."
+  }
+}
+
+run "log_alarm_key_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { Errors = var.log_alarm }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_null_entry_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = null }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_long_name_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { (join("", [for i in range(120) : "a"])) = var.log_alarm }
+    name       = join("", [for i in range(130) : "n"])
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_empty_description_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { description = " " }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_group_with_star_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { log_group_arns = ["arn:aws:logs:us-east-1:111122223333:log-group:g:*"] }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_no_group_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { log_group_arns = [] }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_key_alias_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { kms_key_arns = ["arn:aws:kms:us-east-1:111122223333:alias/logs"] }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_empty_query_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { query = "" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_long_query_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { query = join("", [for i in range(1001) : "0123456789"]) }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_aggregation_function_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { aggregation = "pct(latency, 99)" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_aggregation_with_bin_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { aggregation = "count(*) by bin(5m)" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_six_groups_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { aggregation = "count(*) by a, b, c, d, e, f" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_run_every_zero_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { run_every_minutes = 0 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_run_every_too_long_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { run_every_minutes = 43201, window_minutes = 1 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_window_too_long_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { window_minutes = 43200 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_delay_negative_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { delay_seconds = -1 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_band_operator_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { comparison_operator = "GreaterThanUpperThreshold" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_no_threshold_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { threshold = null }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_periods_101_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { evaluation_periods = 101 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_datapoints_above_periods_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { evaluation_periods = 2, datapoints_to_alarm = 3 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_missing_data_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { treat_missing_data = "good" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_action_service_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { alarm_actions = ["arn:aws:ssm-incidents::111122223333:response-plan/x"] }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_opsitem_when_ok_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { ok_actions = ["arn:aws:ssm:us-east-1:111122223333:opsitem:3"] }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_log_lines_51_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { log_lines = 51 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_log_lines_with_by_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { log_lines = 5, aggregation = "count(*) by host" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_log_lines_with_unmask_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { log_lines = 5, query = "fields unmask(@message)" }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_warm_up_too_long_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { warm_up_period_duration_in_minutes = 2881 }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_warm_up_flag_alone_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { warm_up_only_start_evaluating_after_warm_up_period_ends = true }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_tags_only_and_except_fails" {
+  command = plan
+
+  variables {
+    log_alarms = { errors = merge(var.log_alarm, { tags_in_messages = { only = ["a"], except = ["b"] } }) }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_key_used_twice_fails" {
+  command = plan
+
+  variables {
+    alarms     = { errors = var.simple_alarm }
+    log_alarms = { errors = var.log_alarm }
+  }
+
+  expect_failures = [var.log_alarms]
+}
+
+run "log_alarm_roles_role_arn_fails" {
+  command = plan
+
+  variables {
+    log_alarm_roles = { query_role = { arn = "own" } }
+  }
+
+  expect_failures = [var.log_alarm_roles]
+}
+
+run "log_alarm_roles_policy_with_own_role_fails" {
+  command = plan
+
+  variables {
+    log_alarm_roles = { query_role = { arn = "arn:aws:iam::111122223333:role/own" }, query_policy_arns = ["arn:aws:iam::111122223333:policy/x"] }
+  }
+
+  expect_failures = [var.log_alarm_roles]
+}
+
+run "log_alarm_roles_lines_policy_with_own_role_fails" {
+  command = plan
+
+  variables {
+    log_alarm_roles = { log_lines_role = { arn = "arn:aws:iam::111122223333:role/own" }, log_lines_policy_arns = ["arn:aws:iam::111122223333:policy/x"] }
+  }
+
+  expect_failures = [var.log_alarm_roles]
+}
+
+run "log_alarm_roles_policy_arn_fails" {
+  command = plan
+
+  variables {
+    log_alarm_roles = { permissions_boundary_arn = "boundary" }
+  }
+
+  expect_failures = [var.log_alarm_roles]
+}
+
+run "log_alarm_key_with_own_role_fails" {
+  command = plan
+
+  variables {
+    log_alarms      = { errors = merge(var.log_alarm, { kms_key_arns = ["arn:aws:kms:us-east-1:111122223333:key/1"] }) }
+    log_alarm_roles = { query_role = { arn = "arn:aws:iam::111122223333:role/own" } }
+  }
+
+  expect_failures = [var.log_alarm_roles]
+}
+
+run "composite_with_key_of_log_alarm_fails" {
+  command = plan
+
+  variables {
+    log_alarms       = { errors = var.log_alarm }
+    composite_alarms = { errors = { description = "Look at the runbook.", rule = "ALARM(other)", other_alarms = { other = "x" } } }
+  }
+
+  expect_failures = [var.composite_alarms]
 }

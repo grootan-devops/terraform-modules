@@ -78,8 +78,23 @@ module "ecr_settings" {
     }
   }
 
+  signing = {
+    shop  = { repositories = ["shop-prod-*"], valid_months = 24, other_accounts = ["444455556666"] }
+    tools = { profile = { arn = "arn:aws:signer:eu-west-1:555566667777:/signing-profiles/platform_tools" }, repositories = ["tools/*"] }
+  }
+
   alerts = {
     cache  = { sns_topic_arn = module.alerts.arn, events = ["cache_failed"] }
     copies = { sns_topic_arn = module.alerts.arn, events = ["image_replicated"], enabled = false }
   }
+}
+
+module "pipeline_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "shop"
+  environment      = "prod"
+  name             = "image-pipeline"
+  trusted_services = ["codebuild.amazonaws.com"]
+  inline_policies  = { sign = { json = module.ecr_settings.signing_policy_json["shop"] } }
 }

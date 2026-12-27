@@ -98,7 +98,7 @@ variable "existing_vault" {
 }
 
 variable "plans" {
-  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. Two schedules of a plan must not overlap between at and at + start_within_minutes (480), or AWS makes only the backup with the longer keep_days. continuous = true lets you go back to any second, for at most 35 days; AWS Backup then owns the automatic backups of RDS and Aurora. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together. tags_like is the same with * in the value, such as { Backup = \"daily*\" }. except leaves out ARNs, and except_tags and except_tags_like those with one of these values."
+  description = "What to back up and when, by a name. schedules: every day (default), hour, week, month or year, at a time such as 03:00 (default), keep_days (35), and cold_after_days for cheap storage, at least 90 days before the end. on_weekday (SUN), on_day (1) and in_month (1) choose the day, or cron sets everything. Two schedules of a plan must not overlap between at and at + start_within_minutes (480), or AWS makes only the backup with the longer keep_days. continuous lets you go back to any second, for at most 35 days. With include_s3 it is on for one schedule of each plan, the one with the longest keep_days that can do it, because buckets have no other way; false turns it off. AWS Backup then owns the automatic backups of RDS and Aurora in this plan: give them a plan of their own. copy_to makes copies in other vaults, by a label: vault_arn, keep_days and cold_after_days. resources: tags, which must all match, and arns, or both together. tags_like is the same with * in the value, such as { Backup = \"daily*\" }. except leaves out ARNs, and except_tags and except_tags_like those with one of these values."
   type = map(object({
     schedules = optional(map(object({
       every                 = optional(string, "day")
@@ -109,7 +109,7 @@ variable "plans" {
       cron                  = optional(string, null)
       keep_days             = optional(number, 35)
       cold_after_days       = optional(number, null)
-      continuous            = optional(bool, false)
+      continuous            = optional(bool, null)
       air_gapped            = optional(bool, false)
       start_within_minutes  = optional(number, 480)
       finish_within_minutes = optional(number, 10080)
@@ -168,8 +168,8 @@ variable "plans" {
   }
 
   validation {
-    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.continuous && (schedule.keep_days > 35 || schedule.cold_after_days != null)]) > 0]) == 0
-    error_message = "plans[*].schedules with continuous can keep at most 35 days, and have no cold_after_days. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if schedule.continuous && (schedule.keep_days > 35 || schedule.cold_after_days != null)]) > 0])}."
+    condition     = length([for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if coalesce(schedule.continuous, false) && (schedule.keep_days > 35 || schedule.cold_after_days != null)]) > 0]) == 0
+    error_message = "plans[*].schedules with continuous can keep at most 35 days, and have no cold_after_days. Invalid keys: ${join(", ", [for key, value in var.plans : key if length([for schedule in values(value.schedules) : schedule if coalesce(schedule.continuous, false) && (schedule.keep_days > 35 || schedule.cold_after_days != null)]) > 0])}."
   }
 
   validation {
@@ -301,8 +301,51 @@ variable "air_gapped_vault" {
   }
 }
 
+variable "legal_holds" {
+  description = "Legal holds, by a label: nobody can delete the backups that exist now, and they do not end, until the entry is taken away. description says why, title is the name of the hold. By default a hold takes all backups of the vault. vault_names chooses other vaults, resource_arns the backups of these resources in every vault, and made_between = { from, to } only backups from these days (UTC), such as 2026-01-31, today not included. A later backup and a continuous one are never held. A change makes a new hold, and then releases the old one."
+  type = map(object({
+    description   = string
+    title         = optional(string, null)
+    vault_names   = optional(set(string), [])
+    resource_arns = optional(set(string), [])
+    made_between  = optional(object({ from = string, to = string }), null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.legal_holds : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length(value.description) < 1 || length(value.description) > 280 || (value.title == null ? false : length(trimspace(value.title)) == 0)]) == 0
+    error_message = "legal_holds keys must start with a lowercase letter and have only lowercase letters, digits and -, description must have 1 to 280 characters, and title must not be empty. Invalid keys: ${join(", ", [for key, value in var.legal_holds : key if !can(regex("^[a-z][a-z0-9-]*$", key)) || length(value.description) < 1 || length(value.description) > 280 || (value.title == null ? false : length(trimspace(value.title)) == 0)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.legal_holds : key if length(value.vault_names) > 0 && length(value.resource_arns) > 0]) == 0
+    error_message = "legal_holds take vault_names or resource_arns, not both. Invalid keys: ${join(", ", [for key, value in var.legal_holds : key if length(value.vault_names) > 0 && length(value.resource_arns) > 0])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.legal_holds : key if !alltrue([for name in value.vault_names : can(regex("^[A-Za-z0-9_-]{2,50}$", name))]) || !alltrue([for arn in value.resource_arns : can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:[^*]+$", arn))])]) == 0
+    error_message = "legal_holds[*].vault_names must be names of vaults, not ARNs, and resource_arns ARNs of resources without *. Invalid keys: ${join(", ", [for key, value in var.legal_holds : key if !alltrue([for name in value.vault_names : can(regex("^[A-Za-z0-9_-]{2,50}$", name))]) || !alltrue([for arn in value.resource_arns : can(regex("^arn:aws[a-z-]*:[a-z0-9-]+:[^*]+$", arn))])])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.legal_holds : key if value.made_between == null ? false : !can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", value.made_between.from)) || !can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", value.made_between.to)) || try(timecmp("${value.made_between.from}T00:00:00Z", "${value.made_between.to}T23:59:59Z") >= 0, true)]) == 0
+    error_message = "legal_holds[*].made_between needs from and to as real days such as 2026-01-31, and from not after to. Invalid keys: ${join(", ", [for key, value in var.legal_holds : key if value.made_between == null ? false : !can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", value.made_between.from)) || !can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", value.made_between.to)) || try(timecmp("${value.made_between.from}T00:00:00Z", "${value.made_between.to}T23:59:59Z") >= 0, true)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.legal_holds : key if value.made_between == null ? false : try(timecmp("${value.made_between.to}T23:59:59Z", plantimestamp()) >= 0, false)]) == 0
+    error_message = "legal_holds[*].made_between.to must be yesterday or earlier (UTC): AWS takes no time in the future. Invalid keys: ${join(", ", [for key, value in var.legal_holds : key if value.made_between == null ? false : try(timecmp("${value.made_between.to}T23:59:59Z", plantimestamp()) >= 0, false)])}."
+  }
+
+  validation {
+    condition     = length(var.legal_holds) <= 50
+    error_message = "legal_holds has ${length(var.legal_holds)} entries. AWS allows 50 active holds for each account."
+  }
+}
+
 variable "restore_tests" {
-  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID for each resource that is tested, for the restored GB, and like the real resource while the copy runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default), or tags, which must all match, and except_tags; from_last_days (30); keep_hours (1) before it is deleted; and settings, such as the subnet group of a database."
+  description = "Tests that restore a backup by themselves, check it and delete the copy, by a name. PAID for each resource that is tested, for the restored GB, and like the real resource while the copy runs. resource_type such as Aurora, DynamoDB, EBS, EC2, EFS, RDS or S3; every week (default), day or month, at, on_weekday and on_day; arns (all by default), or tags, which must all match, and except_tags; from_last_days (30); keep_hours (1) before it is deleted; continuous (true), which also takes continuous backups; and settings, such as the subnet group of a database."
   type = map(object({
     resource_type  = string
     every          = optional(string, "week")
@@ -314,7 +357,7 @@ variable "restore_tests" {
     except_tags    = optional(map(string), {})
     from_last_days = optional(number, 30)
     keep_hours     = optional(number, 1)
-    continuous     = optional(bool, false)
+    continuous     = optional(bool, true)
     settings       = optional(map(string), {})
   }))
   default  = {}
@@ -420,7 +463,7 @@ variable "role" {
 }
 
 variable "include_s3" {
-  description = "Let the role of the module back up S3 buckets, and restore them with restore_tests. Needed as soon as a plan has a bucket, also by a tag, by backup of storage/s3/standard or inside an EKS cluster. The role may then read every bucket of the account. Buckets also need versioning."
+  description = "Let the role of the module back up S3 buckets, and restore them with restore_tests. It also turns on continuous backups in each plan, see plans. Needed as soon as a plan has a bucket, also by a tag, by backup of storage/s3/standard or inside an EKS cluster. The role may then read every bucket of the account. Buckets also need versioning."
   type        = bool
   default     = false
   nullable    = false

@@ -30,6 +30,7 @@ each month, also when `enabled = false`. An endpoint with a password has none. N
 | `rules[*].actions[*].send.configuration_set_arns` | `integration/ses/sending` `configuration_set_arn` | The settings for these mails |
 | `connection.vpc_endpoint.id` | `network/vpc-endpoint` `ids` | A private endpoint |
 | `relays[*].login.secret_arn` | `security/secrets-manager` `arn` | Login to the other mail server |
+| `allowed_recipients[*]` | `integration/ses/receiving` `address_list_arns` | Shares an address list of another call |
 | `kms_key_arn` | `security/kms` `arn` | Encrypts the archive |
 | `alarms.sns_topic_arn` | `integration/sns` `arn` | Who gets the alarms |
 
@@ -37,6 +38,7 @@ each month, also when `enabled = false`. An endpoint with a password has none. N
 
 | Output | Goes to |
 | --- | --- |
+| `address_list_arns` | `integration/ses/receiving` `allowed_recipients[*]` |
 | `dns_records` | `network/route53/zone` `records[*].values` |
 
 ## Values by environment
@@ -56,6 +58,9 @@ flowchart LR
   internet[Mail servers] -->|MX record from dns_records| ingress[aws_mailmanager_ingress_point.this]
   secret[security/secrets-manager] -->|connection.password_secret_arn| ingress
   policy[aws_mailmanager_traffic_policy.this] -->|who gets mail| ingress
+  lists["aws_cloudcontrolapi_resource.address_list[label]"] --> policy
+  lists --> rules
+  file[Your file with addresses] -->|import job, not Terraform| lists
   ingress --> rules[aws_mailmanager_rule_set.this]
   rules --> archive["aws_mailmanager_archive.this[0]"]
   rules --> relay["aws_mailmanager_relay.this[label]"] --> mailbox[Google Workspace, Microsoft 365 or your server]
@@ -71,6 +76,7 @@ flowchart LR
 | `aws_mailmanager_ingress_point.this` | Always | `connection`, `tls`, `fips`, `enabled` |
 | `aws_mailmanager_traffic_policy.this` | Always | `allowed_recipients`, `allowed_sources`, `blocked_recipients`, `blocked_sources`, `max_message_size_mb`, `tls` |
 | `aws_mailmanager_rule_set.this` | Always | `rules` |
+| `aws_cloudcontrolapi_resource.address_list["<label>"]`, `terraform_data.address_list` | Off | `address_lists` |
 | `aws_mailmanager_archive.this[0]` | With `archive` | `archive`, `encryption`, `kms_key_arn` |
 | `aws_mailmanager_relay.this["<label>"]` | One for each entry | `relays` |
 | Role, from `security/iam/role` | When a rule has `s3`, `sns`, `lambda`, `send` or `bounce` | `role`, `managed_policy_arns`, `permissions_boundary_arn` |
@@ -102,13 +108,43 @@ Everything is refused unless it is allowed. A mail must match the recipient, the
 | --- | --- | --- |
 | `allowed_recipients` | `@example.com` | Every address of the domain, but not of its subdomains |
 | | `orders@example.com` | One address, without `orders+tag@` |
-| | ARN of an address list | Up to 100,000 addresses. You make and fill the list by hand |
+| | ARN of an address list | Everybody in a list of another call, see [Address lists](#address-lists) |
 | | `*` | Everybody. Not for a public open endpoint |
+| `address_lists` | `{ staff = { recipients = "allowed" } }` | Up to 100,000 addresses and domains, see [Address lists](#address-lists) |
 | `allowed_sources` | `192.0.2.0/24`, `2001:db8::/32` | Only these servers. Empty: all |
 | `blocked_recipients`, `blocked_sources` | `old@example.com`, `198.51.100.0/24` | Never |
 
 - Refused mail costs nothing.
 - `tls = "optional"` also takes mail from servers that cannot encrypt. That is some of the internet, mostly old servers.
+
+### Address lists
+
+For more than a few addresses, or for addresses that change often. The module makes the list, and says who uses it:
+
+| `address_lists` | Effect |
+| --- | --- |
+| `staff = { recipients = "allowed" }` | Mail for everybody in the list is taken. **While the list is empty, it allows nobody** |
+| `left-staff = { recipients = "blocked" }` | Mail for everybody in the list is refused, also when `allowed_recipients` has them |
+| `customers = {}` | Only rules use it: `{ property = "MAIL_FROM", operator = "IN_ADDRESS_LIST", values = ["customers"] }` |
+
+**You fill the list outside of Terraform.** Addresses are personal data, and as an input they would be in the code and in the state. AWS CloudFormation takes none either. Write a CSV file with the header `address`, and load it. The ID of the list is the end of its ARN in the output `address_list_arns`:
+
+```bash
+aws mailmanager create-address-list-import-job --address-list-id <al-...> --name first --import-data-format ImportDataType=CSV
+curl --request PUT --upload-file ./addresses.csv '<PreSignedUrl from the answer>'
+aws mailmanager start-address-list-import-job --job-id <JobId from the answer>
+aws mailmanager get-address-list-import-job --job-id <JobId>
+```
+
+- The URL works for 15 minutes, and whoever has it can upload, so keep it out of logs. A file has at most 10 MiB. Look at `FailedItemsCount` at the end, and delete the file.
+- One address at a time: `aws mailmanager register-member-to-address-list --address-list-id <al-...> --address <address>`, and `deregister-member-from-address-list` to take it out, for example when a person asks for it.
+- An entry is an address (`orders@example.com`), a domain without `@` (`example.com`), or has one `*`, such as `*.example.com` for all subdomains. Write all in lowercase.
+- **A list gives no MX record,** because the module does not know its domains. Name the domain in `allowed_recipients` too only if all its addresses may get mail. Otherwise make the record yourself: `10 <hostname>`.
+- **`FROM`, `SENDER`, `TO` and `CC` can be forged by the sender.** Do not trust a sender only because the list has the address: add conditions on `SPF` and `DKIM`.
+- One condition takes one list. Each list with `recipients` is one or two of the 20 statements of the traffic policy. AWS allows 100 lists in a Region.
+- **AWS has no protection against deletion and no backup for a list.** Taking an entry away, or destroying the module, deletes the list with all its addresses. Keep a safe copy of the file. The plan stops when `application`, `environment` or `name` change, because AWS cannot rename a list and the new one would be empty.
+
+The provider has no resource for it, so the module makes the list through Cloud Control (`AWS::SES::MailManagerAddressList`). The person who applies needs `ses:CreateAddressList`, `GetAddressList`, `DeleteAddressList`, `TagResource`, `UntagResource` and `ListTagsForResource`, and `cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus` and `DescribeType`. Who fills it needs `ses:CreateAddressListImportJob`, `StartAddressListImportJob` and `GetAddressListImportJob`, or `RegisterMemberToAddressList`. The price page of SES names no price for a list.
 
 ### How servers connect
 
@@ -141,7 +177,7 @@ Rules run in order for each recipient. `conditions` must all match. `unless` ski
 | `SOURCE_IP` | `CIDR_MATCHES`, `NOT_CIDR_MATCHES` | IPv4 ranges. The provider refuses IPv6 here |
 | `MESSAGE_SIZE` | `EQUALS`, `NOT_EQUALS`, `LESS_THAN`, `GREATER_THAN`, `LESS_THAN_OR_EQUAL`, `GREATER_THAN_OR_EQUAL` | One number of bytes, as text |
 | `TLS`, `TLS_WRAPPED`, `READ_RECEIPT_REQUESTED` | `EQUALS` | `true` or `false`, as text |
-| `RECIPIENT`, `MAIL_FROM`, `SENDER`, `FROM`, `TO`, `CC` | `IN_ADDRESS_LIST`, `NOT_IN_ADDRESS_LIST` | ARNs of address lists |
+| `RECIPIENT`, `MAIL_FROM`, `SENDER`, `FROM`, `TO`, `CC` | `IN_ADDRESS_LIST`, `NOT_IN_ADDRESS_LIST` | One label of `address_lists`, or one ARN of a list of another call |
 
 | Action | What it does | Role |
 | --- | --- | --- |
@@ -241,6 +277,8 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | | `deliver_to_mailbox`, `deliver_to_q_business`, `analysis` | Not used, see [Not covered](#not-covered) |
 | `aws_mailmanager_archive` | `retention`, `kms_key_arn` | `archive.retention`, `kms_key_arn` |
 | `aws_mailmanager_relay` | `server_name`, `server_port`, `authentication` | `relays` |
+| `aws_cloudcontrolapi_resource` | `type_name`, `desired_state` | `address_lists` |
+| | `role_arn`, `schema`, `type_version_id` | Not used: the login of Terraform and the current version of the type |
 | All | `name`, `tags` | `application`, `environment`, `name`, `tags` |
 | All | `region`, `timeouts` | Not inputs: the Region of the provider, and the default times |
 
@@ -256,11 +294,11 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 
 ### What this module cannot set
 
-The Terraform provider has no resource or argument for these (checked with 6.75.0 on 2026-12-24).
+The Terraform provider has no resource or argument for these (checked with 6.75.0 on 2026-12-27).
 
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
-| Address lists | `aws mailmanager create-address-list`, then use its ARN in `allowed_recipients` or `rules` | For more than a few addresses |
+| The addresses in a list | A file or an API call, see [Address lists](#address-lists) | Keep them out of the code and the state |
 | Add Ons against spam and viruses | SES console, **Email Add Ons**. Paid | Rules cannot use them here. Scan in the mail server behind a relay, or in a function |
 | The action Reply | `aws mailmanager update-rule-set`. The next apply removes it | Use `lambda` |
 | Archive of the mail that you send | `aws sesv2 put-configuration-set-archiving-options --archive-arn <archive_arn>` | Only when you must keep mails |
@@ -282,8 +320,8 @@ The Terraform provider has no resource or argument for these (checked with 6.75.
 
 | Feature | Behaviour |
 | --- | --- |
-| Deletion protection | Not supported by AWS. A deleted archive can be read no more and is gone after 30 days |
-| Backup and recovery | The archive has no backup and AWS Backup does not support it. For a second copy add an `s3` action to a bucket with versions |
+| Deletion protection | Not supported by AWS, also not for an address list. A deleted archive can be read no more and is gone after 30 days |
+| Backup and recovery | The archive has no backup and AWS Backup does not support it. For a second copy add an `s3` action to a bucket with versions. An address list has no backup either: keep its file |
 | KMS encryption | Your key by default, `aws_key` as a choice. No `off`: AWS always encrypts |
 | Encryption in transit | TLS 1.2 or newer by default, `tls = "optional"` allows none. A relay always uses TLS |
 | Logs | `mail_logs`, off by default, 3 days, with your key |
@@ -333,10 +371,11 @@ The code: [`examples/main.tf`](examples/main.tf).
 A public endpoint for `inbox.example.com` with every input:
 
 1. Forged mails get an answer and are dropped.
-2. Every other mail goes to the archive for a year.
-3. `orders@` goes to S3, SNS and a function, `info@` goes to the mailbox of `office@`.
-4. Mail of your own people to `partner@` is sent on to an address outside.
-5. All the rest goes to Google Workspace, or to your own server when its login is stored.
+2. Mail of customers gets a header, with the address list `customers`. Nobody gets mail who is in the list `left-staff`.
+3. Every other mail goes to the archive for a year.
+4. `orders@` goes to S3, SNS and a function, `info@` goes to the mailbox of `office@`.
+5. Mail of your own people to `partner@` is sent on to an address outside.
+6. All the rest goes to Google Workspace, or to your own server when its login is stored.
 
 **Two steps:** apply, store the user name and password in the secret `shop-prod-inbox-relay-login`, then set
 `relay_login_is_stored = true` and apply again. `inbox.example.com` must be verified before the first mail. The zone `example.com`, the
@@ -367,6 +406,7 @@ connection = {
 | `allowed_sources` | IPv4 and IPv6 ranges that may send. Empty: all | `set(string)` | `[]` | No |
 | `blocked_sources` | IPv4 and IPv6 ranges that may never send | `set(string)` | `[]` | No |
 | `blocked_recipients` | Addresses and `@domains` that get no mail | `set(string)` | `[]` | No |
+| `address_lists` | Label to `{ recipients }`: `allowed`, `blocked` or left out. See [Address lists](#address-lists) | `map(object({...}))` | `{}` | No |
 | `max_message_size_mb` | 1 to 40 | `number` | `null` | No |
 | `connection` | `{ type = "open", password_secret_arn, ca_certificates, revocation_lists, vpc_endpoint = { id }, ip_type = "ipv4" }`, see [How servers connect](#how-servers-connect) | `object({...})` | `{}` | No |
 | `tls` | `1.2`, `1.3` or `optional` | `string` | `"1.2"` | No |
@@ -390,6 +430,7 @@ connection = {
 | `dns_records` | Key `mx_<domain with _>` to `{ name, type, ttl, records }`, for `records` of `network/route53/zone`. Only for a public open endpoint | No |
 | `rule_set_arn` | ARN of the rule set, to send its log to another place with `observability/cloudwatch/export` | No |
 | `archive_arn` | ARN of the archive, for mail that you send. `null` without `archive` | No |
+| `address_list_arns` | Label to ARN of each address list, for `allowed_recipients` and `rules` of another call | No |
 | `role_arn` | ARN of the role, for the policy of a bucket or key in another account. `null` when the module makes none | No |
 | `alarm_arns` | Alarm key to ARN, for a composite alarm | No |
 
@@ -401,6 +442,9 @@ connection = {
 | `fips` for a public `password` or for `certificate` | AWS cannot change it. Replace the endpoint with `terraform apply -replace` |
 | `encryption`, `kms_key_arn` | **A new, empty archive.** The rules move to it first, then the old one is deleted: you cannot search it any more, and its mails are gone after 30 days |
 | `archive` removed | **All archived mails are lost** after 30 days |
+| An entry of `address_lists` removed, or its label changed | **The list is deleted with all its addresses.** The rules let go of it first |
+| `address_lists[*].recipients` | In place, and the addresses stay |
+| `application`, `environment`, `name` with `address_lists` | The plan stops |
 | `archive.retention` | In place, once a week at most |
 | `application`, `environment`, `name` | Endpoint, policy, rules and relays are renamed. Role and logs are replaced |
 | Everything else | In place |
@@ -410,6 +454,7 @@ connection = {
 | You see | Cause | Do |
 | --- | --- | --- |
 | The apply of the endpoint fails with a secret | The secret is empty, uses the AWS key, or its policy does not allow SES | [Secrets](#secrets) |
+| All mail for a list is refused | The list is still empty | [Address lists](#address-lists) |
 | Senders get "rejected" | Recipient, source or TLS is not allowed | `mail_logs` with `policy` |
 | Mail arrives, but nothing is stored | No rule matched, or an action failed | `mail_logs` with `rules`, and `failed_actions` |
 | A relay fails before it sends | The recipient's domain is not verified, and the relay has no `login` | Verify it with `ses/sending` |
@@ -420,12 +465,12 @@ connection = {
 ### Quotas
 
 10 open endpoints, 50 with a password and 10 with certificates in a Region, 40 rule sets, 40 rules in a set, 10 actions in a rule, 10
-`relay` and `send` actions in a set, 20 statements in the traffic policy, 40 relays, 10 archives, 100 recipients and 40 MB for a mail. AWS
+`relay` and `send` actions in a set, 20 statements in the traffic policy, 100 address lists with 100,000 entries each, 40 relays, 10 archives, 100 recipients and 40 MB for a mail. AWS
 raises none of these. See [the quotas](https://docs.aws.amazon.com/ses/latest/dg/quotas.html).
 
 ### Sandbox test
 
-`tests/sandbox` creates two open endpoints, three archives, changes the key of one, a role, logs and an alarm, and removes them. How to run it:
+`tests/sandbox` creates two open endpoints, three archives, three empty address lists, changes the key of one, a role, logs and an alarm, and removes them. How to run it:
 [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - **It costs a small part of the monthly price of two endpoints.** It receives no mail.
@@ -436,6 +481,7 @@ raises none of these. See [the quotas](https://docs.aws.amazon.com/ses/latest/dg
 ## AWS References
 
 - Mail Manager: <https://docs.aws.amazon.com/ses/latest/dg/eb.html>
+- Address lists: <https://docs.aws.amazon.com/ses/latest/dg/eb-addlist.html>
 - Endpoints: <https://docs.aws.amazon.com/ses/latest/dg/eb-ingress.html>
 - Traffic policies: <https://docs.aws.amazon.com/ses/latest/dg/eb-filters.html>
 - Conditions: <https://docs.aws.amazon.com/ses/latest/dg/eb-rules-conditions.html>

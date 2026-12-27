@@ -102,5 +102,5 @@ resource "aws_keyspaces_table" "this" {
     }
   }
 
-  depends_on = [data.aws_kms_key.this]
+  depends_on = [data.aws_kms_key.this, aws_cloudcontrolapi_resource.type, aws_cloudcontrolapi_resource.outer_type]
 }

@@ -38,6 +38,11 @@ output "anomaly_detector_arn" {
   value       = one(aws_cloudwatch_log_anomaly_detector.this[*].arn)
 }
 
+output "scheduled_query_arns" {
+  description = "Map of scheduled_queries key to ARN, for example for an EventBridge rule on its results. Empty when scheduled_queries is empty."
+  value       = { for key, query in aws_cloudcontrolapi_resource.scheduled_query : key => query.id }
+}
+
 output "alarm_arns" {
   description = "Alarm key to alarm ARN. Empty when alarms.create is false."
   value       = module.alarms.alarm_arns

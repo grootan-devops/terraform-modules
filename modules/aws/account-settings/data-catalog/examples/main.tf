@@ -108,6 +108,17 @@ module "data_catalog" {
     partner = { principal_arns = ["arn:aws:iam::777788889999:role/loader"], databases = ["partner"], write = true }
   }
 
+  zero_etl = {
+    orders = {
+      source_arns   = ["arn:aws:dynamodb:eu-west-1:111122223333:table/shop-prod-orders"]
+      table_buckets = ["shop-prod-lake"]
+    }
+    sales = {
+      source_arns = ["arn:aws:glue:eu-west-1:111122223333:connection/salesforce"]
+      databases   = ["shop_prod_lake_landing"]
+    }
+  }
+
   alerts = {
     security = {
       sns_topic_arn = module.alerts.arn

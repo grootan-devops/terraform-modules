@@ -46,6 +46,14 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:glue:eu-west-1:111122223333:registry/mocked" }
   }
 
+  mock_resource "aws_glue_connection" {
+    defaults = { arn = "arn:aws:glue:eu-west-1:111122223333:connection/shop-dev-lake-crm" }
+  }
+
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = { id = "arn:aws:glue:eu-west-1:111122223333:integration:0a1b2c3d|mocked" }
+  }
+
   mock_resource "aws_glue_crawler" {
     defaults = { arn = "arn:aws:glue:eu-west-1:111122223333:crawler/mocked" }
   }
@@ -1757,4 +1765,428 @@ run "alert_late_without_job_fails" {
   }
 
   expect_failures = [var.alerts]
+}
+
+run "zero_etl_from_dynamodb" {
+  command   = apply
+  state_key = "zero-etl"
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { orders = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.zero_etl["lake/orders"].desired_state) == {
+      IntegrationName = "shop-dev-lake-lake-orders"
+      SourceArn       = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders"
+      TargetArn       = "arn:aws:glue:eu-west-1:111122223333:catalog/s3tablescatalog/lake"
+      Description     = "Copies lake/orders for shop-dev-lake"
+      KmsKeyId        = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"
+      Tags            = [{ Key = "Application", Value = "shop" }, { Key = "Environment", Value = "dev" }, { Key = "ManagedBy", Value = "Terraform" }, { Key = "Name", Value = "shop-dev-lake-lake-orders" }]
+    } && aws_cloudcontrolapi_resource.zero_etl["lake/orders"].type_name == "AWS::Glue::Integration"
+    error_message = "The table must go into the catalog of the table bucket, with your key and the interval of AWS."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.zero_etl_target["lake"].desired_state).TargetProcessingProperties == { RoleArn = "arn:aws:iam::111122223333:role/mocked", KmsArn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" } && jsondecode(aws_cloudcontrolapi_resource.zero_etl_target["lake"].desired_state).ResourceArn == "arn:aws:glue:eu-west-1:111122223333:catalog/s3tablescatalog/lake" && aws_cloudcontrolapi_resource.zero_etl_target["lake"].type_name == "AWS::Glue::IntegrationResourceProperty"
+    error_message = "The target must know its role and key."
+  }
+
+  assert {
+    condition     = jsonencode(local.zero_etl_statements["lake"].WriteTableBucket.resources) == jsonencode(["arn:aws:s3tables:eu-west-1:111122223333:bucket/lake", "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake/table/*"]) && contains(local.zero_etl_statements["lake"].WriteTableBucket.actions, "s3tables:PutTableData") && jsonencode(local.zero_etl_statements["lake"].WriteMetrics.conditions[0].values) == jsonencode(["AWS/Glue/ZeroETL"]) && jsonencode(local.zero_etl_statements["lake"].WriteLogs.resources) == jsonencode(["arn:aws:logs:eu-west-1:111122223333:log-group:/aws-glue/zeroETL-integrations/*"]) && jsonencode(local.zero_etl_statements["lake"].UseKeys.resources) == jsonencode(["arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e"]) && length(setintersection(keys(local.zero_etl_statements["lake"]), ["WriteFiles", "WriteTables", "ListBucket", "UseConnection"])) == 0
+    error_message = "The role may write only to this table bucket."
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.zero_etl_source) + length(module.zero_etl_source_role) + length(output.alarm_arns) == 0 && output.zero_etl_role_arns == tomap({ lake = "arn:aws:iam::111122223333:role/mocked" })
+    error_message = "A table needs no role for the source."
+  }
+}
+
+run "zero_etl_off_again" {
+  command   = apply
+  state_key = "zero-etl"
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.zero_etl) + length(aws_cloudcontrolapi_resource.zero_etl_target) + length(module.zero_etl_roles) + length(output.zero_etl_role_arns) == 0
+    error_message = "Everything of zero-ETL must go."
+  }
+}
+
+run "zero_etl_from_connections" {
+  command   = apply
+  state_key = "zero-etl-connections"
+
+  variables {
+    databases = { sales = { location = "s3://shop-lake/sales/" } }
+
+    connections = {
+      crm = { type = "SALESFORCE", secret = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:crm-a1b2c3" } }
+      net = { type = "NETWORK", network = { subnet_id = "subnet-0123456789abcdef0", availability_zone = "eu-west-1a", security_group_ids = ["sg-0123456789abcdef0"] } }
+    }
+
+    zero_etl = {
+      crm = {
+        database                 = "sales"
+        network_connection       = "net"
+        kms_key_arns             = ["arn:aws:kms:eu-west-1:111122223333:key/bucket"]
+        managed_policy_arns      = ["arn:aws:iam::111122223333:policy/more"]
+        permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+
+        sources = {
+          accounts = { connection = "crm", data_filter = "include: Account", every_minutes = 15, description = "Customers" }
+          tickets  = { connection = "zendesk", once = true }
+        }
+      }
+    }
+
+    zero_etl_source_role = { managed_policy_arns = ["arn:aws:iam::111122223333:policy/secret"], permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary" }
+    alarms               = { create = true, disabled = ["crm_tickets_failed"], thresholds = { crm_accounts_failed = 3 } }
+  }
+
+  assert {
+    condition     = jsonencode([for key in ["DataFilter", "Description", "IntegrationConfig", "TargetArn"] : jsondecode(aws_cloudcontrolapi_resource.zero_etl["crm/accounts"].desired_state)[key]]) == jsonencode(["include: Account", "Customers", { RefreshInterval = "15" }, "arn:aws:glue:eu-west-1:111122223333:database/shop_dev_lake_sales"])
+    error_message = "Filter, text, interval and target must reach AWS."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_cloudcontrolapi_resource.zero_etl["crm/tickets"].desired_state).IntegrationConfig) == jsonencode({ ContinuousSync = false }) && jsondecode(aws_cloudcontrolapi_resource.zero_etl["crm/tickets"].desired_state).SourceArn == "arn:aws:glue:eu-west-1:111122223333:connection/zendesk" && jsondecode(aws_cloudcontrolapi_resource.zero_etl["crm/accounts"].desired_state).SourceArn == aws_glue_connection.this["crm"].arn
+    error_message = "once must copy a single time, and a connection of somebody else goes by its name."
+  }
+
+  assert {
+    condition     = jsonencode(keys(aws_cloudcontrolapi_resource.zero_etl_source)) == jsonencode(["crm", "zendesk"]) && jsonencode(jsondecode(aws_cloudcontrolapi_resource.zero_etl_source["zendesk"].desired_state).SourceProcessingProperties) == jsonencode({ RoleArn = "arn:aws:iam::111122223333:role/mocked" }) && jsonencode(local.zero_etl_source_statements.ReadSecrets.resources) == jsonencode(["arn:aws:secretsmanager:eu-west-1:111122223333:secret:crm-a1b2c3"]) && jsonencode(local.zero_etl_source_statements.ReadSecrets.actions) == jsonencode(["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"])
+    error_message = "Each connection must know the role that reads through it."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.zero_etl_target["crm"].desired_state).TargetProcessingProperties.ConnectionName == aws_glue_connection.this["net"].name && contains(keys(local.zero_etl_statements["crm"]), "MakeNetworkInterface") && contains(keys(local.zero_etl_statements["crm"]), "UseConnection")
+    error_message = "The copy must run in the VPC, and may do so."
+  }
+
+  assert {
+    condition     = jsonencode(local.zero_etl_statements["crm"].WriteFiles.resources) == jsonencode(["arn:aws:s3:::shop-lake/sales/*"]) && jsonencode(local.zero_etl_statements["crm"].ListBucket.resources) == jsonencode(["arn:aws:s3:::shop-lake"]) && jsonencode(local.zero_etl_statements["crm"].WriteTables.resources) == jsonencode(["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:database/shop_dev_lake_sales", "arn:aws:glue:eu-west-1:111122223333:table/shop_dev_lake_sales/*"]) && jsonencode(local.zero_etl_statements["crm"].UseKeys.resources) == jsonencode(["arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", "arn:aws:kms:eu-west-1:111122223333:key/bucket"]) && !contains(keys(local.zero_etl_statements["crm"]), "WriteTableBucket")
+    error_message = "The role may write only to this database and its folder."
+  }
+
+  assert {
+    condition     = jsonencode(keys(output.alarm_arns)) == jsonencode(["crm_accounts_failed"]) && local.zero_etl_alarms["crm_accounts_failed"].threshold == 3 && strcontains(local.zero_etl_alarms["crm_accounts_failed"].metric_queries.failed.expression, "integrationArn = 'arn:aws:glue:eu-west-1:111122223333:integration:0a1b2c3d'")
+    error_message = "The alarm must look only at this integration."
+  }
+}
+
+run "zero_etl_own_roles_and_aws_key" {
+  command   = apply
+  state_key = "zero-etl-roles"
+
+  variables {
+    encryption           = "aws_key"
+    kms_key_arn          = null
+    databases            = { sales = { location = "s3://shop-lake/" } }
+    zero_etl             = { crm = { database = "sales", role = { arn = "arn:aws:iam::111122223333:role/target" }, sources = { a = { connection = "crm" } } } }
+    zero_etl_source_role = { role = { arn = "arn:aws:iam::111122223333:role/source" } }
+  }
+
+  assert {
+    condition     = length(module.zero_etl_roles) + length(module.zero_etl_source_role) == 0 && jsonencode(jsondecode(aws_cloudcontrolapi_resource.zero_etl_target["crm"].desired_state).TargetProcessingProperties) == jsonencode({ RoleArn = "arn:aws:iam::111122223333:role/target" }) && jsondecode(aws_cloudcontrolapi_resource.zero_etl_source["crm"].desired_state).SourceProcessingProperties.RoleArn == "arn:aws:iam::111122223333:role/source" && !contains(keys(jsondecode(aws_cloudcontrolapi_resource.zero_etl["crm/a"].desired_state)), "KmsKeyId") && !contains(keys(jsondecode(aws_cloudcontrolapi_resource.zero_etl["crm/a"].desired_state)), "IntegrationConfig")
+    error_message = "Your roles must be used, and no key and no empty settings sent."
+  }
+}
+
+run "zero_etl_in_govcloud_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-us-gov", dns_suffix = "amazonaws.com" }
+  }
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    zero_etl    = { lake = { table_bucket = { arn = "arn:aws-us-gov:s3tables:us-gov-west-1:111122223333:bucket/lake" }, sources = { orders = { dynamodb_table = { arn = "arn:aws-us-gov:dynamodb:us-gov-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.zero_etl_target]
+}
+
+run "zero_etl_label_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { Lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_source_label_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { A = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_without_sources_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = {} } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_without_target_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_table_bucket_arn_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3:::lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_unknown_database_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { database = "nothing", sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_two_entries_for_a_bucket_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } }, b = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_source_missing_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { description = "x" } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_two_kinds_of_source_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_table_arn_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:s3:::orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_connection_name_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "a/b" } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_table_twice_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } }, b = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_too_often_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", every_minutes = 14 } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_too_seldom_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", every_minutes = 8641 } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_part_of_a_minute_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", every_minutes = 15.5 } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_filter_for_a_table_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" }, data_filter = "include: a" } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_once_for_a_table_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" }, once = true } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_once_with_interval_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", once = true, every_minutes = 60 } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_empty_filter_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", data_filter = "" } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_long_description_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, sources = { a = { connection = "crm", description = join("", [for index in range(1001) : "a"]) } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_unknown_network_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, network_connection = "nothing", sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_role_with_policies_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, role = { arn = "arn:aws:iam::111122223333:role/a" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/a"], sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_long_role_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, role = { arn = "arn:aws:iam::111122223333:role/${join("", [for index in range(100) : "a"])}" }, sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_boundary_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, permissions_boundary_arn = "boundary", sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_key_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { lake = { table_bucket = { arn = "arn:aws:s3tables:eu-west-1:111122223333:bucket/lake" }, kms_key_arns = ["alias/a"], sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_database_without_location_fails" {
+  command = plan
+
+  variables {
+    databases = { sales = {} }
+    zero_etl  = { lake = { database = "sales", sources = { a = { dynamodb_table = { arn = "arn:aws:dynamodb:eu-west-1:111122223333:table/orders" } } } } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_source_role_with_policies_fails" {
+  command = plan
+
+  variables {
+    zero_etl_source_role = { role = { arn = "arn:aws:iam::111122223333:role/a" }, managed_policy_arns = ["arn:aws:iam::111122223333:policy/a"] }
+  }
+
+  expect_failures = [var.zero_etl_source_role]
+}
+
+run "zero_etl_source_role_boundary_fails" {
+  command = plan
+
+  variables {
+    zero_etl_source_role = { permissions_boundary_arn = "boundary" }
+  }
+
+  expect_failures = [var.zero_etl_source_role]
 }

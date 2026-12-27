@@ -142,6 +142,7 @@ module "public_zone" {
     }
     mail = {
       description = "Mail goes to our mail provider"
+      protected   = true
       type        = "MX"
       ttl         = 3600
       values      = ["10 mx1.example.net", "20 mx2.example.net"]
@@ -267,9 +268,19 @@ module "vpc" {
   subnets = {
     private = {
       type        = "private"
-      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24" }
+      cidr_blocks = { "eu-west-1a" = "10.0.0.0/24", "eu-west-1b" = "10.0.1.0/24", "eu-west-1c" = "10.0.2.0/24" }
     }
   }
+}
+
+module "health_check_security_group" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/security-group?ref=<version>"
+
+  application = "shop"
+  environment = "prod"
+  name        = "dns-health-checks"
+  vpc_id      = module.vpc.id
+  egress      = { apps = { cidr_ipv4 = "10.0.0.0/16", from_port = 443, to_port = 443, description = "Health checks of Route 53" } }
 }
 
 module "tools_vpc" {
@@ -320,7 +331,38 @@ module "private_zone" {
   vpcs            = { tools = { id = module.tools_vpc.id } }
   authorized_vpcs = { partner = { id = module.partner_vpc.id, region = "eu-west-1" } }
 
+  health_check_sources = {
+    main = { subnet_ids = module.vpc.subnet_ids["private"], security_group_ids = [module.health_check_security_group.id] }
+  }
+
+  health_checks = {
+    tools = { endpoint = { ip_address = "10.0.0.20", domain_name = "tools.shop.internal", path = "/health", private = { source = "main" } } }
+  }
+
+  alarms = {
+    create                = true
+    sns_topic_arn         = module.alerts.arn
+    private_sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:shop-prod-operations"
+  }
+
   records = {
+    tools_main = {
+      description  = "Internal tools, first server"
+      name         = "tools"
+      type         = "A"
+      ttl          = 60
+      values       = ["10.0.0.20"]
+      routing      = { failover = "PRIMARY" }
+      health_check = "tools"
+    }
+    tools_spare = {
+      description = "Internal tools, spare server"
+      name        = "tools"
+      type        = "A"
+      ttl         = 60
+      values      = ["10.0.1.20"]
+      routing     = { failover = "SECONDARY" }
+    }
     database = {
       description = "Address of the orders database"
       name        = "orders-db"

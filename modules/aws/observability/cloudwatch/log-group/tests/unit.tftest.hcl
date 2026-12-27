@@ -41,8 +41,21 @@ mock_provider "aws" {
   override_data {
     target = data.aws_partition.current
     values = {
-      partition = "aws"
+      partition  = "aws"
+      dns_suffix = "amazonaws.com"
     }
+  }
+
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = { id = "arn:aws:logs:us-east-1:111122223333:scheduled-query:00000000-0000-0000-0000-000000000000" }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111122223333:role/mock" }
   }
 
   override_data {
@@ -2922,7 +2935,7 @@ run "alarms_with_thresholds" {
   }
 
   assert {
-    condition     = [for key, alarm in local.alarms : key if length(alarm.metric_queries) > 0] == ["archive_delivery_errors", "archive_delivery_throttling", "archive_forwarded_bytes", "transformation_errors"]
+    condition     = [for key, alarm in local.alarms : key if length(alarm.metric_queries) > 0] == ["archive_delivery_errors", "archive_delivery_throttling", "archive_forwarded_bytes"]
     error_message = "AWS allows 200 alarms with a query, so only these four may use one."
   }
 
@@ -3108,7 +3121,7 @@ run "alarms_values" {
   }
 
   assert {
-    condition     = local.alarms["transformation_errors"].metric_queries.q1.expression == "SELECT SUM(TransformationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '/aws/lambda/orders-api'" && alltrue([for key, metric in { incoming_bytes = "IncomingBytes", incoming_events = "IncomingLogEvents" } : local.alarms[key].namespace == "AWS/Logs" && local.alarms[key].metric_name == metric && local.alarms[key].dimensions == { LogGroupName = "/aws/lambda/orders-api" } && local.alarms[key].period == 3600])
+    condition     = local.alarms["transformation_errors"].metric_name == "TransformationErrors" && local.alarms["transformation_errors"].dimensions == { LogGroupName = "/aws/lambda/orders-api" } && local.alarms["transformation_errors"].statistic == "Sum" && alltrue([for key, metric in { incoming_bytes = "IncomingBytes", incoming_events = "IncomingLogEvents" } : local.alarms[key].namespace == "AWS/Logs" && local.alarms[key].metric_name == metric && local.alarms[key].dimensions == { LogGroupName = "/aws/lambda/orders-api" } && local.alarms[key].period == 3600])
     error_message = "The alarms must watch only this log group."
   }
 
@@ -3216,4 +3229,388 @@ run "a_function_needs_an_answer" {
   }
 
   expect_failures = [aws_cloudwatch_log_subscription_filter.this]
+}
+
+run "scheduled_queries_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.scheduled_query) + length(module.query_role) + length(module.query_delivery_role) + length(terraform_data.region) == 0 && length(output.scheduled_query_arns) == 0
+    error_message = "Without scheduled_queries there must be no query and no role."
+  }
+}
+
+run "scheduled_query_defaults" {
+  command   = apply
+  state_key = "scheduled"
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 1440 } }
+  }
+
+  assert {
+    condition = aws_cloudcontrolapi_resource.scheduled_query["daily"].type_name == "AWS::Logs::ScheduledQuery" && aws_cloudcontrolapi_resource.scheduled_query["daily"].desired_state == jsonencode({
+      Name                = "orders-dev-api-daily"
+      Description         = ""
+      QueryLanguage       = "CWLI"
+      QueryString         = "stats count(*)"
+      LogGroupIdentifiers = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-api"]
+      ScheduleExpression  = "cron(0 7 * * ? *)"
+      Timezone            = "UTC"
+      StartTimeOffset     = 86400
+      ExecutionRoleArn    = "arn:aws:iam::111122223333:role/mock"
+      State               = "ENABLED"
+      Tags = [
+        { Key = "Application", Value = "orders" },
+        { Key = "Environment", Value = "dev" },
+        { Key = "ManagedBy", Value = "Terraform" },
+        { Key = "Name", Value = "orders-dev-api-daily" },
+      ]
+    })
+    error_message = "The query must have exactly these settings, and no target."
+  }
+
+  assert {
+    condition     = module.query_role[0].name == "orders-dev-api-log-group-query-us-east-1" && length(module.query_delivery_role) == 0
+    error_message = "One role that searches, and none for S3."
+  }
+
+  assert {
+    condition = jsonencode(local.query_statements) == jsonencode([
+      { Sid = "SearchLogs", Effect = "Allow", Action = ["logs:StartQuery", "logs:GetQueryResults"], Resource = ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-api", "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-api:*"] },
+      { Sid = "ActionsWithoutResource", Effect = "Allow", Action = ["logs:StopQuery", "logs:DescribeLogGroups"], Resource = "*" },
+      { Sid = "ReadEncryptedLogs", Effect = "Allow", Action = ["kms:Decrypt", "kms:DescribeKey"], Resource = [var.kms_key_arn] },
+    ])
+    error_message = "The role may search only this log group, with its key."
+  }
+
+  assert {
+    condition     = output.scheduled_query_arns["daily"] == "arn:aws:logs:us-east-1:111122223333:scheduled-query:00000000-0000-0000-0000-000000000000"
+    error_message = "The output must have the ARN."
+  }
+}
+
+run "scheduled_queries_off_again" {
+  command   = apply
+  state_key = "scheduled"
+
+  variables {
+    scheduled_queries = null
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.scheduled_query) + length(module.query_role) == 0 && aws_cloudwatch_log_group.this.name == "/aws/lambda/orders-api"
+    error_message = "The query and its role must go, and the log group must stay."
+  }
+}
+
+run "scheduled_query_every_field" {
+  command = apply
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    scheduled_queries = {
+      weekly = {
+        description         = "Errors of the week."
+        query               = "fields @message"
+        language            = "PPL"
+        schedule            = "cron(0 7 ? * MON *)"
+        timezone            = "Europe/Berlin"
+        window_minutes      = 10080
+        enabled             = false
+        more_log_group_arns = ["arn:aws:logs:us-east-1:111122223333:log-group:web"]
+        more_kms_key_arns   = ["arn:aws:kms:us-east-1:111122223333:key/web"]
+        s3                  = { bucket_arn = "arn:aws:s3:::orders-reports", path = "logs/errors/", kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/bucket" }
+      }
+      sql = { query = "SELECT count(*) FROM `/aws/lambda/orders-api`", language = "SQL", schedule = "cron(0 8 * * ? *)", window_minutes = 1, s3 = { bucket_arn = "arn:aws:s3:::orders-plain" } }
+    }
+    scheduled_query_roles = {
+      query_policy_arns        = ["arn:aws:iam::111122223333:policy/unmask"]
+      delivery_policy_arns     = ["arn:aws:iam::111122223333:policy/more"]
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for state in [jsondecode(aws_cloudcontrolapi_resource.scheduled_query["weekly"].desired_state)] : alltrue([
+        state.Description == "Errors of the week.", state.QueryLanguage == "PPL", state.Timezone == "Europe/Berlin", state.StartTimeOffset == 604800, state.State == "DISABLED",
+        state.LogGroupIdentifiers == ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/orders-api", "arn:aws:logs:us-east-1:111122223333:log-group:web"],
+        state.DestinationConfiguration == { S3Configuration = { DestinationIdentifier = "s3://orders-reports/logs/errors/", RoleArn = "arn:aws:iam::111122223333:role/mock" } },
+      ])
+    ])
+    error_message = "Every field must reach the query."
+  }
+
+  assert {
+    condition     = !contains(keys(jsondecode(aws_cloudcontrolapi_resource.scheduled_query["sql"].desired_state)), "LogGroupIdentifiers") && jsondecode(aws_cloudcontrolapi_resource.scheduled_query["sql"].desired_state).DestinationConfiguration.S3Configuration.DestinationIdentifier == "s3://orders-plain/"
+    error_message = "SQL names its log groups in the query."
+  }
+
+  assert {
+    condition     = jsonencode(local.query_statements[2]) == jsonencode({ Sid = "ReadEncryptedLogs", Effect = "Allow", Action = ["kms:Decrypt", "kms:DescribeKey"], Resource = ["arn:aws:kms:us-east-1:111122223333:key/web"] }) && contains(local.query_statements[0].Resource, "arn:aws:logs:us-east-1:111122223333:log-group:web:*")
+    error_message = "The role must reach the other log group and its key."
+  }
+
+  assert {
+    condition = jsonencode(local.query_delivery_statements) == jsonencode([
+      { Sid = "WriteResults", Effect = "Allow", Action = ["s3:PutObject"], Resource = ["arn:aws:s3:::orders-plain/*", "arn:aws:s3:::orders-reports/logs/errors/*"], Condition = { StringEquals = { "aws:ResourceAccount" = "111122223333" } } },
+      { Effect = "Allow", Action = ["kms:GenerateDataKey"], Resource = "arn:aws:kms:us-east-1:111122223333:key/bucket", Condition = { StringEquals = { "kms:ViaService" = "s3.us-east-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = "arn:aws:s3:::orders-reports*" } } },
+    ])
+    error_message = "The second role may only write below the paths, with the key of the bucket."
+  }
+}
+
+run "scheduled_query_own_roles" {
+  command = apply
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 1440, s3 = { bucket_arn = "arn:aws:s3:::orders-reports" } } }
+    scheduled_query_roles = {
+      query_role    = { arn = "arn:aws:iam::111122223333:role/own-query" }
+      delivery_role = { arn = "arn:aws:iam::111122223333:role/own-delivery" }
+    }
+  }
+
+  assert {
+    condition     = length(module.query_role) + length(module.query_delivery_role) == 0 && jsondecode(aws_cloudcontrolapi_resource.scheduled_query["daily"].desired_state).ExecutionRoleArn == "arn:aws:iam::111122223333:role/own-query" && jsondecode(aws_cloudcontrolapi_resource.scheduled_query["daily"].desired_state).DestinationConfiguration.S3Configuration.RoleArn == "arn:aws:iam::111122223333:role/own-delivery"
+    error_message = "With own roles the module must make none."
+  }
+}
+
+run "scheduled_query_limits" {
+  command = plan
+
+  variables {
+    log_group_class   = "INFREQUENT_ACCESS"
+    scheduled_queries = { most = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 1440, more_log_group_arns = [for i in range(49) : "arn:aws:logs:us-east-1:111122223333:log-group:g${i}"], description = join("", [for i in range(1024) : "d"]) } }
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.scheduled_query) == 1
+    error_message = "50 log groups and the class INFREQUENT_ACCESS must work."
+  }
+}
+
+run "scheduled_query_key_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { Daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_null_entry_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = null }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_empty_query_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = " ", schedule = "cron(0 7 * * ? *)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_long_query_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = join("", [for i in range(1001) : "0123456789"]), schedule = "cron(0 7 * * ? *)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_long_description_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, description = "${join("", [for i in range(1024) : "d"])}d" } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_language_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, language = "KQL" } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_rate_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "rate(5 minutes)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_cron_five_fields_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ?)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_timezone_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, timezone = "" } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_window_zero_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 0 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_too_many_groups_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, more_log_group_arns = [for i in range(50) : "arn:aws:logs:us-east-1:111122223333:log-group:g${i}"] } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_group_with_star_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, more_log_group_arns = ["arn:aws:logs:us-east-1:111122223333:log-group:g:*"] } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_key_alias_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, more_kms_key_arns = ["alias/logs"] } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_bucket_name_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, s3 = { bucket_arn = "orders-reports" } } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_path_without_slash_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, s3 = { bucket_arn = "arn:aws:s3:::orders-reports", path = "logs" } } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_bucket_key_fails" {
+  command = plan
+
+  variables {
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60, s3 = { bucket_arn = "arn:aws:s3:::orders-reports", kms_key_arn = "alias/x" } } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_delivery_class_fails" {
+  command = plan
+
+  variables {
+    log_group_class   = "DELIVERY"
+    scheduled_queries = { daily = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_long_name_fails" {
+  command = plan
+
+  variables {
+    name              = join("", [for i in range(230) : "n"])
+    scheduled_queries = { daily_report_of_errors = { query = "stats count(*)", schedule = "cron(0 7 * * ? *)", window_minutes = 60 } }
+  }
+
+  expect_failures = [var.scheduled_queries]
+}
+
+run "scheduled_query_roles_role_arn_fails" {
+  command = plan
+
+  variables {
+    scheduled_query_roles = { delivery_role = { arn = "own" } }
+  }
+
+  expect_failures = [var.scheduled_query_roles]
+}
+
+run "scheduled_query_roles_query_policy_with_own_role_fails" {
+  command = plan
+
+  variables {
+    scheduled_query_roles = { query_role = { arn = "arn:aws:iam::111122223333:role/own" }, query_policy_arns = ["arn:aws:iam::111122223333:policy/x"] }
+  }
+
+  expect_failures = [var.scheduled_query_roles]
+}
+
+run "scheduled_query_roles_delivery_policy_with_own_role_fails" {
+  command = plan
+
+  variables {
+    scheduled_query_roles = { delivery_role = { arn = "arn:aws:iam::111122223333:role/own" }, delivery_policy_arns = ["arn:aws:iam::111122223333:policy/x"] }
+  }
+
+  expect_failures = [var.scheduled_query_roles]
+}
+
+run "scheduled_query_roles_policy_arn_fails" {
+  command = plan
+
+  variables {
+    scheduled_query_roles = { query_policy_arns = ["x"] }
+  }
+
+  expect_failures = [var.scheduled_query_roles]
 }

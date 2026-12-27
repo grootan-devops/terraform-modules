@@ -30,6 +30,11 @@ locals {
     search   = var.existing_group == null ? var.capacity.max_search : coalesce(try(data.aws_opensearchserverless_collection_group.existing[0].capacity_limits[0].max_search_capacity_in_ocu, null), 96)
   }
 
+  network_services = concat(
+    length(var.indexes) > 0 && !var.network.public ? ["aoss.amazonaws.com"] : [],
+    var.network.bedrock ? ["bedrock.amazonaws.com"] : [],
+  )
+
   network_rules = [
     for endpoint in concat(["collection"], var.network.dashboards ? ["dashboard"] : []) : merge(
       {
@@ -38,9 +43,36 @@ locals {
         AllowFromPublic = var.network.public
       },
       { for key in ["SourceVPCEs"] : key => sort(var.network.vpc_endpoint_ids) if length(var.network.vpc_endpoint_ids) > 0 },
-      { for key in ["SourceServices"] : key => ["bedrock.amazonaws.com"] if var.network.bedrock && endpoint == "collection" },
+      { for key in ["SourceServices"] : key => local.network_services if length(local.network_services) > 0 && endpoint == "collection" },
     )
   ]
+
+  index_policy_name = "${trimsuffix(substr(local.collection_name, 0, 21), "-")}-index-${substr(md5(local.collection_name), 0, 4)}"
+
+  index_fields = {
+    for name, index in var.indexes : name => merge(
+      { for field, type in index.fields : field => { type = type } },
+      { for field, vector in index.vectors : field => merge(
+        { type = "knn_vector", dimension = vector.dimensions, space_type = vector.binary ? "hamming" : vector.distance },
+        vector.binary ? { data_type = "binary" } : {},
+        vector.compression == null ? {} : { compression_level = vector.compression },
+        index.for_bedrock ? { method = { name = "hnsw", engine = "faiss" } } : {},
+      ) },
+      { for field, indexed in { AMAZON_BEDROCK_TEXT_CHUNK = true, AMAZON_BEDROCK_METADATA = false } : field => { type = "text", index = indexed } if index.for_bedrock },
+    )
+  }
+
+  index_schemas = {
+    for name, index in var.indexes : name => jsonencode(merge(
+      { mappings = { properties = local.index_fields[name] } },
+      length(index.vectors) > 0 ? { settings = { index = { knn = true } } } : {},
+    ))
+  }
+
+  index_parts = merge(
+    { for name, index in var.indexes : name => length(index.vectors) > 0 ? local.index_schemas[name] : "no vectors" },
+    merge([for name, index in var.indexes : { for field, type in index.fields : "${name}/${field}" => type } if length(index.vectors) == 0]...),
+  )
 
   access_levels = {
     reader = {

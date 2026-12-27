@@ -143,6 +143,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 | Resource | Why |
 | --- | --- |
 | Security Hub CSPM: `aws_securityhub_account`, standards, controls, insights, custom actions, products, members, organization and central configuration | Excluded from this repository, see [excluded active services](../../../../docs/aws-module-guide.md#security-identity--compliance). For checks of settings use AWS Config rules |
+| Settings of single controls, such as after how many days a key is too old (`AWS::SecurityHub::SecurityControl`) | They belong to [CSPM](https://docs.aws.amazon.com/securityhub/latest/userguide/custom-control-parameters.html) and do nothing without one of its standards, which this module does not turn on. With AWS Config rules set the same with the parameters of the rule |
 | `aws_securityhub_organization_admin_account` | It names the administrator of CSPM, and **AWS then turns CSPM on in that account** |
 | `aws_securityhub_account_v2` | Cannot choose the plan, and AWS then takes the paid one ([source](https://docs.aws.amazon.com/securityhub/1.0/APIReference/API_EnableSecurityHubV2.html)) |
 | `aws_securityhub_connector_v2`, for Jira Cloud, ServiceNow and Microsoft Azure | A person must open a page and allow the connection. Make it in the console, and give its ARN to `ticket_connector_arn` |

@@ -852,6 +852,39 @@ variable "backup" {
   }
 }
 
+variable "maintenance_times" {
+  description = "Hours of the week, by label, in which AWS may stop, reboot or end the servers for planned maintenance. Empty (default) lets AWS choose. days: sunday to saturday, on which a block begins. start_hour: 0 to 23 in UTC. hours: its length, 2 to 24. All blocks together need at least 4 hours a week."
+  type = map(object({
+    days       = set(string)
+    start_hour = number
+    hours      = number
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for label, time in var.maintenance_times : label if !try(length(time.days) > 0 && length(setsubtract(time.days, local.week_days)) == 0, false)]) == 0
+    error_message = "maintenance_times[*].days needs at least one of ${join(", ", local.week_days)}, in lowercase. Wrong for: ${join(", ", [for label, time in var.maintenance_times : label if !try(length(time.days) > 0 && length(setsubtract(time.days, local.week_days)) == 0, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, time in var.maintenance_times : label if !try(contains(range(24), time.start_hour) && contains(range(2, 25), time.hours), false)]) == 0
+    error_message = "maintenance_times[*] needs a start_hour of 0 to 23 and hours of 2 to 24, both whole numbers. Wrong for: ${join(", ", [for label, time in var.maintenance_times : label if !try(contains(range(24), time.start_hour) && contains(range(2, 25), time.hours), false)])}."
+  }
+
+  validation {
+    condition     = length(var.maintenance_times) == 0 || try(sum([for time in values(var.maintenance_times) : length(time.days) * time.hours]) >= 4, true)
+    error_message = "maintenance_times has ${try(sum([for time in values(var.maintenance_times) : length(time.days) * time.hours]), 0)} hours a week. AWS needs at least 4."
+  }
+
+  validation {
+    condition = try(one([
+      for hours in [flatten([for time in values(var.maintenance_times) : [for day in time.days : [for hour in range(time.hours) : (index(local.week_days, day) * 24 + time.start_hour + hour) % 168]]])] : length(distinct(hours)) == length(hours)
+    ]), true)
+    error_message = "maintenance_times names some hours twice. The blocks must not overlap, also not over midnight."
+  }
+}
+
 variable "alarms" {
   description = "CloudWatch alarms, off by default: set create = true. Keys: cpu (90 percent), status_check, disk_check, surplus_credits (t types that are not standard), and for a group servers_low (below min_size) and max_size_reached. disabled skips single keys, thresholds changes them."
   type = object({

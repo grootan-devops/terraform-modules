@@ -85,6 +85,11 @@ run "one_plan" {
   }
 
   assert {
+    condition     = !one(aws_backup_plan.this["daily"].rule).enable_continuous_backup
+    error_message = "Without include_s3 databases keep their own point-in-time recovery."
+  }
+
+  assert {
     condition     = jsonencode(tolist(aws_backup_selection.this["daily-tags"].resources)) == jsonencode(["*"]) && one(one(aws_backup_selection.this["daily-tags"].condition).string_equals).key == "aws:ResourceTag/Backup"
     error_message = "The tag selects the resources."
   }
@@ -295,6 +300,56 @@ run "bucket_with_the_right" {
   assert {
     condition     = contains(local.role_policies, "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Backup") && contains(local.role_policies, "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Restore")
     error_message = "The role needs the rights on buckets."
+  }
+}
+
+run "buckets_can_go_back_to_any_second" {
+  command = plan
+
+  variables {
+    include_s3 = true
+
+    plans = {
+      one  = { resources = { tags = { a = "b" } } }
+      many = { schedules = { hourly = { every = "hour", keep_days = 3 }, daily = { keep_days = 14 }, second = { at = "15:00", keep_days = 14 }, monthly = { every = "month", keep_days = 365, cold_after_days = 30 } }, resources = { tags = { a = "c" } } }
+      own  = { schedules = { daily = {}, short = { at = "15:00", keep_days = 7, continuous = true } }, resources = { tags = { a = "d" } } }
+      off  = { schedules = { daily = { continuous = false } }, resources = { tags = { a = "e" } } }
+      long = { schedules = { yearly = { every = "year", keep_days = 400 } }, resources = { tags = { a = "f" } } }
+    }
+  }
+
+  assert {
+    condition     = { for key, plan in aws_backup_plan.this : key => join(",", sort([for rule in plan.rule : rule.rule_name if rule.enable_continuous_backup])) } == { one = "daily", many = "daily", own = "short", off = "", long = "" }
+    error_message = "With include_s3 each plan has one continuous schedule: yours, or the one that keeps longest and can do it. false turns it off."
+  }
+}
+
+run "restore_tests_take_continuous_backups" {
+  command = plan
+
+  variables {
+    include_s3    = true
+    restore_tests = { files = { resource_type = "S3" }, old = { resource_type = "S3", continuous = false } }
+  }
+
+  assert {
+    condition     = { for key, plan in aws_backup_restore_testing_plan.this : key => join(",", sort(plan.recovery_point_selection[0].recovery_point_types)) } == { files = "CONTINUOUS,SNAPSHOT", old = "SNAPSHOT" }
+    error_message = "A test must find the continuous backup of a bucket."
+  }
+}
+
+run "air_gapped_is_never_continuous_by_itself" {
+  command = plan
+
+  variables {
+    include_s3       = true
+    air_gapped_vault = {}
+    plans            = { x = { schedules = { daily = { air_gapped = true }, weekly = { every = "week", at = "15:00", keep_days = 14 } }, resources = { tags = { a = "b" } } } }
+  }
+
+  assert {
+    condition     = [for rule in aws_backup_plan.this["x"].rule : rule.rule_name if rule.enable_continuous_backup] == ["weekly"]
+    error_message = "AWS cannot copy a continuous backup of Aurora into the air-gapped vault."
   }
 }
 
@@ -1174,4 +1229,190 @@ run "audit_type_fails" {
   }
 
   expect_failures = [var.audit]
+}
+
+run "legal_holds_on" {
+  command   = apply
+  state_key = "holds"
+
+  variables {
+    tags = { Team = "legal" }
+
+    legal_holds = {
+      all    = { description = "Ticket LEGAL-1" }
+      orders = { title = "Case 17", description = "Ticket LEGAL-17", resource_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders", "arn:aws:dynamodb:eu-west-1:111122223333:table/customers"], made_between = { from = "2024-02-29", to = "2024-02-29" } }
+      vaults = { description = "Ticket LEGAL-2", vault_names = ["other", "air"] }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.legal_hold["all"].desired_state) == {
+      Title                  = "shop-dev-main-all"
+      Description            = "Ticket LEGAL-1"
+      RecoveryPointSelection = { VaultNames = ["shop-dev-main"] }
+      Tags                   = [{ Key = "Application", Value = "shop" }, { Key = "Environment", Value = "dev" }, { Key = "ManagedBy", Value = "Terraform" }, { Key = "Name", Value = "shop-dev-main-all" }, { Key = "Team", Value = "legal" }]
+    }
+    error_message = "Without a choice a hold takes all backups of the vault."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.legal_hold["orders"].desired_state).Title == "Case 17" && jsondecode(aws_cloudcontrolapi_resource.legal_hold["orders"].desired_state).RecoveryPointSelection == { ResourceIdentifiers = ["arn:aws:dynamodb:eu-west-1:111122223333:table/customers", "arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], DateRange = { FromDate = "2024-02-29T00:00:00Z", ToDate = "2024-02-29T23:59:59Z" } }
+    error_message = "With resource_arns no vault is sent, and both days are included."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.legal_hold["vaults"].desired_state).RecoveryPointSelection == { VaultNames = ["air", "other"] } && alltrue([for hold in aws_cloudcontrolapi_resource.legal_hold : hold.type_name == "AWS::Backup::LegalHold"])
+    error_message = "vault_names must replace the vault of the module."
+  }
+}
+
+run "legal_holds_off_again" {
+  command   = apply
+  state_key = "holds"
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.legal_hold) == 0 && length(aws_backup_vault.this) == 1
+    error_message = "The holds go and the vault stays."
+  }
+}
+
+run "legal_hold_of_a_vault_that_exists" {
+  command   = apply
+  state_key = "existing"
+
+  variables {
+    existing_vault = { arn = "arn:aws:backup:eu-west-1:111122223333:backup-vault:shared" }
+    legal_holds    = { all = { description = "Ticket LEGAL-1", title = null, made_between = null } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.legal_hold["all"].desired_state).RecoveryPointSelection == { VaultNames = ["shared"] }
+    error_message = "The hold must take the vault of existing_vault."
+  }
+}
+
+run "legal_hold_released_by_hand_fails" {
+  command   = apply
+  state_key = "released"
+
+  variables {
+    legal_holds = { all = { description = "Ticket LEGAL-1" } }
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.legal_hold
+    values = { properties = "{\"Status\":\"CANCELED\"}" }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.legal_hold]
+}
+
+run "legal_holds_label_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { Case_17 = { description = "x" } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_empty_description_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "" } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_long_description_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = join("", [for index in range(281) : "a"]) } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_empty_title_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", title = " " } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_vaults_and_resources_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", vault_names = ["main"], resource_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"] } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_vault_arn_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", vault_names = ["arn:aws:backup:eu-west-1:111122223333:backup-vault:main"] } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_resource_pattern_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", resource_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/*"] } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_wrong_day_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", made_between = { from = "2026-02-30", to = "2026-03-01" } } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_wrong_order_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", made_between = { from = "2026-03-02", to = "2026-03-01" } } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_future_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { a = { description = "x", made_between = { from = "2026-03-02", to = "2999-03-01" } } }
+  }
+
+  expect_failures = [var.legal_holds]
+}
+
+run "legal_holds_count_fails" {
+  command = plan
+
+  variables {
+    legal_holds = { for index in range(51) : "h${index}" => { description = "x" } }
+  }
+
+  expect_failures = [var.legal_holds]
 }

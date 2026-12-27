@@ -11,6 +11,22 @@ mock_provider "aws" {
     defaults = { account_id = "111122223333" }
   }
 
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
+  }
+
+  mock_data "aws_subnet" {
+    defaults = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az1" }
+  }
+
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = { id = "arn:aws:route53:::healthchecksource/source-1" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:mocked" }
+  }
+
   mock_resource "aws_route53_zone" {
     defaults = {
       zone_id      = "Z0123456789ABCDEFGHIJ"
@@ -62,6 +78,11 @@ mock_provider "aws" {
 
 run "defaults" {
   command = apply
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.protection) + length(aws_cloudcontrolapi_resource.health_check_source) + length(aws_cloudcontrolapi_resource.private_health_check) + length(output.health_check_source_ids) == 0
+    error_message = "Protection and private health checks must be off."
+  }
 
   assert {
     condition     = aws_route53_zone.this[0].name == "example.com" && !aws_route53_zone.this[0].force_destroy && !aws_route53_zone.this[0].enable_accelerated_recovery && length(aws_route53_zone.this[0].vpc) == 0
@@ -1205,6 +1226,379 @@ run "alarms_threshold_fails" {
 
   variables {
     alarms = { thresholds = { dns_queries = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "protected_records" {
+  command   = apply
+  state_key = "protected"
+
+  variables {
+    exclusive_records = true
+
+    records = {
+      mail  = { description = "Mail, ask the network team", type = "MX", values = ["10 mx1.example.net"], protected = true }
+      blue  = { description = "Old version of the API", name = "api", type = "A", values = ["203.0.113.1"], routing = { weight = 90 }, protected = true }
+      green = { description = "New version of the API", name = "api", type = "A", values = ["203.0.113.2"], routing = { weight = 10 }, protected = true }
+      open  = { description = "Can change at any time", name = "open", type = "A", values = ["203.0.113.3"] }
+    }
+  }
+
+  assert {
+    condition = { for name, protection in aws_cloudcontrolapi_resource.protection : name => jsondecode(protection.desired_state) } == {
+      "example.com MX"    = { HostedZoneId = "Z0123456789ABCDEFGHIJ", RecordName = "example.com", RecordType = "MX", Comment = "Mail, ask the network team" }
+      "api.example.com A" = { HostedZoneId = "Z0123456789ABCDEFGHIJ", RecordName = "api.example.com", RecordType = "A", Comment = "Old version of the API" }
+    }
+    error_message = "Each protected name and type needs one protection, with a description that AWS shows to who is refused."
+  }
+
+  assert {
+    condition     = aws_cloudcontrolapi_resource.protection["example.com MX"].type_name == "AWS::Route53::RecordSetProtection"
+    error_message = "The protection must be made through Cloud Control."
+  }
+}
+
+run "protection_goes_and_the_record_stays" {
+  command   = apply
+  state_key = "protected"
+
+  variables {
+    records = { mail = { description = "Mail, ask the network team", type = "MX", values = ["10 mx9.example.net"] } }
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.protection) == 0 && one(aws_route53_record.this["mail"].records) == "10 mx9.example.net"
+    error_message = "protected = false must take the protection away."
+  }
+}
+
+run "protection_in_an_existing_zone" {
+  command = apply
+
+  variables {
+    existing_zone = { id = "Z9999999999" }
+    records       = { db = { description = "Database of the app", name = "DB", type = "CNAME", values = ["db.example.net"], protected = true } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.protection["db.example.com CNAME"].desired_state).HostedZoneId == "Z9999999999"
+    error_message = "A record in the zone of another team can be protected too."
+  }
+}
+
+run "protected_twice_different_fails" {
+  command = plan
+
+  variables {
+    records = {
+      blue  = { description = "Old version of the API", name = "api", type = "A", values = ["203.0.113.1"], routing = { weight = 90 }, protected = true }
+      green = { description = "New version of the API", name = "api", type = "A", values = ["203.0.113.2"], routing = { weight = 10 } }
+    }
+  }
+
+  expect_failures = [terraform_data.descriptions]
+}
+
+run "private_health_checks" {
+  command   = apply
+  state_key = "private_checks"
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"], security_group_ids = ["sg-0a1b2c3d4e5f60002", "sg-0a1b2c3d4e5f60001"] } }
+    health_checks = {
+      app    = { endpoint = { domain_name = "app.corp.internal", path = "/health", search_string = "ok", interval_seconds = 10, failure_threshold = 2, measure_latency = true, private = { source = "main" } }, inverted = true }
+      db     = { endpoint = { protocol = "TCP", ip_address = "10.0.0.5", port = 5432, private = { source_id = "source-of-another-call" } } }
+      web    = { endpoint = { protocol = "HTTP", ip_address = "10.0.0.6", private = { source = "main" } } }
+      public = { endpoint = { domain_name = "api.example.com" } }
+    }
+    records = { app = { description = "App in the VPC", name = "app", type = "A", values = ["10.0.0.4"], routing = { failover = "PRIMARY" }, health_check = "app" } }
+    alarms  = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops", private_sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:ops", disabled = ["web_unhealthy"] }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/0"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az1" }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/1"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az2" }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/2"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az3" }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.health_check_source["main"].desired_state) == {
+      HealthCheckSourceConfig = {
+        VpcId = "vpc-0123456789abcdef0"
+        SubnetConfigurationList = [
+          { SubnetId = "subnet-0a1b2c3d4e5f60001", AvailabilityZoneId = "euw1-az1", SecurityGroupIdList = ["sg-0a1b2c3d4e5f60001", "sg-0a1b2c3d4e5f60002"] },
+          { SubnetId = "subnet-0a1b2c3d4e5f60002", AvailabilityZoneId = "euw1-az2", SecurityGroupIdList = ["sg-0a1b2c3d4e5f60001", "sg-0a1b2c3d4e5f60002"] },
+          { SubnetId = "subnet-0a1b2c3d4e5f60003", AvailabilityZoneId = "euw1-az3", SecurityGroupIdList = ["sg-0a1b2c3d4e5f60001", "sg-0a1b2c3d4e5f60002"] },
+        ]
+      }
+      Tags = [{ Key = "Application", Value = "shop" }, { Key = "Environment", Value = "dev" }, { Key = "ManagedBy", Value = "Terraform" }, { Key = "Name", Value = "shop-dev-main-main" }]
+    }
+    error_message = "The source must take its VPC and zones from the subnets."
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.private_health_check["app"].desired_state) == {
+      HealthCheckConfig = { EndpointType = "PRIVATE", HealthCheckSourceId = "source-1", Type = "HTTPS_STR_MATCH", FullyQualifiedDomainName = "app.corp.internal", Port = 443, ResourcePath = "/health", SearchString = "ok", EnableSNI = true, RequestInterval = 10, FailureThreshold = 2, MeasureLatency = true, Inverted = true }
+      HealthCheckTags   = [{ Key = "Application", Value = "shop" }, { Key = "Environment", Value = "dev" }, { Key = "ManagedBy", Value = "Terraform" }, { Key = "Name", Value = "shop-dev-main-app" }]
+    }
+    error_message = "Each field of a private endpoint must reach AWS."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.private_health_check["db"].desired_state).HealthCheckConfig == { EndpointType = "PRIVATE", HealthCheckSourceId = "source-of-another-call", Type = "TCP", IPAddress = "10.0.0.5", Port = 5432, EnableSNI = false, RequestInterval = 30, FailureThreshold = 3, MeasureLatency = false, Inverted = false }
+    error_message = "TCP has no path, and the source can come from another call."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.private_health_check["web"].desired_state).HealthCheckConfig.Port == 80 && jsonencode(keys(aws_route53_health_check.this)) == jsonencode(["public"])
+    error_message = "Only private checks go through Cloud Control, and HTTP takes port 80."
+  }
+
+  assert {
+    condition     = output.health_check_source_ids["main"] == "source-1" && length(output.health_check_ids) == 4 && aws_route53_record.this["app"].health_check_id == output.health_check_ids["app"]
+    error_message = "Records must use private checks like all others."
+  }
+
+  assert {
+    condition     = jsonencode(keys(module.private_alarms.alarm_arns)) == jsonencode(["app_unhealthy", "db_unhealthy"]) && jsonencode(keys(module.alarms.alarm_arns)) == jsonencode(["public_unhealthy"]) && strcontains(module.private_alarms.alarm_arns["app_unhealthy"], ":eu-west-1:") && length(output.alarm_arns) == 3
+    error_message = "The metrics of private checks are in the Region of the source, so their alarms must be there."
+  }
+}
+
+run "private_health_checks_off_again" {
+  command   = apply
+  state_key = "private_checks"
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.health_check_source) + length(aws_cloudcontrolapi_resource.private_health_check) + length(module.private_alarms.alarm_arns) == 0
+    error_message = "Without the inputs nothing may stay."
+  }
+}
+
+run "source_with_two_subnets_in_one_zone_fails" {
+  command = plan
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"], security_group_ids = ["sg-0a1b2c3d4e5f60002", "sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.health_check_source]
+}
+
+run "source_with_two_subnets_outside_of_california_fails" {
+  command = plan
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/1"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az2" }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.health_check_source]
+}
+
+run "source_in_california_has_two_subnets" {
+  command = plan
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-west-1" }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/1"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "usw1-az3" }
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_cloudcontrolapi_resource.health_check_source["main"].desired_state).HealthCheckSourceConfig.SubnetConfigurationList) == 2
+    error_message = "us-west-1 has only two zones."
+  }
+}
+
+run "source_in_two_vpcs_fails" {
+  command = plan
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"], security_group_ids = ["sg-0a1b2c3d4e5f60002", "sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/0"]
+    values = { vpc_id = "vpc-0123456789abcdef1", availability_zone_id = "euw1-az1" }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/1"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az2" }
+  }
+
+  override_data {
+    target = data.aws_subnet.source["main/2"]
+    values = { vpc_id = "vpc-0123456789abcdef0", availability_zone_id = "euw1-az3" }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.health_check_source]
+}
+
+run "source_key_fails" {
+  command = plan
+
+  variables {
+    health_check_sources = { Main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  expect_failures = [var.health_check_sources]
+}
+
+run "source_one_subnet_fails" {
+  command = plan
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  expect_failures = [var.health_check_sources]
+}
+
+run "source_no_security_group_fails" {
+  command = plan
+
+  variables {
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"], security_group_ids = [] } }
+  }
+
+  expect_failures = [var.health_check_sources]
+}
+
+run "source_too_many_tags_fails" {
+  command = plan
+
+  variables {
+    tags                 = { for number in range(7) : "tag${number}" => "x" }
+    health_check_sources = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002", "subnet-0a1b2c3d4e5f60003"], security_group_ids = ["sg-0a1b2c3d4e5f60002", "sg-0a1b2c3d4e5f60001"] } }
+  }
+
+  expect_failures = [var.health_check_sources]
+}
+
+run "private_unknown_source_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "10.0.0.5", private = { source = "x" } } } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_without_source_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "10.0.0.5", private = {} } } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_source_arn_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "10.0.0.5", private = { source_id = "arn:aws:route53:::healthchecksource/source-1" } } } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_disabled_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "10.0.0.5", private = { source_id = "source-1" } }, disabled = true } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_regions_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "10.0.0.5", private = { source_id = "source-1" }, regions = ["us-east-1", "eu-west-1", "sa-east-1"] } } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_loopback_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "127.0.0.1", private = { source_id = "source-1" } } } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_metadata_ipv6_fails" {
+  command = plan
+
+  variables {
+    health_checks = { app = { endpoint = { ip_address = "fd00:ec2::254", private = { source_id = "source-1" } } } }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_in_calculated_fails" {
+  command = plan
+
+  variables {
+    health_checks = {
+      app = { endpoint = { ip_address = "10.0.0.5", private = { source_id = "source-1" } } }
+      all = { calculated = { health_checks = ["app"], healthy_threshold = 1 } }
+    }
+  }
+
+  expect_failures = [var.health_checks]
+}
+
+run "private_alarm_topic_fails" {
+  command = plan
+
+  variables {
+    alarms = { private_sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "private_alarm_without_topic_fails" {
+  command = plan
+
+  variables {
+    alarms        = { create = true, sns_topic_arn = "arn:aws:sns:us-east-1:111122223333:ops" }
+    health_checks = { app = { endpoint = { ip_address = "10.0.0.5", private = { source_id = "source-1" } } } }
   }
 
   expect_failures = [var.alarms]

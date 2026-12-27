@@ -26,14 +26,19 @@ locals {
   recipient_addresses = sort([for recipient in var.allowed_recipients : recipient if !startswith(recipient, "@") && !startswith(recipient, "arn:") && recipient != "*"])
   recipient_lists     = sort([for recipient in var.allowed_recipients : recipient if startswith(recipient, "arn:")])
 
-  recipient_checks = [
+  address_list_arns = {
+    for label, list in aws_cloudcontrolapi_resource.address_list : label => "arn:${local.partition}:ses:${local.region}:${local.account_id}:mailmanager-address-list/${list.id}"
+  }
+
+  recipient_checks = concat([
     for check in [
       { kind = "string", operator = "CONTAINS", values = contains(var.allowed_recipients, "*") ? ["@"] : [] },
       { kind = "string", operator = "ENDS_WITH", values = local.recipient_domains },
       { kind = "string", operator = "EQUALS", values = local.recipient_addresses },
-      { kind = "list", operator = "IS_TRUE", values = local.recipient_lists },
     ] : check if length(check.values) > 0
-  ]
+    ],
+    [for arn in concat(local.recipient_lists, [for label, list in var.address_lists : local.address_list_arns[label] if list.recipients == "allowed"]) : { kind = "list", operator = "IS_TRUE", values = [arn] }],
+  )
 
   source_checks = length(var.allowed_sources) == 0 ? [[]] : [
     for check in [
@@ -52,6 +57,9 @@ locals {
         { kind = "string", operator = "ENDS_WITH", values = sort([for recipient in var.blocked_recipients : recipient if startswith(recipient, "@")]) },
         { kind = "string", operator = "EQUALS", values = sort([for recipient in var.blocked_recipients : recipient if !startswith(recipient, "@")]) },
       ] : { action = "DENY", checks = [check] } if length(check.values) > 0
+    ],
+    [
+      for label, list in var.address_lists : { action = "DENY", checks = [{ kind = "list", operator = "IS_TRUE", values = [local.address_list_arns[label]] }] } if list.recipients == "blocked"
     ],
     flatten([
       for recipient_check in local.recipient_checks : [
@@ -116,7 +124,8 @@ locals {
         for part, conditions in { conditions = rule.conditions, unless = rule.unless } : part => [
           for condition in conditions : {
             property = condition.property
-            values   = condition.values
+            given    = condition.values
+            values   = [for value in condition.values : contains(keys(var.address_lists), value) && strcontains(coalesce(condition.operator, "-"), "ADDRESS_LIST") ? local.address_list_arns[value] : value]
             kind     = strcontains(coalesce(condition.operator, "-"), "ADDRESS_LIST") ? "list" : startswith(upper(condition.property), "X-") ? "header" : lookup(local.properties, condition.property, "unknown")
             operator = coalesce(condition.operator, condition.property == "SOURCE_IP" ? "CIDR_MATCHES" : "EQUALS")
           }
@@ -128,11 +137,11 @@ locals {
   wrong_conditions = flatten([
     for rule in local.rules : [
       for part, checks in rule.checks : [
-        for check in checks : "${rule.name}: ${check.property} ${check.operator} ${jsonencode(check.values)}" if !try(
+        for check in checks : "${rule.name}: ${check.property} ${check.operator} ${jsonencode(check.given)}" if !try(
           contains(local.operators[check.kind], check.operator) &&
-          length(check.values) >= 1 && length(check.values) <= (contains(["boolean", "number"], check.kind) ? 1 : 10) &&
-          alltrue([for value in check.values : can(regex(local.value_patterns[check.kind], value)) && length(value) <= 4096]) &&
-          (check.kind != "ip" || alltrue([for value in check.values : cidrsubnet(value, 0, 0) == value])) &&
+          length(check.given) >= 1 && length(check.given) <= (contains(["boolean", "number", "list"], check.kind) ? 1 : 10) &&
+          alltrue([for value in check.given : (can(regex(local.value_patterns[check.kind], value)) || check.kind == "list" && contains(keys(var.address_lists), value)) && length(value) <= 4096]) &&
+          (check.kind != "ip" || alltrue([for value in check.given : cidrsubnet(value, 0, 0) == value])) &&
           (check.kind != "header" || can(regex("^[Xx]-[A-Za-z0-9-]+$", check.property)) && length(check.property) <= 256) &&
           (check.kind != "list" || contains(["RECIPIENT", "MAIL_FROM", "SENDER", "FROM", "TO", "CC"], check.property)),
         false)

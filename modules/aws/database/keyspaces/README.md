@@ -44,7 +44,7 @@ of the last 35 days, and that you pay for each request.
 | --- | --- | --- | --- | --- |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-Tables, keys and `ttl` are the same in every environment. In dev set `tables[*].point_in_time_recovery = false`. `replica_regions` only in prod.
+Tables, keys and `ttl` are the same in every environment. Leave `tables[*].point_in_time_recovery` on in every environment, also in dev: AWS always keeps 35 days, and there is no shorter time. `replica_regions` only in prod.
 
 ## Architecture & Managed Resources
 
@@ -54,6 +54,7 @@ flowchart LR
   keyspace["aws_keyspaces_keyspace.this[0]"] --> table["aws_keyspaces_table.this[name]"]
   other[Another call of this module] -->|id to keyspace_name, create_keyspace = false| table
   table -->|capacity| scaling["aws_appautoscaling_target and policy.this[name/read, name/write]"]
+  keyspace --> types["aws_cloudcontrolapi_resource.type and outer_type[name]"] -->|columns| table
   keyspace -->|replica_regions| copy[Copy in another Region]
   table -->|metrics| alarms["observability/cloudwatch/alarm"] --> sns[Your SNS topic]
   table -->|CloudTrail events| rule["aws_cloudwatch_event_rule.alert[label]"] --> sns
@@ -63,6 +64,7 @@ flowchart LR
 | Resource | Created | Controlled by |
 | --- | --- | --- |
 | `aws_keyspaces_keyspace.this[0]` | Not with `create_keyspace = false` | `application`, `environment`, `name`, `keyspace_name`, `replica_regions` |
+| `aws_cloudcontrolapi_resource.type["<type>"]`, `aws_cloudcontrolapi_resource.outer_type["<type>"]` | One for each entry. `outer_type` are those that use another one | `types` |
 | `aws_keyspaces_table.this["<table>"]` | One for each entry | `tables`, `encryption`, `kms_key_arn` |
 | `aws_appautoscaling_target.this["<table>/read"]`, `/write`, and `aws_appautoscaling_policy.this` | For tables with `capacity` | `tables[*].capacity` |
 | `aws_appautoscaling_scheduled_action.this["<table>/<read or write>/<label>"]` | One for each schedule | `tables[*].capacity.read.schedules`, `write.schedules` |
@@ -86,6 +88,7 @@ flowchart LR
 | Rows that delete themselves after some time | `ttl = { default_seconds = 86400 }`. With `ttl = {}` only rows with their own time |
 | The app decides which write is the last | `client_side_timestamps = true` |
 | A value once for all rows of a partition | `static_columns` |
+| Several values in one column, such as an address | `types`, see [Types of your own](#types-of-your-own) |
 | Steady traffic that you know | `capacity`, see [Capacity](#capacity) |
 | Tables of another team in the same keyspace | A second call with `create_keyspace = false` and `keyspace_name = module.<first>.id` |
 | The same data near users in other Regions | `replica_regions`, see [Copies in other Regions](#copies-in-other-regions) |
@@ -107,12 +110,50 @@ flowchart LR
 - **Types:** `ascii`, `bigint`, `blob`, `boolean`, `counter`, `date`, `decimal`, `double`, `float`, `inet`, `int`, `smallint`, `text`,
   `time`, `timestamp`, `timeuuid`, `tinyint`, `uuid`, `varint`, and `list<type>`, `set<type>` and `map<type, type>`
   of them. Use `text` for `varchar`, it is the same.
-- The provider takes no `frozen<...>` with something inside and no deeper types. `tuple` is left out: nobody knows yet in which form AWS
+- A name of `types`, also as `frozen<name>`, see [Types of your own](#types-of-your-own).
+- The provider takes no deeper types, such as `list<frozen<address>>` or `frozen<list<text>>`. `tuple` is left out: nobody knows yet in which form AWS
   returns it, and another form would look like a change.
-- Key columns cannot be `counter`, `list`, `set` or `map`. A table with a `counter` has only counters next to the key.
+- Key columns cannot be `counter`, `list`, `set`, `map` or a type of your own. A table with a `counter` has only counters next to the key.
 - **A new column needs two steps:** write it here and plan. The plan stops and shows an AWS CLI command. Run it, then apply. Why: the provider
   cannot tell a new column from a renamed one, and after a rename it deletes the table in the next run.
 - A column that somebody adds with CQL stops the plan until it is here too.
+
+### Types of your own
+
+A [user-defined type](https://docs.aws.amazon.com/keyspaces/latest/devguide/udts.html) groups fields, so that one column can hold for example a whole address:
+
+```hcl
+types = {
+  address   = { street = "text", city = "text" }
+  addresses = { list = "list<frozen<address>>" }
+}
+
+tables = {
+  customers = {
+    columns       = { id = "uuid", home = "address", others = "frozen<addresses>" }
+    partition_key = ["id"]
+  }
+}
+```
+
+| Where | What works | What does not |
+| --- | --- | --- |
+| A column of `tables` | `address` and `frozen<address>`, if the name has no `_` | `list<frozen<address>>`, and names with `_`. The provider refuses them. **Put the list into a type**, as `addresses` above |
+| A field of `types` | All types of a column but `counter`, `frozen<address>`, and collections of them. A collection in a collection must be `frozen` | A type in a type in a type. AWS allows 8 levels, the module one: add deeper ones with `CREATE TYPE` in CQL |
+
+- `address` lets an app change one field. `frozen<address>` is always written as a whole.
+- **AWS cannot change a type.** Other fields delete the type and make it again. AWS refuses to delete a type that a table or another type uses, so the apply fails and no data is lost. Add a type with a new name for new columns.
+- **Recovery:** a table can be restored [only with the same type](https://docs.aws.amazon.com/keyspaces/latest/devguide/PointInTimeRecovery_HowItWorks.html#howitworks_backup_udt). A type that was deleted and made again counts as another one, also with the same fields: restore the table into another keyspace then.
+- A new type for a table that exists: apply `types` first, then add the column. The plan stops for each new column, and would not make the type.
+- If a type that used no other one now uses one, the first apply can say that it exists already. Apply again.
+- Types and the tables that use them belong into the same call. Types are free, and they are copied with `replica_regions`.
+- There are [quotas](https://docs.aws.amazon.com/keyspaces/latest/devguide/quotas.html#quotas-udts): 256 types in a Region, 50 for a table, and 100 tables for a type.
+
+The provider has no resource for types, so the module makes them through Cloud Control (`AWS::Cassandra::Type`). Who applies needs `cassandra:Create`, `cassandra:Drop` and `cassandra:Select` on the keyspace and on `system*`, with
+`replica_regions` also `cassandra:CreateMultiRegionResource`, `cassandra:DropMultiRegionResource` and `cassandra:SelectMultiRegionResource`, and for Cloud Control `cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus` and
+`DescribeType`. Types have no ARN and no tags, so a right always counts for the whole keyspace.
+
+Not confirmed without AWS: that AWS returns the type of a column as it was given, such as `frozen<address>`. If it does not, the plan stops and shows the other form. The sandbox test looks at it.
 
 ### Changes that delete data
 
@@ -270,6 +311,7 @@ Every argument of the resources in `hashicorp/aws` v6.75.0, and the input that s
 
 | Left out | Reason |
 | --- | --- |
+| `role_arn`, `schema` and `type_version_id` of a type | It is made with the rights of the person who applies, and the provider reads the current version of the type |
 | `comment` of a table | **Every change of the text would delete the table.** Use `tags` |
 | `timeouts` of a table | 10 and 30 minutes are the default |
 | `disable_scale_in` | Units that AWS added would stay and cost money. A schedule with a higher `min` keeps them for a time |
@@ -287,8 +329,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | --- | --- | --- |
 | Change data capture (CDC) streams | `aws keyspaces update-table --cdc-specification` | A plan does not show it. A replaced table loses it |
 | Warm throughput (pre-warming) | `aws keyspaces update-table --warm-throughput-specification` | Before a big import or event. It costs once |
-| User-defined types | `CREATE TYPE` in CQL, and also the table that uses it | Such a table cannot be in `tables` |
-| `frozen<...>` with collections, tuples | `CREATE TABLE` in CQL | Such a table cannot be in `tables` |
+| Columns with `frozen<...>` around a collection, `list`, `set` or `map` of your own type, and tuples | `CREATE TABLE` in CQL | Such a table cannot be in `tables`. For the first two put the collection into a type of `types` |
 | Provisioned capacity of copied tables, also for each Region | `aws keyspaces create-table` with `--replica-specifications` and `--auto-scaling-specification` | Stay without `capacity` |
 | Add a Region | `aws keyspaces update-keyspace` | See [Copies in other Regions](#copies-in-other-regions) |
 | Change the capacity mode while AWS scales | `aws keyspaces update-table` | See [Capacity](#capacity) |
@@ -360,8 +401,8 @@ Off by default. Each entry sends its events to one SNS topic. `enabled = false` 
 - **You need a CloudTrail trail in this Region.** Without it nothing arrives.
 - The topic must allow `events.amazonaws.com`, and so must its key. The complete example shows both.
 - A change that somebody makes in another Region of a copied keyspace is an event there, not here.
-- AWS shows examples of these events only for CQL. Calls of the AWS CLI and Terraform have the same names,
-  but that their request fields are the same is not confirmed.
+- Calls of the AWS CLI and Terraform arrive [under the CQL name](https://docs.aws.amazon.com/keyspaces/latest/devguide/logging-using-cloudtrail.html): `UpdateTable` is `AlterTable`. The API also calls its fields
+  [`keyspaceName` and `tableName`](https://docs.aws.amazon.com/keyspaces/latest/APIReference/API_UpdateTable.html), as the events do.
 
 ## Requirements & Providers
 
@@ -377,7 +418,7 @@ the AWS lists of retired services, and no argument in use was deprecated in the 
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-1. `orders` uses your key and has three tables: `orders` with every field of the schema, `stock` with fixed limits for its capacity, and
+1. `orders` uses your key and has three tables: `orders` with every field of the schema and two types of its own, `stock` with fixed limits for its capacity, and
    `carts`, which forgets each cart after 7 days. It has alarms and two alerts.
 2. `reports` adds a table to the same keyspace, from its own call.
 3. `sessions` has a copy in Ireland, so it uses the key of AWS.
@@ -399,6 +440,7 @@ account must exist before the first apply. All IDs are placeholders.
 | `replica_regions` | Other Regions with a copy, at most 5. Needs `aws_key` and no `capacity`. See [Copies in other Regions](#copies-in-other-regions) | `set(string)` | `[]` | No |
 | `encryption` | `customer_key` or `aws_key` | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your symmetric key in the same account and Region. Needed with `customer_key`, not allowed with `aws_key` | `string` | `null` | No |
+| `types` | Type name to its fields, `{ <field> = "<type>" }`, see [Types of your own](#types-of-your-own) | `map(map(string))` | `{}` | No |
 | `tables` | Table name to its fields, see [Tables](#tables). **A removed table is deleted**, see [the list](#changes-that-delete-data) | `map(object({...}))` | `{}` | No |
 | `alarms` | `{ create = false, sns_topic_arn, disabled = [], thresholds = {} }`, see [Alarms](#alarms) | `object({...})` | `{}` | No |
 | `alerts` | Label to `{ sns_topic_arn, events, enabled = true }`, see [Alerts](#alerts). `events` is all four by default | `map(object({...}))` | `{}` | No |
@@ -449,7 +491,7 @@ second. The quotas for keyspaces, tables and units can be raised. 200 Metrics In
 
 ### Sandbox test
 
-`tests/sandbox` creates a keyspace with the key of AWS, one with a KMS key, scaling with waiting times and a schedule, alarms, alerts and a role, changes it in place, adds
+`tests/sandbox` creates a keyspace with the key of AWS, one with types of its own, one with a KMS key, scaling with waiting times and a schedule, alarms, alerts and a role, changes it in place, adds
 a table from a second call, and makes a copy in another Region. After each part a second plan must show that no table is replaced. How to
 run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 

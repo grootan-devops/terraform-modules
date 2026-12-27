@@ -123,8 +123,17 @@ module "guardduty" {
     }
   }
 
-  threat_lists = {
+  threat_ip_lists = {
     partner = { location = "s3://shop-prod-lists/bad-addresses.txt" }
+  }
+
+  trusted_entity_lists = {
+    offices = { location = "s3://shop-prod-lists/trusted-2026-12.txt", bucket_owner = "111122223333" }
+  }
+
+  threat_entity_lists = {
+    phishing = { location = "s3://shop-prod-lists/phishing.csv", format = "OTX_CSV" }
+    old-feed = { location = "s3://shop-prod-lists/old-feed.txt", enabled = false }
   }
 
   trusted_ip_lists = {

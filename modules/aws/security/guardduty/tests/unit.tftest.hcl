@@ -49,7 +49,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_guardduty_filter.this) + length(aws_guardduty_ipset.this) + length(aws_guardduty_threatintelset.this) + length(aws_guardduty_malware_protection_plan.this) + length(module.scan_role) + length(aws_guardduty_publishing_destination.this) + length(aws_guardduty_organization_configuration.this) + length(aws_guardduty_organization_configuration_feature.this) + length(aws_guardduty_organization_admin_account.this) + length(aws_guardduty_member.this) + length(aws_guardduty_invite_accepter.this) + length(aws_cloudwatch_event_rule.alert) == 0
+    condition     = length(aws_guardduty_filter.this) + length(aws_guardduty_ipset.this) + length(aws_guardduty_threatintelset.this) + length(aws_cloudcontrolapi_resource.entity_list) + length(terraform_data.entity_list) + length(aws_guardduty_malware_protection_plan.this) + length(module.scan_role) + length(aws_guardduty_publishing_destination.this) + length(aws_guardduty_organization_configuration.this) + length(aws_guardduty_organization_configuration_feature.this) + length(aws_guardduty_organization_admin_account.this) + length(aws_guardduty_member.this) + length(aws_guardduty_invite_accepter.this) + length(aws_cloudwatch_event_rule.alert) == 0
     error_message = "Everything else is off."
   }
 }
@@ -73,7 +73,7 @@ run "every_feature" {
     findings_export            = { bucket_name = "findings", kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e", prefix = "gd" }
     filters                    = { quiet = { archive = true, criteria = { type = { equals = ["a"] }, severity = { less_than = "4" } } }, seen = { position = 5, criteria = { type = { matches = ["b*"] } } } }
     trusted_ip_lists           = { office = { location = "s3://lists/office.txt" } }
-    threat_lists               = { bad = { location = "s3://lists/bad.txt", enabled = false } }
+    threat_ip_lists            = { bad = { location = "s3://lists/bad.txt", enabled = false } }
     malware_scans              = { uploads = { bucket_name = "uploads", prefixes = ["in/"], kms_key_arn = "arn:aws:kms:eu-west-1:111122223333:key/0d4b3c7e-8f1a-4b2c-9d3e-5f6a7b8c9d0e" }, plain = { bucket_name = "plain", tag_files = false, role = { arn = "arn:aws:iam::111122223333:role/scan" } } }
     delegated_admin_account_id = "444455556666"
     organization               = { auto_enable = "NEW", features = { s3_events = true, runtime_monitoring = true, runtime_agents = ["ecs"] } }
@@ -326,24 +326,24 @@ run "trusted_ip_lists_two_fails" {
   expect_failures = [var.trusted_ip_lists]
 }
 
-run "threat_lists_fails" {
+run "threat_ip_lists_fails" {
   command = plan
 
   variables {
-    threat_lists = { a = { location = "s3://a/a", format = "PDF" } }
+    threat_ip_lists = { a = { location = "s3://a/a", format = "PDF" } }
   }
 
-  expect_failures = [var.threat_lists]
+  expect_failures = [var.threat_ip_lists]
 }
 
-run "threat_lists_many_fails" {
+run "threat_ip_lists_many_fails" {
   command = plan
 
   variables {
-    threat_lists = { for index in range(7) : "a${index}" => { location = "s3://a/a" } }
+    threat_ip_lists = { for index in range(7) : "a${index}" => { location = "s3://a/a" } }
   }
 
-  expect_failures = [var.threat_lists]
+  expect_failures = [var.threat_ip_lists]
 }
 
 run "malware_scans_fails" {
@@ -447,4 +447,235 @@ run "alert_with_one_event" {
     condition     = !can(jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["$or"]) && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern).source[0] == "aws.guardduty" && jsondecode(aws_cloudwatch_event_rule.alert["one"].event_pattern)["detail-type"][0] == "GuardDuty Finding"
     error_message = "EventBridge ignores $or with one entry, so one event stands alone."
   }
+}
+
+run "entity_lists" {
+  command   = apply
+  state_key = "all"
+
+  variables {
+    tags                 = { Team = "security" }
+    trusted_entity_lists = { offices = { location = "s3://shop-lists/offices.txt", bucket_owner = "444455556666" } }
+    threat_entity_lists  = { offices = { location = "s3://shop-lists/bad.csv", format = "OTX_CSV", enabled = false } }
+  }
+
+  assert {
+    condition = aws_cloudcontrolapi_resource.entity_list["trusted/offices"].type_name == "AWS::GuardDuty::TrustedEntitySet" && jsondecode(aws_cloudcontrolapi_resource.entity_list["trusted/offices"].desired_state) == {
+      DetectorId          = "0123456789abcdef0123456789abcdef"
+      Name                = "shop-dev-main-offices"
+      Format              = "TXT"
+      Location            = "s3://shop-lists/offices.txt"
+      Activate            = true
+      ExpectedBucketOwner = "444455556666"
+      Tags = [
+        { Key = "Application", Value = "shop" },
+        { Key = "Environment", Value = "dev" },
+        { Key = "ManagedBy", Value = "Terraform" },
+        { Key = "Name", Value = "shop-dev-main-offices" },
+        { Key = "Team", Value = "security" },
+      ]
+    }
+    error_message = "Every field of a trusted list must reach AWS."
+  }
+
+  assert {
+    condition     = aws_cloudcontrolapi_resource.entity_list["threat/offices"].type_name == "AWS::GuardDuty::ThreatEntitySet" && jsondecode(aws_cloudcontrolapi_resource.entity_list["threat/offices"].desired_state).Format == "OTX_CSV" && jsondecode(aws_cloudcontrolapi_resource.entity_list["threat/offices"].desired_state).Activate == false && !can(jsondecode(aws_cloudcontrolapi_resource.entity_list["threat/offices"].desired_state).ExpectedBucketOwner)
+    error_message = "A paused threat list with the same name must be a list of its own, and AWS checks the owner by itself."
+  }
+
+  assert {
+    condition     = output.id == run.defaults.id
+    error_message = "The detector must stay."
+  }
+}
+
+run "entity_list_with_a_new_file" {
+  command   = apply
+  state_key = "all"
+
+  variables {
+    tags                 = { Team = "security" }
+    trusted_entity_lists = { offices = { location = "s3://shop-lists/offices-2.txt", bucket_owner = "444455556666" } }
+    threat_entity_lists  = { offices = { location = "s3://shop-lists/bad.csv", format = "OTX_CSV", enabled = false } }
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.entity_list["trusted/offices"].desired_state).Location == "s3://shop-lists/offices-2.txt" && terraform_data.entity_list["trusted/offices"].output.location == "s3://shop-lists/offices-2.txt" && output.id == run.defaults.id
+    error_message = "A new file must reach the list and what makes it again."
+  }
+}
+
+run "entity_lists_off" {
+  command   = apply
+  state_key = "all"
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.entity_list) == 0 && output.id == run.defaults.id
+    error_message = "The lists must go and the detector must stay."
+  }
+}
+
+run "entity_lists_limits" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { a = { location = "s3://abc/${join("", [for index in range(291) : "a"])}" } }
+    threat_entity_lists  = { for index in range(6) : "list_${index}" => { location = "s3://shop-lists/${index}.txt" } }
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.entity_list) == 7
+    error_message = "One trusted and six threat lists with a location of 300 characters must work."
+  }
+}
+
+run "trusted_entity_lists_key_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { "a b" = { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "trusted_entity_lists_length_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { (join("", [for index in range(290) : "a"])) = { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "trusted_entity_lists_location_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { a = { location = "https://example.com/a.txt" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "trusted_entity_lists_long_location_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { a = { location = "s3://abc/${join("", [for index in range(292) : "a"])}" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "trusted_entity_lists_format_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { a = { location = "s3://shop-lists/a.txt", format = "PDF" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "trusted_entity_lists_bucket_owner_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { a = { location = "s3://shop-lists/a.txt", bucket_owner = "1" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "trusted_entity_lists_many_fails" {
+  command = plan
+
+  variables {
+    trusted_entity_lists = { for index in range(2) : "a${index}" => { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.trusted_entity_lists]
+}
+
+run "threat_entity_lists_key_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { "a b" = { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "threat_entity_lists_length_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { (join("", [for index in range(290) : "a"])) = { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "threat_entity_lists_location_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { a = { location = "https://example.com/a.txt" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "threat_entity_lists_long_location_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { a = { location = "s3://abc/${join("", [for index in range(292) : "a"])}" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "threat_entity_lists_format_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { a = { location = "s3://shop-lists/a.txt", format = "PDF" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "threat_entity_lists_bucket_owner_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { a = { location = "s3://shop-lists/a.txt", bucket_owner = "1" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "threat_entity_lists_many_fails" {
+  command = plan
+
+  variables {
+    threat_entity_lists = { for index in range(7) : "a${index}" => { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.threat_entity_lists]
+}
+
+run "entity_lists_without_detector_fails" {
+  command = plan
+
+  variables {
+    create_detector     = false
+    threat_entity_lists = { a = { location = "s3://shop-lists/a.txt" } }
+  }
+
+  expect_failures = [var.existing_detector_id]
 }

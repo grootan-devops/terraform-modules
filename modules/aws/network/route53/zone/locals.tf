@@ -40,6 +40,19 @@ locals {
   duplicate_records = [for set, keys in local.records_by_set : set if length(keys) > 1]
   mixed_routing     = [for name, policies in local.routing_by_name : name if length(distinct(policies)) > 1]
 
+  mixed_protection = [for name, choices in { for key, record in local.records : "${record.fqdn} ${record.type}" => record.protected... } : name if length(distinct(choices)) > 1]
+
+  protections = {
+    for name, records in { for key, record in local.records : "${record.fqdn} ${record.type}" => record... if record.protected } : name => {
+      name    = records[0].fqdn
+      type    = records[0].type
+      comment = records[0].description
+    }
+  }
+
+  private_checks          = { for key, check in var.health_checks : key => check.endpoint if check.endpoint == null ? false : check.endpoint.private != null }
+  health_check_source_ids = { for label, source in aws_cloudcontrolapi_resource.health_check_source : label => element(split("/", source.id), -1) }
+
   cidr_locations = merge([
     for collection_key, collection in var.cidr_collections : {
       for location, cidr_blocks in collection.locations : "${collection_key}/${location}" => {
@@ -53,6 +66,7 @@ locals {
   health_check_ids = merge(
     { for key, check in aws_route53_health_check.this : key => check.id },
     { for key, check in aws_route53_health_check.calculated : key => check.id },
+    { for key, check in aws_cloudcontrolapi_resource.private_health_check : key => check.id },
   )
 
   alarm_keys = concat(
@@ -60,6 +74,8 @@ locals {
     var.dnssec.create ? ["dnssec_internal_failure", "dnssec_key_needs_action"] : [],
     var.type == "public" ? ["dns_queries"] : [],
   )
+
+  private_alarm_keys = [for key in keys(local.private_checks) : "${key}_unhealthy"]
 
   alarm_metrics = merge(
     {

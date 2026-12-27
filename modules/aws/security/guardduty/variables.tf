@@ -71,7 +71,7 @@ variable "existing_detector_id" {
   }
 
   validation {
-    condition     = var.create_detector || var.existing_detector_id != null || var.findings_export == null && length(var.filters) + length(var.trusted_ip_lists) + length(var.threat_lists) + length(var.members) == 0 && var.organization == null && var.accept_invitation_from == null
+    condition     = var.create_detector || var.existing_detector_id != null || var.findings_export == null && length(var.filters) + length(var.trusted_ip_lists) + length(var.threat_ip_lists) + length(var.trusted_entity_lists) + length(var.threat_entity_lists) + length(var.members) == 0 && var.organization == null && var.accept_invitation_from == null
     error_message = "Without a detector only malware_scans, delegated_admin_account_id and alerts work. Set existing_detector_id."
   }
 }
@@ -159,8 +159,82 @@ variable "filters" {
   }
 }
 
+variable "trusted_entity_lists" {
+  description = "IPv4 addresses, ranges and domain names that never make a finding, by a name: location of the file in S3, format, and bucket_owner, the account of the bucket (this account without it). AWS allows one list with 1,000 entries. Any change makes the list again. Only in the administrator account."
+  type = map(object({
+    location     = string
+    format       = optional(string, "TXT")
+    enabled      = optional(bool, true)
+    bucket_owner = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.trusted_entity_lists : key if !can(regex("^[A-Za-z0-9_-]+$", key)) || length("${var.application}-${var.environment}-${var.name}-${key}") > 300]) == 0
+    error_message = "trusted_entity_lists keys must have only letters, digits, _ and -, and <application>-<environment>-<name>-<key> at most 300 characters. Invalid keys: ${join(", ", [for key, value in var.trusted_entity_lists : key if !can(regex("^[A-Za-z0-9_-]+$", key)) || length("${var.application}-${var.environment}-${var.name}-${key}") > 300])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.trusted_entity_lists : key if !can(regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/.+$", value.location)) || try(length(value.location) > 300, true)]) == 0
+    error_message = "trusted_entity_lists[*].location must be s3://<bucket>/<file> with at most 300 characters. Invalid keys: ${join(", ", [for key, value in var.trusted_entity_lists : key if !can(regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/.+$", value.location)) || try(length(value.location) > 300, true)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.trusted_entity_lists : key if !try(contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format), false)]) == 0
+    error_message = "trusted_entity_lists[*].format must be TXT, STIX, OTX_CSV, ALIEN_VAULT, PROOF_POINT or FIRE_EYE. Invalid keys: ${join(", ", [for key, value in var.trusted_entity_lists : key if !try(contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.trusted_entity_lists : key if !(value.bucket_owner == null ? true : can(regex("^[0-9]{12}$", value.bucket_owner)))]) == 0
+    error_message = "trusted_entity_lists[*].bucket_owner must be an account ID with 12 digits. Invalid keys: ${join(", ", [for key, value in var.trusted_entity_lists : key if !(value.bucket_owner == null ? true : can(regex("^[0-9]{12}$", value.bucket_owner)))])}."
+  }
+
+  validation {
+    condition     = length(var.trusted_entity_lists) <= 1
+    error_message = "AWS allows one trusted entity list for each account and Region. Got ${length(var.trusted_entity_lists)}."
+  }
+}
+
+variable "threat_entity_lists" {
+  description = "IPv4 addresses, ranges, domain names and SHA-256 hashes of files that always make a finding, by a name. Fields as in trusted_entity_lists. AWS allows 6 lists with 1,000 entries each. Any change makes the list again. Only in the administrator account."
+  type = map(object({
+    location     = string
+    format       = optional(string, "TXT")
+    enabled      = optional(bool, true)
+    bucket_owner = optional(string, null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, value in var.threat_entity_lists : key if !can(regex("^[A-Za-z0-9_-]+$", key)) || length("${var.application}-${var.environment}-${var.name}-${key}") > 300]) == 0
+    error_message = "threat_entity_lists keys must have only letters, digits, _ and -, and <application>-<environment>-<name>-<key> at most 300 characters. Invalid keys: ${join(", ", [for key, value in var.threat_entity_lists : key if !can(regex("^[A-Za-z0-9_-]+$", key)) || length("${var.application}-${var.environment}-${var.name}-${key}") > 300])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.threat_entity_lists : key if !can(regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/.+$", value.location)) || try(length(value.location) > 300, true)]) == 0
+    error_message = "threat_entity_lists[*].location must be s3://<bucket>/<file> with at most 300 characters. Invalid keys: ${join(", ", [for key, value in var.threat_entity_lists : key if !can(regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/.+$", value.location)) || try(length(value.location) > 300, true)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.threat_entity_lists : key if !try(contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format), false)]) == 0
+    error_message = "threat_entity_lists[*].format must be TXT, STIX, OTX_CSV, ALIEN_VAULT, PROOF_POINT or FIRE_EYE. Invalid keys: ${join(", ", [for key, value in var.threat_entity_lists : key if !try(contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.threat_entity_lists : key if !(value.bucket_owner == null ? true : can(regex("^[0-9]{12}$", value.bucket_owner)))]) == 0
+    error_message = "threat_entity_lists[*].bucket_owner must be an account ID with 12 digits. Invalid keys: ${join(", ", [for key, value in var.threat_entity_lists : key if !(value.bucket_owner == null ? true : can(regex("^[0-9]{12}$", value.bucket_owner)))])}."
+  }
+
+  validation {
+    condition     = length(var.threat_entity_lists) <= 6
+    error_message = "AWS allows 6 threat entity lists for each account and Region. Got ${length(var.threat_entity_lists)}."
+  }
+}
+
 variable "trusted_ip_lists" {
-  description = "Your own IP addresses that never make a finding, by a name: location of the file in S3, and format. AWS allows one. Only in the administrator account."
+  description = "More than 1,000 of your own IP addresses that never make a finding, by a name: location of the file in S3, and format. AWS allows one list with 2,000 entries. For fewer use trusted_entity_lists. Only in the administrator account."
   type = map(object({
     location = string
     format   = optional(string, "TXT")
@@ -180,8 +254,8 @@ variable "trusted_ip_lists" {
   }
 }
 
-variable "threat_lists" {
-  description = "IP addresses that always make a finding, by a name, at most 6. Only in the administrator account."
+variable "threat_ip_lists" {
+  description = "More than 1,000 IP addresses that always make a finding, by a name, at most 6 lists with 250,000 entries each. For fewer use threat_entity_lists. Only in the administrator account."
   type = map(object({
     location = string
     format   = optional(string, "TXT")
@@ -191,13 +265,13 @@ variable "threat_lists" {
   nullable = false
 
   validation {
-    condition     = length([for key, value in var.threat_lists : key if !can(regex("^(s3://|https://s3)", value.location)) || !contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format)]) == 0
-    error_message = "threat_lists[*].location must be a file in S3, such as s3://bucket/list.txt, and format TXT, STIX, OTX_CSV, ALIEN_VAULT, PROOF_POINT or FIRE_EYE. Invalid keys: ${join(", ", [for key, value in var.threat_lists : key if !can(regex("^(s3://|https://s3)", value.location)) || !contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format)])}."
+    condition     = length([for key, value in var.threat_ip_lists : key if !can(regex("^(s3://|https://s3)", value.location)) || !contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format)]) == 0
+    error_message = "threat_ip_lists[*].location must be a file in S3, such as s3://bucket/list.txt, and format TXT, STIX, OTX_CSV, ALIEN_VAULT, PROOF_POINT or FIRE_EYE. Invalid keys: ${join(", ", [for key, value in var.threat_ip_lists : key if !can(regex("^(s3://|https://s3)", value.location)) || !contains(["TXT", "STIX", "OTX_CSV", "ALIEN_VAULT", "PROOF_POINT", "FIRE_EYE"], value.format)])}."
   }
 
   validation {
-    condition     = length(var.threat_lists) <= 6
-    error_message = "AWS allows 6 threat lists for each account and Region."
+    condition     = length(var.threat_ip_lists) <= 6
+    error_message = "AWS allows 6 threat IP lists for each account and Region."
   }
 }
 

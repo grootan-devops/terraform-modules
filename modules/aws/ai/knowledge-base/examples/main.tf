@@ -302,3 +302,39 @@ module "rules" {
   role         = { arn = "arn:aws:iam::${local.account_id}:role/shop-prod-knowledge" }
   data_sources = { rules = { s3 = { bucket_arn = module.documents.arn, kms_key_arn = module.kms.arn, prefixes = ["rules/"] } } }
 }
+
+module "support_vectors" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/analytics/opensearch/serverless?ref=<version>"
+
+  application         = "shop"
+  environment         = "prod"
+  name                = "support"
+  type                = "vector"
+  kms_key_arn         = module.kms.arn
+  network             = { bedrock = true }
+  writer_arns         = { knowledge = module.support.role_arn }
+  terraform_role_arns = { pipeline = "arn:aws:iam::${local.account_id}:role/deploy" }
+
+  indexes = {
+    support = { vectors = { embedding = { dimensions = 1024 } }, fields = { product = "keyword" }, for_bedrock = true }
+  }
+}
+
+module "support" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/ai/knowledge-base?ref=<version>"
+
+  application  = "shop"
+  environment  = "prod"
+  name         = "support"
+  type         = "vector"
+  kms_key_arn  = module.kms.arn
+  embedding    = { model_arn = "${local.models}/amazon.titan-embed-text-v2:0", dimensions = 1024 }
+  data_sources = { answers = { s3 = { bucket_arn = module.documents.arn, kms_key_arn = module.kms.arn, prefixes = ["support/"] } } }
+
+  store = {
+    opensearch_serverless = {
+      collection_arn = module.support_vectors.arn
+      index_name     = module.support_vectors.index_names["support"]
+    }
+  }
+}

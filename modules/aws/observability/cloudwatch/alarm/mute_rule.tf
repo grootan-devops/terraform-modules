@@ -21,7 +21,9 @@ resource "aws_cloudwatch_alarm_mute_rule" "this" {
   mute_targets {
     alarm_names = sort([
       for key in each.value.alarm_keys :
-      contains(keys(var.composite_alarms), key) ? aws_cloudwatch_composite_alarm.this[key].alarm_name : aws_cloudwatch_metric_alarm.this[key].alarm_name
+      contains(keys(var.composite_alarms), key) ? aws_cloudwatch_composite_alarm.this[key].alarm_name : contains(keys(var.log_alarms), key) ? local.log_alarm_names[key] : aws_cloudwatch_metric_alarm.this[key].alarm_name
     ])
   }
+
+  depends_on = [aws_cloudcontrolapi_resource.log_alarm]
 }

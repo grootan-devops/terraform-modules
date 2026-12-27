@@ -751,8 +751,122 @@ variable "log_retention_in_days" {
   }
 }
 
+variable "zero_etl" {
+  description = "Zero-ETL: AWS copies tables of DynamoDB and objects of other systems, such as Salesforce, into the lake and keeps the copy up to date. By a label for each target: database, a label of databases with location, or table_bucket = { arn } of storage/s3/table. sources, by label: dynamodb_table = { arn }, or connection, a label of connections or the name of a connection that exists. every_minutes: 15 to 8640, default of AWS 15 for DynamoDB and 60 for a connection. Only for a connection: data_filter, which objects, and once = true for one copy without updates. network_connection is a label of connections with network, for a bucket that only a VPC reaches. kms_key_arns are other keys of the target. role = { arn } uses your own role; managed_policy_arns and permissions_boundary_arn are for the role of the module. The policy of the catalog must allow it, see the README. PAID by the copied data. Most changes make the integration again, which copies everything again."
+  type = map(object({
+    database                 = optional(string, null)
+    table_bucket             = optional(object({ arn = string }), null)
+    network_connection       = optional(string, null)
+    kms_key_arns             = optional(list(string), [])
+    role                     = optional(object({ arn = string }), null)
+    managed_policy_arns      = optional(list(string), [])
+    permissions_boundary_arn = optional(string, null)
+    sources = map(object({
+      dynamodb_table = optional(object({ arn = string }), null)
+      connection     = optional(string, null)
+      description    = optional(string, null)
+      data_filter    = optional(string, null)
+      every_minutes  = optional(number, null)
+      once           = optional(bool, false)
+    }))
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(can(regex("^[a-z][a-z0-9-]{0,19}$", label)) && length(item.sources) > 0 && alltrue([for name in keys(item.sources) : can(regex("^[a-z][a-z0-9-]{0,19}$", name))]), false)]) == 0
+    error_message = "zero_etl needs sources, and labels of targets and sources start with a lowercase letter and have at most 20 lowercase letters, digits and -. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(can(regex("^[a-z][a-z0-9-]{0,19}$", label)) && length(item.sources) > 0 && alltrue([for name in keys(item.sources) : can(regex("^[a-z][a-z0-9-]{0,19}$", name))]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try((item.database == null) != (item.table_bucket == null), false)]) == 0
+    error_message = "zero_etl needs exactly one of database and table_bucket. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try((item.database == null) != (item.table_bucket == null), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(item.database == null ? true : var.databases[item.database].location != null, false)]) == 0
+    error_message = "zero_etl[*].database must be a label of databases that has a location, because AWS writes the files there. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(item.database == null ? true : var.databases[item.database].location != null, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(item.table_bucket == null ? true : can(regex("^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9-]{3,63}$", item.table_bucket.arn)), false)]) == 0
+    error_message = "zero_etl[*].table_bucket.arn must be the ARN of a table bucket. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(item.table_bucket == null ? true : can(regex("^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9-]{3,63}$", item.table_bucket.arn)), false)])}."
+  }
+
+  validation {
+    condition     = length(distinct([for item in values(var.zero_etl) : item.database if item.database != null])) == length([for item in values(var.zero_etl) : item.database if item.database != null]) && length(distinct([for item in values(var.zero_etl) : item.table_bucket.arn if item.table_bucket != null])) == length([for item in values(var.zero_etl) : item.table_bucket if item.table_bucket != null])
+    error_message = "zero_etl can name each database and table bucket only once, because AWS keeps one role for each target. Put all sources into one entry."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : (source.dynamodb_table == null) != (source.connection == null)]), false)]) == 0
+    error_message = "zero_etl[*].sources need exactly one of dynamodb_table and connection. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : (source.dynamodb_table == null) != (source.connection == null)]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : source.dynamodb_table == null ? true : can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", source.dynamodb_table.arn))]) && alltrue([for source in values(item.sources) : source.connection == null ? true : can(regex("^[A-Za-z0-9_.-]{1,255}$", source.connection))]), false)]) == 0
+    error_message = "zero_etl[*].sources: dynamodb_table.arn must be the ARN of a table, and connection a name with letters, digits, _, . and -. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : source.dynamodb_table == null ? true : can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", source.dynamodb_table.arn))]) && alltrue([for source in values(item.sources) : source.connection == null ? true : can(regex("^[A-Za-z0-9_.-]{1,255}$", source.connection))]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(length(distinct([for source in values(item.sources) : source.dynamodb_table.arn if source.dynamodb_table != null])) == length([for source in values(item.sources) : source.dynamodb_table if source.dynamodb_table != null]), false)]) == 0
+    error_message = "zero_etl[*].sources can name a table only once for a target: AWS refuses a second copy. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(length(distinct([for source in values(item.sources) : source.dynamodb_table.arn if source.dynamodb_table != null])) == length([for source in values(item.sources) : source.dynamodb_table if source.dynamodb_table != null]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : source.every_minutes == null ? true : source.every_minutes >= 15 && source.every_minutes <= 8640 && floor(source.every_minutes) == source.every_minutes]), false)]) == 0
+    error_message = "zero_etl[*].sources[*].every_minutes must be a whole number from 15 to 8640, which is 6 days. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : source.every_minutes == null ? true : source.every_minutes >= 15 && source.every_minutes <= 8640 && floor(source.every_minutes) == source.every_minutes]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : source.connection != null || (source.data_filter == null && !source.once)]) && alltrue([for source in values(item.sources) : !source.once || source.every_minutes == null]), false)]) == 0
+    error_message = "zero_etl[*].sources: data_filter and once work only with connection, and once not with every_minutes. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : source.connection != null || (source.data_filter == null && !source.once)]) && alltrue([for source in values(item.sources) : !source.once || source.every_minutes == null]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : (source.data_filter == null ? true : length(source.data_filter) >= 1 && length(source.data_filter) <= 2048) && (source.description == null ? true : length(source.description) >= 1 && length(source.description) <= 1000)]), false)]) == 0
+    error_message = "zero_etl[*].sources: data_filter has 1 to 2048 characters, and description 1 to 1000. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(alltrue([for source in values(item.sources) : (source.data_filter == null ? true : length(source.data_filter) >= 1 && length(source.data_filter) <= 2048) && (source.description == null ? true : length(source.description) >= 1 && length(source.description) <= 1000)]), false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(item.network_connection == null ? true : var.connections[item.network_connection].network != null, false)]) == 0
+    error_message = "zero_etl[*].network_connection must be a label of connections that has network. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(item.network_connection == null ? true : var.connections[item.network_connection].network != null, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(item.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", item.role.arn)) && length(item.role.arn) <= 128 && length(item.managed_policy_arns) + length(item.kms_key_arns) == 0 && item.permissions_boundary_arn == null, false)]) == 0
+    error_message = "zero_etl[*].role.arn must be the ARN of an IAM role with at most 128 characters, without managed_policy_arns, kms_key_arns and permissions_boundary_arn, which are for the role of the module. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(item.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", item.role.arn)) && length(item.role.arn) <= 128 && length(item.managed_policy_arns) + length(item.kms_key_arns) == 0 && item.permissions_boundary_arn == null, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.zero_etl : label if !try(alltrue([for arn in concat(item.managed_policy_arns, compact([item.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && alltrue([for arn in item.kms_key_arns : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", arn))]), false)]) == 0
+    error_message = "zero_etl[*]: managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies, and kms_key_arns ARNs of keys. Wrong: ${join(", ", [for label, item in var.zero_etl : label if !try(alltrue([for arn in concat(item.managed_policy_arns, compact([item.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))]) && alltrue([for arn in item.kms_key_arns : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", arn))]), false)])}."
+  }
+}
+
+variable "zero_etl_source_role" {
+  description = "The role with which zero_etl reads through connections. The module makes one with rights on these connections and the secrets of connections. For a connection that you made elsewhere, give the right to read its secret with managed_policy_arns. permissions_boundary_arn limits the role. role = { arn } uses your own."
+  type = object({
+    role                     = optional(object({ arn = string }), null)
+    managed_policy_arns      = optional(list(string), [])
+    permissions_boundary_arn = optional(string, null)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.zero_etl_source_role.role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.zero_etl_source_role.role.arn)) && length(var.zero_etl_source_role.role.arn) <= 128 && length(var.zero_etl_source_role.managed_policy_arns) == 0 && var.zero_etl_source_role.permissions_boundary_arn == null
+    error_message = "zero_etl_source_role.role.arn must be the ARN of an IAM role with at most 128 characters, without managed_policy_arns and permissions_boundary_arn, which are for the role of the module."
+  }
+
+  validation {
+    condition     = alltrue([for arn in concat(var.zero_etl_source_role.managed_policy_arns, compact([var.zero_etl_source_role.permissions_boundary_arn])) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "zero_etl_source_role.managed_policy_arns and permissions_boundary_arn must be ARNs of IAM policies."
+  }
+}
+
 variable "alarms" {
-  description = "CloudWatch alarms for each job, off by default: set create = true, which also turns on the paid metrics of the jobs. Keys: <job>_failed (1 failed run), and only with an entry in thresholds <job>_memory (percent of the memory of the executors) and <job>_batch_time (milliseconds for one batch of a streaming job)."
+  description = "CloudWatch alarms for each job and each source of zero_etl, off by default: set create = true, which also turns on the paid metrics of the jobs. Keys: <job>_failed (1 failed run), and only with an entry in thresholds <job>_memory (percent of the memory of the executors) and <job>_batch_time (milliseconds for one batch of a streaming job). Also <target>_<source>_failed for each source of zero_etl (1 failed copy)."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)

@@ -38,6 +38,14 @@ run "lake_formation_with_iam" {
     kms_key_arn    = run.setup_kms.arn
     lake_formation = { admins = [var.sandbox_principal_arn], log_query_roles = true }
     catalog_access = { all = { principal_arns = [var.sandbox_principal_arn], databases = ["sbx_*"] } }
+
+    zero_etl = {
+      copy = {
+        source_arns   = [replace(run.setup_kms.arn, "/:kms:([^:]+):([0-9]+):.*/", ":dynamodb:$1:$2:table/catalog-sbx-none")]
+        databases     = ["sbx_copy"]
+        table_buckets = ["catalog-sbx-none"]
+      }
+    }
   }
 
   assert {

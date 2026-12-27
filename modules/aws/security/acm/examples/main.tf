@@ -155,3 +155,32 @@ module "internal_certificate" {
     renew_days_before = 60
   }
 }
+
+module "acme" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/acm?ref=<version>"
+
+  application              = "shop"
+  environment              = "prod"
+  name                     = "acme"
+  permissions_boundary_arn = "arn:aws:iam::111122223333:policy/boundary"
+
+  acme = {
+    domains = {
+      "servers.example.com" = { zone_id = module.zone.id, subdomains = true, wildcards = true }
+      "shop.example.org"    = { exact = true }
+    }
+
+    clients = {
+      kubernetes = { names = ["*.servers.example.com"], can_revoke = true, expires_after_days = 2, managed_policy_arns = ["arn:aws:iam::111122223333:policy/more"] }
+      certbot    = { credential_version = 2 }
+      partner    = { role = { arn = "arn:aws:iam::111122223333:role/partner-certificates" }, expires_after_days = 0 }
+    }
+
+    key_algorithms   = ["EC_secp384r1"]
+    contact_required = true
+    certificate_tags = { Team = "platform" }
+  }
+
+  alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { issuance_failed = 3 } }
+  alerts = { ending = { sns_topic_arn = module.alerts.arn, events = ["expiring", "expired"] } }
+}

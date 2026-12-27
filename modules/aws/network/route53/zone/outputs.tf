@@ -28,6 +28,12 @@ output "health_check_ids" {
   value       = local.health_check_ids
 }
 
+output "health_check_source_ids" {
+  description = "Key of health_check_sources to its ID, for health_checks[*].endpoint.private.source_id of another call."
+  type        = map(string)
+  value       = local.health_check_source_ids
+}
+
 output "cidr_collection_ids" {
   description = "Key of cidr_collections to its ID, for records[*].routing.ip_based.collection_id of another call."
   type        = map(string)
@@ -43,7 +49,7 @@ output "ds_records" {
 }
 
 output "alarm_arns" {
-  description = "Alarm key to alarm ARN, for a composite alarm. The alarms are in us-east-1. Empty when alarms are off."
+  description = "Alarm key to alarm ARN, for a composite alarm. The alarms are in us-east-1, those of private health checks in the Region of the provider. Empty when alarms are off."
   type        = map(string)
-  value       = module.alarms.alarm_arns
+  value       = merge(module.alarms.alarm_arns, module.private_alarms.alarm_arns)
 }

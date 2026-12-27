@@ -91,7 +91,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | Automated discovery, which looks into a part of all buckets every day | `aws macie2 update-automated-discovery-configuration --status DISABLED`, once in each Region, in an organization in the administrator account | **Expect that it is on after the first apply.** AWS turns it on "depending on your account settings" and does not say which. Turn it off, or accept the [price](https://aws.amazon.com/macie/pricing/) |
-| Lists of allowed texts | Console or CLI | `ignore_words` of `data_identifiers` |
+| [Lists of allowed texts](https://docs.aws.amazon.com/macie/latest/user/allow-lists.html), and their use in a job | Console or CLI, with a job that is made there too. AWS has a type for the list (`AWS::Macie::AllowList`), but a list does nothing until a job names it, and neither `aws_macie2_classification_job` nor CloudFormation can do that. So the module does not make the list alone | `ignore_words` of `data_identifiers` for your own patterns, and `filters` with `archive = true` for findings that you know |
 | Show the found text in a finding | Console or CLI | |
 
 ## Security & Compliance Guardrails

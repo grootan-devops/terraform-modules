@@ -22,7 +22,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) == 0 && length(output.filter_arns) == 0
+    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) + length(aws_cloudcontrolapi_resource.cis_scan) + length(terraform_data.cis_scan) == 0 && length(output.filter_arns) == 0
     error_message = "Nothing else may exist."
   }
 }
@@ -1198,10 +1198,11 @@ run "all_on" {
     new_account_scan_types     = ["EC2"]
     delegated_admin_account_id = "444455556666"
     filters                    = { low = { match = { severity = [{ value = "LOW" }] } } }
+    cis_scans                  = { servers = { instance_tags = { Cis = ["yes"] } } }
   }
 
   assert {
-    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) == 5 && length(aws_inspector2_enabler.this) == 1
+    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) + length(aws_cloudcontrolapi_resource.cis_scan) == 6 && length(aws_inspector2_enabler.this) == 1
     error_message = "Every resource must exist."
   }
 }
@@ -1211,7 +1212,7 @@ run "all_off" {
   command   = apply
 
   assert {
-    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) == 0 && length(aws_inspector2_enabler.this) == 1
+    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) + length(aws_cloudcontrolapi_resource.cis_scan) + length(terraform_data.cis_scan) == 0 && length(aws_inspector2_enabler.this) == 1
     error_message = "Everything optional must go away, and scanning must stay."
   }
 }
@@ -1226,10 +1227,11 @@ run "null_inputs" {
     members                    = null
     new_account_scan_types     = null
     filters                    = null
+    cis_scans                  = null
   }
 
   assert {
-    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) == 0 && aws_inspector2_enabler.this[0].resource_types == toset(["EC2", "ECR", "LAMBDA"])
+    condition     = length(aws_inspector2_delegated_admin_account.this) + length(aws_inspector2_member_association.this) + length(aws_inspector2_enabler.member) + length(aws_inspector2_organization_configuration.this) + length(aws_inspector2_filter.this) + length(aws_cloudcontrolapi_resource.cis_scan) + length(terraform_data.cis_scan) == 0 && aws_inspector2_enabler.this[0].resource_types == toset(["EC2", "ECR", "LAMBDA"])
     error_message = "Null must behave like not set."
   }
 }
@@ -1245,4 +1247,261 @@ run "null_fields" {
     condition     = aws_inspector2_filter.this["low"].action == "NONE" && one(aws_inspector2_filter.this["low"].filter_criteria[0].severity).comparison == "EQUALS"
     error_message = "Null fields must behave like not set."
   }
+}
+
+run "cis_scan_with_defaults" {
+  command = plan
+
+  variables {
+    tags      = { Team = "security" }
+    cis_scans = { servers = { instance_tags = { Cis = ["yes"] } } }
+  }
+
+  assert {
+    condition = aws_cloudcontrolapi_resource.cis_scan["servers"].type_name == "AWS::InspectorV2::CisScanConfiguration" && jsondecode(aws_cloudcontrolapi_resource.cis_scan["servers"].desired_state) == {
+      ScanName      = "shop-dev-scan-servers"
+      SecurityLevel = "LEVEL_1"
+      Schedule      = { Weekly = { StartTime = { TimeOfDay = "03:00", TimeZone = "UTC" }, Days = ["SUN"] } }
+      Targets       = { AccountIds = ["SELF"], TargetResourceTags = { Cis = ["yes"] } }
+      Tags          = { Application = "shop", Environment = "dev", ManagedBy = "Terraform", Name = "shop-dev-scan-servers", Team = "security" }
+    }
+    error_message = "A scan of this account must run each Sunday on level 1."
+  }
+}
+
+run "cis_scans_every_field" {
+  command = plan
+
+  variables {
+    cis_scans = {
+      everywhere = { instance_tags = { Cis = ["yes", "always"], Role = ["web"] }, level = 2, every = "month", on_weekdays = ["FRIDAY"], time = "23:59", time_zone = "Europe/Berlin", accounts = ["ALL_ACCOUNTS"] }
+      named      = { instance_tags = { Cis = ["yes"] }, every = "week", on_weekdays = ["WEDNESDAY", "MONDAY"], accounts = ["444455556666", "111122223333"] }
+      daily      = { instance_tags = { Cis = ["yes"] }, every = "day", time = "00:00" }
+      nulls      = { instance_tags = { Cis = ["yes"] }, level = null, every = null, on_weekdays = null, time = null, time_zone = null, accounts = null }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.cis_scan["everywhere"].desired_state) == {
+      ScanName      = "shop-dev-scan-everywhere"
+      SecurityLevel = "LEVEL_2"
+      Schedule      = { Monthly = { StartTime = { TimeOfDay = "23:59", TimeZone = "Europe/Berlin" }, Day = "FRI" } }
+      Targets       = { AccountIds = ["ALL_ACCOUNTS"], TargetResourceTags = { Cis = ["always", "yes"], Role = ["web"] } }
+    }
+    error_message = "Every field must reach AWS, and a scan of the organization must have no tags, because AWS refuses them."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.cis_scan["named"].desired_state).Targets.AccountIds == ["111122223333", "444455556666"] && jsondecode(aws_cloudcontrolapi_resource.cis_scan["named"].desired_state).Schedule.Weekly.Days == ["MON", "WED"] && !can(jsondecode(aws_cloudcontrolapi_resource.cis_scan["named"].desired_state).Tags)
+    error_message = "Named accounts and several days must reach AWS."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.cis_scan["daily"].desired_state).Schedule == { Daily = { StartTime = { TimeOfDay = "00:00", TimeZone = "UTC" } } } && jsondecode(aws_cloudcontrolapi_resource.cis_scan["nulls"].desired_state).Schedule.Weekly.Days == ["SUN"] && jsondecode(aws_cloudcontrolapi_resource.cis_scan["nulls"].desired_state).SecurityLevel == "LEVEL_1" && jsondecode(aws_cloudcontrolapi_resource.cis_scan["nulls"].desired_state).Targets.AccountIds == ["SELF"]
+    error_message = "A daily scan has no weekday, and null must behave like not set."
+  }
+}
+
+run "cis_scans_limits" {
+  command = plan
+
+  variables {
+    cis_scans = { most = { instance_tags = { for index in range(5) : "Tag${index}" => [for value in range(5) : "v${value}"] }, on_weekdays = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] } }
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_cloudcontrolapi_resource.cis_scan["most"].desired_state).Targets.TargetResourceTags) == 5 && length(jsondecode(aws_cloudcontrolapi_resource.cis_scan["most"].desired_state).Schedule.Weekly.Days) == 7
+    error_message = "Five tags with five values and all seven days must work."
+  }
+}
+
+run "cis_scans_key_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { "A b" = { instance_tags = { Cis = ["yes"] } } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_no_tags_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = {} } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_many_tags_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { for index in range(6) : "Tag${index}" => ["yes"] } } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_tag_key_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { "a!" = ["yes"] } } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_many_values_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = [for value in range(6) : "v${value}"] } } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_no_values_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = [] } } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_empty_value_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = [""] } } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_level_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, level = 3 } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_every_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, every = "once" } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_weekday_name_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, on_weekdays = ["MON"] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_weekday_empty_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, on_weekdays = [] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_weekday_with_day_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, every = "day", on_weekdays = ["MONDAY"] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_two_weekdays_with_month_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, every = "month", on_weekdays = ["MONDAY", "FRIDAY"] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_time_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, time = "24:00" } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_time_zone_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, time_zone = "" } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_account_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, accounts = ["1"] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_no_account_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, accounts = [] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_self_with_others_fails" {
+  command = plan
+
+  variables {
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] }, accounts = ["SELF", "444455556666"] } }
+  }
+
+  expect_failures = [var.cis_scans]
+}
+
+run "cis_scans_short_tag_fails" {
+  command = plan
+
+  variables {
+    tags      = { a = "" }
+    cis_scans = { a = { instance_tags = { Cis = ["yes"] } } }
+  }
+
+  expect_failures = [var.cis_scans]
 }

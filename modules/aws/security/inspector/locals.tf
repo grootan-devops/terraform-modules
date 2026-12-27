@@ -8,6 +8,17 @@ locals {
     ManagedBy   = "Terraform"
   }
 
+  cis_times = { for label, scan in var.cis_scans : label => { StartTime = { TimeOfDay = scan.time, TimeZone = scan.time_zone } } }
+  cis_days  = { for label, scan in var.cis_scans : label => sort([for day in coalesce(scan.on_weekdays, ["SUNDAY"]) : substr(day, 0, 3)]) }
+
+  cis_schedules = {
+    for label, scan in var.cis_scans : label => merge(
+      { for every in [scan.every] : "Daily" => local.cis_times[label] if every == "day" },
+      { for every in [scan.every] : "Weekly" => merge(local.cis_times[label], { Days = local.cis_days[label] }) if every == "week" },
+      { for every in [scan.every] : "Monthly" => merge(local.cis_times[label], { Day = local.cis_days[label][0] }) if every == "month" },
+    )
+  }
+
   string_fields = [
     "aws_account_id",
     "code_repository_project_name",

@@ -666,3 +666,117 @@ run "alert_no_event_fails" {
 
   expect_failures = [var.alerts]
 }
+
+run "zero_etl_alone_makes_the_policy" {
+  command   = apply
+  state_key = "zero-etl"
+
+  variables {
+    zero_etl = {
+      shop-orders = { source_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], table_buckets = ["lake"] }
+      sales       = { source_arns = ["arn:aws:glue:eu-west-1:111122223333:connection/b", "arn:aws:glue:eu-west-1:111122223333:connection/a"], databases = ["landing"] }
+    }
+  }
+
+  assert {
+    condition = jsonencode(slice(jsondecode(aws_glue_resource_policy.this[0].policy).Statement, 1, 3)) == jsonencode([
+      {
+        Sid       = "ZeroEtlSales"
+        Effect    = "Allow"
+        Principal = { Service = ["glue.amazonaws.com"] }
+        Action    = ["glue:AuthorizeInboundIntegration"]
+        Resource  = ["arn:aws:glue:eu-west-1:111122223333:catalog", "arn:aws:glue:eu-west-1:111122223333:database/landing"]
+        Condition = { StringEquals = { "aws:SourceArn" = ["arn:aws:glue:eu-west-1:111122223333:connection/a", "arn:aws:glue:eu-west-1:111122223333:connection/b"] } }
+      },
+      {
+        Sid       = "ZeroEtlShopOrders"
+        Effect    = "Allow"
+        Principal = { Service = ["glue.amazonaws.com"] }
+        Action    = ["glue:AuthorizeInboundIntegration"]
+        Resource  = ["arn:aws:glue:eu-west-1:111122223333:catalog/s3tablescatalog/lake"]
+        Condition = { StringEquals = { "aws:SourceArn" = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"] } }
+      },
+    ])
+    error_message = "Glue may only copy the named sources into the named targets."
+  }
+}
+
+run "zero_etl_off_again" {
+  command   = apply
+  state_key = "zero-etl"
+
+  assert {
+    condition     = length(aws_glue_resource_policy.this) == 0
+    error_message = "Without entries there is no policy."
+  }
+}
+
+run "zero_etl_without_target_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { source_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_without_source_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { source_arns = [], databases = ["a"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_label_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { A = { source_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], databases = ["a"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_source_pattern_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { source_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/*"], databases = ["a"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_source_of_another_service_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { source_arns = ["arn:aws:rds:eu-west-1:111122223333:cluster:a"], databases = ["a"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_database_pattern_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { source_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], databases = ["*"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}
+
+run "zero_etl_bucket_arn_fails" {
+  command = plan
+
+  variables {
+    zero_etl = { a = { source_arns = ["arn:aws:dynamodb:eu-west-1:111122223333:table/orders"], table_buckets = ["arn:aws:s3tables:eu-west-1:111122223333:bucket/lake"] } }
+  }
+
+  expect_failures = [var.zero_etl]
+}

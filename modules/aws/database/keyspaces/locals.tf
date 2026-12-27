@@ -13,7 +13,14 @@ locals {
 
   simple_type         = "(ascii|bigint|blob|boolean|counter|date|decimal|double|float|inet|int|smallint|text|time|timestamp|timeuuid|tinyint|uuid|varint)"
   inner_type          = replace(local.simple_type, "counter|", "")
-  column_type_pattern = "^(${local.simple_type}|(list|set)<${local.inner_type}>|map<${local.inner_type}, *${local.inner_type}>)$"
+  own_column_type     = "(${join("|", concat([for type in keys(var.types) : type if !strcontains(type, "_")], ["-"]))})"
+  column_type_pattern = "^(${local.simple_type}|(list|set)<${local.inner_type}>|map<${local.inner_type}, *${local.inner_type}>|${local.own_column_type}|frozen<${local.own_column_type}>)$"
+  field_item          = "(${local.inner_type}|frozen<[a-z0-9_]+>)"
+  field_collection    = "((list|set)<${local.field_item}>|map<${local.field_item}, *${local.field_item}>)"
+  field_inner         = "(${local.field_item}|frozen<${local.field_collection}>)"
+  field_nested        = "((list|set)<${local.field_inner}>|map<${local.field_item}, *${local.field_inner}>)"
+  field_type_pattern  = "^(${local.field_item}|${local.field_nested}|frozen<${local.field_nested}>)$"
+  outer_types         = [for name, fields in var.types : name if length(flatten([for type in values(fields) : regexall("frozen<([a-z0-9_]+)>", type)])) > 0]
 
   columns = { for name, table in var.tables : name => { for column, type in table.columns : column => replace(type, "/, */", ", ") } }
 

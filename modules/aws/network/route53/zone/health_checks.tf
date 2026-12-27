@@ -1,5 +1,5 @@
 resource "aws_route53_health_check" "this" {
-  for_each = { for key, check in var.health_checks : key => check if check.calculated == null }
+  for_each = { for key, check in var.health_checks : key => check if check.calculated == null && !contains(keys(local.private_checks), key) }
 
   type                            = each.value.endpoint != null ? "${each.value.endpoint.protocol}${each.value.endpoint.search_string == null ? "" : "_STR_MATCH"}" : each.value.alarm != null ? "CLOUDWATCH_METRIC" : "RECOVERY_CONTROL"
   fqdn                            = try(each.value.endpoint.domain_name, null)

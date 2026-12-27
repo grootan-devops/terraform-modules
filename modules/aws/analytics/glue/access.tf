@@ -13,6 +13,7 @@ locals {
     for owner, labels in merge(
       { for label, job in var.jobs : "job/${label}" => job.connections },
       { for label, crawler in var.crawlers : "crawler/${label}" => distinct(concat([for source in crawler.jdbc : source.connection], [for source in crawler.mongodb : source.connection], [for source in crawler.s3 : source.connection if source.connection != null])) },
+      { for label, target in var.zero_etl : "zero-etl/${label}" => compact([target.network_connection]) },
       ) : owner => merge([
         for inside in [[for label in labels : local.network_connections[label].network if contains(keys(local.network_connections), label)]] : {
           MakeNetworkInterface = {

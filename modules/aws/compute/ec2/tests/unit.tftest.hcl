@@ -43,6 +43,10 @@ mock_provider "aws" {
     defaults = { supported_architectures = ["arm64"], supported_usages_classes = ["on-demand", "spot"] }
   }
 
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = { id = "arn:aws:ec2:us-east-1:111122223333:instance-event-window/iew-0abcdef1234567890" }
+  }
+
   mock_resource "aws_instance" {
     defaults = { id = "i-0123456789abcdef0", arn = "arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0" }
   }
@@ -961,6 +965,11 @@ run "single_defaults" {
   assert {
     condition     = one(aws_instance.this["this"].primary_network_interface[*].network_interface_id) == aws_network_interface.this["this"].id && aws_network_interface.this["this"].subnet_id == "subnet-0a1b2c3d4e5f60001" && aws_network_interface.this["this"].security_groups == toset(["sg-0a1b2c3d4e5f60001"])
     error_message = "The server must use its own network card with the security group."
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.maintenance) == 0 && length(module.maintenance_role) == 0 && length(aws_scheduler_schedule.maintenance) == 0
+    error_message = "Without maintenance_times AWS chooses the time, and nothing is made."
   }
 
   assert {
@@ -3684,4 +3693,177 @@ run "refuses_bandwidth_weighting_that_the_type_does_not_have" {
   }
 
   expect_failures = [data.aws_ec2_instance_type.this]
+}
+
+run "maintenance_times_of_a_single_server" {
+  state_key = "maintenance"
+  command   = apply
+
+  variables {
+    tags = { Team = "ops" }
+    maintenance_times = {
+      late  = { days = ["saturday"], start_hour = 23, hours = 2 }
+      night = { days = ["thursday", "monday"], start_hour = 0, hours = 24 }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.maintenance[0].desired_state) == {
+      Name = "shop-prod-web"
+      TimeRanges = [
+        { StartWeekDay = "saturday", StartHour = 23, EndWeekDay = "sunday", EndHour = 1 },
+        { StartWeekDay = "monday", StartHour = 0, EndWeekDay = "tuesday", EndHour = 0 },
+        { StartWeekDay = "thursday", StartHour = 0, EndWeekDay = "friday", EndHour = 0 },
+      ]
+      Tags = [
+        { Key = "Application", Value = "shop" },
+        { Key = "Environment", Value = "prod" },
+        { Key = "ManagedBy", Value = "Terraform" },
+        { Key = "Name", Value = "shop-prod-web" },
+        { Key = "Team", Value = "ops" },
+      ]
+    }
+    error_message = "Each day must be one block, also over midnight and over the end of the week."
+  }
+
+  assert {
+    condition = jsondecode(aws_scheduler_schedule.maintenance[0].target[0].input) == {
+      InstanceEventWindowId = "iew-0abcdef1234567890"
+      AssociationTarget     = { InstanceTags = [{ Key = "Name", Value = "shop-prod-web" }] }
+    }
+    error_message = "The times must count for the servers with the name of this call."
+  }
+
+  assert {
+    condition     = aws_instance.this["this"].tags["Name"] == "shop-prod-web"
+    error_message = "The server must carry the tag that connects it."
+  }
+
+  assert {
+    condition     = aws_scheduler_schedule.maintenance[0].target[0].arn == "arn:aws:scheduler:::aws-sdk:ec2:associateInstanceEventWindow" && aws_scheduler_schedule.maintenance[0].schedule_expression == "rate(1 day)" && aws_scheduler_schedule.maintenance[0].kms_key_arn == var.kms_key_arn && aws_scheduler_schedule.maintenance[0].target[0].retry_policy[0].maximum_retry_attempts == 10 && aws_scheduler_schedule.maintenance[0].target[0].retry_policy[0].maximum_event_age_in_seconds == 3600
+    error_message = "A schedule must connect the times at once and once a day."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.maintenance_statements)) == jsonencode(["ConnectWindow", "ReadSchedule"]) && jsonencode(local.maintenance_statements["ConnectWindow"]) == jsonencode({ actions = ["ec2:AssociateInstanceEventWindow"], resources = ["arn:aws:ec2:us-east-1:111122223333:instance-event-window/iew-0abcdef1234567890"] })
+    error_message = "The role may connect only this window, and read its schedule."
+  }
+}
+
+run "maintenance_times_go_away" {
+  state_key = "maintenance"
+  command   = apply
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.maintenance) == 0 && length(module.maintenance_role) == 0 && length(aws_scheduler_schedule.maintenance) == 0 && output.id == "i-0123456789abcdef0"
+    error_message = "Without the input all parts must go, and the server stays."
+  }
+}
+
+run "maintenance_times_of_a_group" {
+  state_key = "maintenance_group"
+  command   = apply
+
+  variables {
+    single            = null
+    encryption        = "aws_key"
+    kms_key_arn       = null
+    group             = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"] }
+    maintenance_times = { short = { days = ["monday", "tuesday"], start_hour = 3, hours = 2 } }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = one([for part in aws_launch_template.this["this"].tag_specifications : part.tags["Name"] if part.resource_type == "instance"]) == jsondecode(aws_scheduler_schedule.maintenance[0].target[0].input).AssociationTarget.InstanceTags[0].Value
+    error_message = "Each new server of the group must carry the tag that connects it."
+  }
+
+  assert {
+    condition     = jsonencode(keys(local.maintenance_statements)) == jsonencode(["ConnectWindow"]) && aws_scheduler_schedule.maintenance[0].kms_key_arn == null && length(local.maintenance_ranges) == 2
+    error_message = "4 hours in two blocks are enough, and the key of AWS needs no right."
+  }
+}
+
+run "refuses_unknown_maintenance_day" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = { wrong = { days = ["Sunday"], start_hour = 2, hours = 4 } }
+  }
+
+  expect_failures = [var.maintenance_times]
+}
+
+run "refuses_maintenance_without_a_day" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = { wrong = { days = [], start_hour = 2, hours = 4 } }
+  }
+
+  expect_failures = [var.maintenance_times]
+}
+
+run "refuses_maintenance_start_after_23" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = { wrong = { days = ["sunday"], start_hour = 24, hours = 4 } }
+  }
+
+  expect_failures = [var.maintenance_times]
+}
+
+run "refuses_maintenance_block_of_one_hour" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = { wrong = { days = ["sunday", "monday", "tuesday", "friday"], start_hour = 2, hours = 1 } }
+  }
+
+  expect_failures = [var.maintenance_times]
+}
+
+run "refuses_maintenance_block_of_more_than_a_day" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = { wrong = { days = ["sunday"], start_hour = 2, hours = 25 } }
+  }
+
+  expect_failures = [var.maintenance_times]
+}
+
+run "refuses_maintenance_of_less_than_4_hours" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = { wrong = { days = ["sunday"], start_hour = 2, hours = 3 } }
+  }
+
+  expect_failures = [var.maintenance_times]
+}
+
+run "refuses_maintenance_blocks_that_overlap" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    maintenance_times = {
+      saturday = { days = ["saturday"], start_hour = 22, hours = 4 }
+      sunday   = { days = ["sunday"], start_hour = 1, hours = 4 }
+    }
+  }
+
+  expect_failures = [var.maintenance_times]
 }

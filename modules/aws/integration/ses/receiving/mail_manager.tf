@@ -84,6 +84,13 @@ resource "aws_mailmanager_traffic_policy" "this" {
       }
     }
   }
+
+  lifecycle {
+    precondition {
+      condition     = length(local.policy_statements) <= 20
+      error_message = "The traffic policy would have ${length(local.policy_statements)} statements, and AWS allows 20. Each address list needs one, and allowed_sources with IPv4 and IPv6 doubles those for allowed recipients. Put the addresses into fewer lists."
+    }
+  }
 }
 
 resource "aws_mailmanager_ingress_point" "this" {

@@ -598,6 +598,116 @@ variable "saved_queries" {
   }
 }
 
+variable "scheduled_queries" {
+  description = "Searches in this log group at fixed times, by key. schedule is cron(...) with six fields in timezone, and window_minutes says how far back each search reads. more_log_group_arns searches other log groups too, and more_kms_key_arns are their keys. s3 keeps the results as JSON files below path; kms_key_arn is the key of the bucket. Each run costs by the data that it reads."
+  type = map(object({
+    description         = optional(string, "")
+    query               = string
+    language            = optional(string, "CWLI")
+    schedule            = string
+    timezone            = optional(string, "UTC")
+    window_minutes      = number
+    enabled             = optional(bool, true)
+    more_log_group_arns = optional(list(string), [])
+    more_kms_key_arns   = optional(list(string), [])
+    s3 = optional(object({
+      bucket_arn  = string
+      path        = optional(string, "")
+      kms_key_arn = optional(string)
+    }))
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for key, query in var.scheduled_queries : can(regex("^[a-z][a-z0-9_-]{0,63}$", key)) && query != null])
+    error_message = "scheduled_queries needs keys that match ^[a-z][a-z0-9_-]{0,63}$, and no null entry. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !can(regex("^[a-z][a-z0-9_-]{0,63}$", key)) || query == null])}."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.scheduled_queries) : length(var.application) + length(var.environment) + length(var.name) + length(key) + 3 <= 255])
+    error_message = "scheduled_queries names <application>-<environment>-<name>-<key> must be at most 255 characters."
+  }
+
+  validation {
+    condition     = length(var.scheduled_queries) == 0 || var.log_group_class != "DELIVERY"
+    error_message = "scheduled_queries needs log_group_class STANDARD or INFREQUENT_ACCESS. AWS cannot search a log group of the class DELIVERY."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(length(trimspace(query.query)) > 0 && length(query.query) <= 10000, false)])
+    error_message = "scheduled_queries[*].query must be 1 to 10,000 characters. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(length(trimspace(query.query)) > 0 && length(query.query) <= 10000, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(length(query.description) <= 1024, false)])
+    error_message = "scheduled_queries[*].description must be at most 1,024 characters. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(length(query.description) <= 1024, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(contains(["CWLI", "PPL", "SQL"], query.language), false)])
+    error_message = "scheduled_queries[*].language must be CWLI (Logs Insights), PPL or SQL. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(contains(["CWLI", "PPL", "SQL"], query.language), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(length(query.schedule) <= 256 && can(regex("^cron\\([^ ()]+( [^ ()]+){5}\\)$", query.schedule)), false)])
+    error_message = "scheduled_queries[*].schedule must be cron(minute hour day-of-month month day-of-week year), such as cron(0 7 ? * MON *), at most 256 characters. AWS takes no rate(). Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(length(query.schedule) <= 256 && can(regex("^cron\\([^ ()]+( [^ ()]+){5}\\)$", query.schedule)), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(can(regex("^[A-Za-z][A-Za-z0-9_+/-]{0,63}$", query.timezone)), false)])
+    error_message = "scheduled_queries[*].timezone must be the name of a time zone, such as Europe/Berlin. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(can(regex("^[A-Za-z][A-Za-z0-9_+/-]{0,63}$", query.timezone)), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(query.window_minutes >= 1 && floor(query.window_minutes) == query.window_minutes, false)])
+    error_message = "scheduled_queries[*].window_minutes must be a whole number from 1. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(query.window_minutes >= 1 && floor(query.window_minutes) == query.window_minutes, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(length(query.more_log_group_arns) <= 49 && alltrue([for arn in query.more_log_group_arns : can(regex("^arn:aws[a-z-]*:logs:[a-z0-9-]+:[0-9]{12}:log-group:[A-Za-z0-9_./#-]{1,512}$", arn))]), false)])
+    error_message = "scheduled_queries[*].more_log_group_arns takes at most 49 ARNs of log groups, without :* at the end. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(length(query.more_log_group_arns) <= 49 && alltrue([for arn in query.more_log_group_arns : can(regex("^arn:aws[a-z-]*:logs:[a-z0-9-]+:[0-9]{12}:log-group:[A-Za-z0-9_./#-]{1,512}$", arn))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(alltrue([for arn in concat(query.more_kms_key_arns, query.s3 == null ? [] : query.s3.kms_key_arn == null ? [] : [query.s3.kms_key_arn]) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))]), false)])
+    error_message = "scheduled_queries[*].more_kms_key_arns and s3.kms_key_arn must be ARNs of KMS keys, not aliases. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(alltrue([for arn in concat(query.more_kms_key_arns, query.s3 == null ? [] : query.s3.kms_key_arn == null ? [] : [query.s3.kms_key_arn]) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for query in values(var.scheduled_queries) : query == null || try(query.s3 == null ? true : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", query.s3.bucket_arn)) && can(regex("^([A-Za-z0-9!_.=-]+/)*$", query.s3.path)), false)])
+    error_message = "scheduled_queries[*].s3 needs bucket_arn, the ARN of a bucket, and path must be empty or folders that end with /, such as reports/errors/. Invalid: ${join(", ", [for key, query in var.scheduled_queries : key if !(query == null || try(query.s3 == null ? true : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", query.s3.bucket_arn)) && can(regex("^([A-Za-z0-9!_.=-]+/)*$", query.s3.path)), false))])}."
+  }
+}
+
+variable "scheduled_query_roles" {
+  description = "Roles of all scheduled_queries of this call. By default the module makes one that searches, and one that writes to S3 when a query has s3. query_policy_arns and delivery_policy_arns attach more policies, and permissions_boundary_arn limits both. query_role and delivery_role take your own role instead: { arn }."
+  type = object({
+    query_role               = optional(object({ arn = string }))
+    query_policy_arns        = optional(list(string), [])
+    delivery_role            = optional(object({ arn = string }))
+    delivery_policy_arns     = optional(list(string), [])
+    permissions_boundary_arn = optional(string)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for role in [var.scheduled_query_roles.query_role, var.scheduled_query_roles.delivery_role] : role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", role.arn))])
+    error_message = "scheduled_query_roles.query_role and delivery_role need the ARN of an IAM role in arn."
+  }
+
+  validation {
+    condition     = (var.scheduled_query_roles.query_role == null || length(var.scheduled_query_roles.query_policy_arns) == 0) && (var.scheduled_query_roles.delivery_role == null || length(var.scheduled_query_roles.delivery_policy_arns) == 0)
+    error_message = "scheduled_query_roles attaches policies only to roles that the module makes. Leave out query_policy_arns with query_role, and delivery_policy_arns with delivery_role."
+  }
+
+  validation {
+    condition     = alltrue([for arn in concat(var.scheduled_query_roles.query_policy_arns, var.scheduled_query_roles.delivery_policy_arns, var.scheduled_query_roles.permissions_boundary_arn == null ? [] : [var.scheduled_query_roles.permissions_boundary_arn]) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "scheduled_query_roles.query_policy_arns, delivery_policy_arns and permissions_boundary_arn must be ARNs of IAM policies."
+  }
+}
+
 variable "alarms" {
   description = "Alarms for this log group, off by default: set create = true. disabled skips single alarms and thresholds changes them. Both use the alarm keys <subscription>_delivery_errors, <subscription>_delivery_throttling, transformation_errors, anomalies, <metric filter>_count, <subscription>_forwarded_bytes, emf_parsing_errors, emf_validation_errors, incoming_bytes and incoming_events. The last six exist only with a threshold."
   type = object({

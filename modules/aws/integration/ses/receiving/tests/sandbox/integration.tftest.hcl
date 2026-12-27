@@ -36,7 +36,18 @@ run "aws_key" {
     mail_logs  = { create = true }
     alarms     = { create = true }
 
+    address_lists = {
+      staff   = { recipients = "allowed" }
+      closed  = { recipients = "blocked" }
+      partner = {}
+    }
+
     rules = [
+      {
+        name       = "partner"
+        conditions = [{ property = "MAIL_FROM", operator = "IN_ADDRESS_LIST", values = ["partner"] }]
+        actions    = [{ add_header = { name = "X-Partner", value = "yes" } }]
+      },
       {
         name       = "keep"
         conditions = [{ property = "SPF", values = ["PASS"] }]
@@ -58,6 +69,11 @@ run "aws_key" {
     condition     = length(aws_cloudwatch_log_delivery.this) == 3 && length(output.alarm_arns) == 1
     error_message = "AWS must take the logs and the alarm."
   }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.address_list["staff"].properties).AddressListArn == output.address_list_arns["staff"]
+    error_message = "AWS must make the lists, and the module must know their real ARN."
+  }
 }
 
 run "extras_off_again" {
@@ -69,8 +85,8 @@ run "extras_off_again" {
   }
 
   assert {
-    condition     = output.archive_arn == null && output.role_arn == null
-    error_message = "Archive and role must go, and the endpoint stay."
+    condition     = output.archive_arn == null && output.role_arn == null && length(output.address_list_arns) == 0
+    error_message = "Archive, role and lists must go, and the endpoint stay."
   }
 }
 

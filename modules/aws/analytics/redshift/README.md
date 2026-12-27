@@ -173,6 +173,8 @@ To give data to another warehouse without a copy, use a datashare (`shares`).
 
 ### Zero-ETL
 
+Into this warehouse. For a copy of DynamoDB or of systems such as Salesforce in the data lake, which Redshift can read too, use [`zero_etl` of `analytics/glue`](../glue/README.md#zero-etl).
+
 1. Set `case_sensitive = true` before the first integration. A running cluster needs a restart after it.
 2. **RDS, Aurora:** put `namespace_arn` into `integrations[*].target_arn` of the database. It waits for the policy. Into `allowed_sources.arns` **write the ARN of the database by its name**:
    `"arn:aws:rds:<region>:<account>:cluster:shop-prod-orders"` for Aurora, `:db:shop-prod-orders` for an instance. The output `arn` of the database ends in `Error: Cycle`, because both sides would wait for each other.
@@ -214,7 +216,8 @@ Checked with provider 6.75.0 on 2026-12-26.
 | Setting | How to set it | Recommendation |
 | --- | --- | --- |
 | A last snapshot when a serverless warehouse is deleted | AWS CLI: `aws redshift-serverless create-snapshot` before the destroy | **Do it for every warehouse whose data you need** |
-| Restore into serverless | AWS CLI: `aws redshift-serverless restore-from-snapshot`, into the namespace of this module. It replaces all data there | - |
+| Restore a snapshot into serverless | AWS CLI: `aws redshift-serverless restore-from-snapshot`, into the namespace of this module. It replaces all data there | - |
+| Go back to a time of the last 24 hours in serverless | Find the point with `aws redshift-serverless list-recovery-points --namespace-name <name>`, then `aws redshift-serverless restore-from-recovery-point --namespace-name <name> --workgroup-name <name> --recovery-point-id <id>`. It replaces all data there. AWS makes a point about every 30 minutes and always keeps 24 hours | Add `backup` for more days |
 | Copy serverless snapshots to another Region | AWS CLI, or `backup` | `backup` |
 | Private entrances of other accounts to serverless | AWS CLI | - |
 | Own host name of a cluster | Console or AWS CLI | A CNAME alone fails the check of the certificate |

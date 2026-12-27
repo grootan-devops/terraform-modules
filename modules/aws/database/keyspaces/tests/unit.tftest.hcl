@@ -1934,3 +1934,280 @@ run "wait_too_long" {
 
   expect_failures = [var.tables]
 }
+
+run "types_on" {
+  command   = apply
+  state_key = "types"
+
+  variables {
+    types = {
+      address    = { street = "text", numbers = "set<int>" }
+      phone_book = { home = "frozen<address>", places = "map<text,frozen<address>>", labels = "frozen<map<text, frozen<list<text>>>>", old = "list<frozen<set<frozen<address>>>>" }
+    }
+
+    tables = {
+      people = {
+        columns       = { id = "uuid", ship_to = "frozen<address>", bill_to = "address" }
+        partition_key = ["id"]
+      }
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.type["address"].desired_state) == {
+      KeyspaceName = "shop_dev_web_orders"
+      TypeName     = "address"
+      Fields       = [{ FieldName = "numbers", FieldType = "set<int>" }, { FieldName = "street", FieldType = "text" }]
+    }
+    error_message = "A type must have its keyspace, name and fields."
+  }
+
+  assert {
+    condition     = keys(aws_cloudcontrolapi_resource.type) == ["address"] && keys(aws_cloudcontrolapi_resource.outer_type) == ["phone_book"] && aws_cloudcontrolapi_resource.type["address"].type_name == "AWS::Cassandra::Type" && aws_cloudcontrolapi_resource.outer_type["phone_book"].type_name == "AWS::Cassandra::Type"
+    error_message = "A type that uses another one must be made after it."
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.outer_type["phone_book"].desired_state) == {
+      KeyspaceName = "shop_dev_web_orders"
+      TypeName     = "phone_book"
+      Fields = [
+        { FieldName = "home", FieldType = "frozen<address>" },
+        { FieldName = "labels", FieldType = "frozen<map<text, frozen<list<text>>>>" },
+        { FieldName = "old", FieldType = "list<frozen<set<frozen<address>>>>" },
+        { FieldName = "places", FieldType = "map<text, frozen<address>>" },
+      ]
+    }
+    error_message = "The outer type must reach AWS too."
+  }
+
+  assert {
+    condition     = { for column in aws_keyspaces_table.this["people"].schema_definition[0].column : column.name => column.type } == { id = "uuid", ship_to = "frozen<address>", bill_to = "address" }
+    error_message = "Columns must take the type, frozen and not."
+  }
+}
+
+run "types_off_again" {
+  command   = apply
+  state_key = "types"
+
+  variables {
+    tables = {}
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.type) + length(aws_cloudcontrolapi_resource.outer_type) == 0 && length(aws_keyspaces_keyspace.this) == 1
+    error_message = "The types go and the keyspace stays."
+  }
+}
+
+run "types_in_the_keyspace_of_another_call" {
+  command   = apply
+  state_key = "types-added"
+
+  variables {
+    create_keyspace = false
+    keyspace_name   = "shared"
+    types           = { address = { city = "text" }, contact = { home = "frozen<address>" } }
+    tables          = {}
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.type["address"].desired_state).KeyspaceName == "shared" && jsondecode(aws_cloudcontrolapi_resource.outer_type["contact"].desired_state).KeyspaceName == "shared"
+    error_message = "The types must be in the keyspace that exists."
+  }
+}
+
+run "type_name_upper" {
+  command = plan
+
+  variables {
+    types = { Address = { city = "text" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_name_49" {
+  command = plan
+
+  variables {
+    types = { (join("", [for index in range(49) : "a"])) = { city = "text" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_name_of_cassandra" {
+  command = plan
+
+  variables {
+    types = { text = { city = "text" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_name_list" {
+  command = plan
+
+  variables {
+    types = { list = { city = "text" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_without_fields" {
+  command = plan
+
+  variables {
+    types = { address = {} }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_upper" {
+  command = plan
+
+  variables {
+    types = { address = { City = "text" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_129" {
+  command = plan
+
+  variables {
+    types = { address = { (join("", [for index in range(129) : "a"])) = "text" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_counter" {
+  command = plan
+
+  variables {
+    types = { address = { visits = "counter" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_unknown" {
+  command = plan
+
+  variables {
+    types = { address = { city = "frozen<town>" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_not_frozen" {
+  command = plan
+
+  variables {
+    types = { town = { name = "text" }, address = { city = "town" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_collection_not_frozen" {
+  command = plan
+
+  variables {
+    types = { address = { cities = "list<set<text>>" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_open_bracket" {
+  command = plan
+
+  variables {
+    types = { address = { cities = "frozen<list<text>" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_field_extra_bracket" {
+  command = plan
+
+  variables {
+    types = { address = { cities = "list<text>>" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_too_deep" {
+  command = plan
+
+  variables {
+    types = { a = { x = "text" }, b = { x = "frozen<a>" }, c = { x = "frozen<b>" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "type_in_itself" {
+  command = plan
+
+  variables {
+    types = { a = { x = "frozen<a>" } }
+  }
+
+  expect_failures = [var.types]
+}
+
+run "column_with_a_type_with_underscore" {
+  command = plan
+
+  variables {
+    types  = { address = { city = "text" }, phone_book = { number = "text" } }
+    tables = { people = { columns = { id = "uuid", book = "frozen<phone_book>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "column_with_a_list_of_a_type" {
+  command = plan
+
+  variables {
+    types  = { address = { city = "text" }, phone_book = { number = "text" } }
+    tables = { people = { columns = { id = "uuid", all = "list<frozen<address>>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "key_with_a_type" {
+  command = plan
+
+  variables {
+    types  = { address = { city = "text" }, phone_book = { number = "text" } }
+    tables = { people = { columns = { id = "address" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}
+
+run "key_with_a_frozen_type" {
+  command = plan
+
+  variables {
+    types  = { address = { city = "text" }, phone_book = { number = "text" } }
+    tables = { people = { columns = { id = "frozen<address>" }, partition_key = ["id"] } }
+  }
+
+  expect_failures = [var.tables]
+}

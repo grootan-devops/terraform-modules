@@ -159,4 +159,18 @@ module "vectors" {
   kms_key_arn         = module.kms.arn
   network             = { bedrock = true }
   writer_arns         = { knowledge = module.knowledge_role.arn }
+  terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+
+  indexes = {
+    handbook = {
+      vectors     = { embedding = { dimensions = 1024 } }
+      fields      = { team = "keyword" }
+      for_bedrock = true
+    }
+
+    product-photos = {
+      vectors = { photo = { dimensions = 512, distance = "cosinesimil", binary = false, compression = "8x" } }
+      fields  = { sku = "keyword", price = "float", added = "date" }
+    }
+  }
 }

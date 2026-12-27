@@ -14,7 +14,7 @@ resource "aws_backup_plan" "this" {
       schedule_expression_timezone = var.timezone
       start_window                 = rule.value.start_within_minutes
       completion_window            = rule.value.finish_within_minutes
-      enable_continuous_backup     = rule.value.continuous
+      enable_continuous_backup     = rule.value.continuous == null ? local.continuous_schedules[each.key] == rule.key : rule.value.continuous
       recovery_point_tags          = merge(rule.value.tags, local.governance_tags)
 
       lifecycle {

@@ -19,6 +19,14 @@ locals {
   new_vault_name = length(local.rendered_name) > 50 ? "${substr(local.rendered_name, 0, 44)}-${substr(md5(local.rendered_name), 0, 5)}" : local.rendered_name
   plan_names     = { for key in keys(var.plans) : key => length("${local.rendered_name}-${key}") > 50 ? "${substr("${local.rendered_name}-${key}", 0, 44)}-${substr(md5("${local.rendered_name}-${key}"), 0, 5)}" : "${local.rendered_name}-${key}" }
 
+  can_be_continuous = {
+    for key, plan in var.plans : key => {
+      for name, schedule in plan.schedules : name => schedule.keep_days
+      if var.include_s3 && !anytrue([for other in values(plan.schedules) : coalesce(other.continuous, false)]) && schedule.continuous == null && schedule.keep_days <= 35 && schedule.cold_after_days == null && !schedule.air_gapped
+    }
+  }
+  continuous_schedules = { for key, days in local.can_be_continuous : key => length(days) == 0 ? "" : [for name, value in days : name if value == max(values(days)...)][0] }
+
   crons = {
     for key, times in merge(
       merge([for plan_key, plan in var.plans : { for name, schedule in plan.schedules : "${plan_key}/${name}" => { every = schedule.every, at = schedule.at, on_weekday = schedule.on_weekday, on_day = schedule.on_day, in_month = schedule.in_month, cron = schedule.cron } }]...),
@@ -104,6 +112,19 @@ locals {
       Condition = from.organization_id == null ? {} : { StringEquals = { "aws:PrincipalOrgID" = from.organization_id } }
     }],
   )
+
+  legal_holds = {
+    for key, hold in var.legal_holds : key => {
+      Title       = coalesce(hold.title, "${local.rendered_name}-${key}")
+      Description = hold.description
+      RecoveryPointSelection = merge(
+        { for name, arns in { ResourceIdentifiers = hold.resource_arns } : name => sort(arns) if length(arns) > 0 },
+        { for name, vaults in { VaultNames = length(hold.vault_names) > 0 ? sort(hold.vault_names) : [local.vault_name] } : name => vaults if length(hold.resource_arns) == 0 },
+        { for name, days in { DateRange = hold.made_between } : name => { FromDate = "${days.from}T00:00:00Z", ToDate = "${days.to}T23:59:59Z" } if days != null },
+      )
+      Tags = [for name, value in merge(local.tags, { Name = "${local.rendered_name}-${key}" }) : { Key = name, Value = value }]
+    }
+  }
 
   report_templates = {
     backups    = "BACKUP_JOB_REPORT"

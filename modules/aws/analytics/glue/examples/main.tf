@@ -61,6 +61,41 @@ module "kms" {
   }
 }
 
+module "orders" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/database/dynamodb?ref=<version>"
+
+  application   = "shop"
+  environment   = "prod"
+  name          = "orders"
+  kms_key_arn   = module.kms.arn
+  partition_key = { name = "id" }
+
+  policy_statements = {
+    GlueZeroEtl = {
+      actions    = ["dynamodb:DescribeExport", "dynamodb:DescribeTable", "dynamodb:ExportTableToPointInTime"]
+      principals = [{ type = "Service", identifiers = ["glue.amazonaws.com"] }]
+      conditions = [
+        { test = "StringEquals", variable = "aws:SourceAccount", values = ["111122223333"] },
+        { test = "ArnLike", variable = "aws:SourceArn", values = ["arn:aws:glue:eu-west-1:111122223333:integration:*"] },
+      ]
+    }
+  }
+}
+
+module "catalog" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/account-settings/data-catalog?ref=<version>"
+
+  application = "platform"
+  environment = "prod"
+  name        = "catalog"
+  kms_key_arn = module.kms.arn
+
+  zero_etl = {
+    orders = { source_arns = [module.orders.arn], table_buckets = [module.lake.name] }
+    crm    = { source_arns = ["arn:aws:glue:eu-west-1:111122223333:connection/salesforce"], databases = ["shop_prod_lake_crm"] }
+  }
+}
+
 module "files" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
@@ -125,6 +160,7 @@ module "glue" {
 
   databases = {
     landing = { description = "Files as they arrived", location = "${local.files}/landing/" }
+    crm     = { description = "Copy of Salesforce", location = "${local.files}/crm/" }
   }
 
   linked_databases = {
@@ -181,6 +217,15 @@ module "glue" {
       description = "The database of the shop"
       url         = "jdbc:postgresql://shop.cluster-abc.eu-west-1.rds.amazonaws.com:5432/shop"
       secret      = { arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-db-a1b2c3" }
+      network = {
+        subnet_id          = "subnet-0123456789abcdef0"
+        availability_zone  = "eu-west-1a"
+        security_group_ids = ["sg-0123456789abcdef0"]
+      }
+    }
+
+    files-network = {
+      type = "NETWORK"
       network = {
         subnet_id          = "subnet-0123456789abcdef0"
         availability_zone  = "eu-west-1a"
@@ -296,6 +341,31 @@ module "glue" {
     }
   }
 
+  zero_etl = {
+    lake = {
+      table_bucket = { arn = module.lake.arn }
+      sources      = { orders = { dynamodb_table = { arn = module.orders.arn }, description = "Orders of the shop", every_minutes = 60 } }
+    }
+
+    crm = {
+      database                 = "crm"
+      network_connection       = "files-network"
+      kms_key_arns             = [module.kms.arn]
+      managed_policy_arns      = []
+      permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+
+      sources = {
+        accounts = { connection = "salesforce", data_filter = "include: Account", every_minutes = 240 }
+        history  = { connection = "salesforce", data_filter = "include: Order", once = true }
+      }
+    }
+  }
+
+  zero_etl_source_role = {
+    managed_policy_arns      = ["arn:aws:iam::111122223333:policy/read-salesforce-secret"]
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+  }
+
   quality_rules = {
     orders = {
       description = "Rules for clean orders"
@@ -341,4 +411,6 @@ module "glue" {
       enabled       = true
     }
   }
+
+  depends_on = [module.catalog]
 }

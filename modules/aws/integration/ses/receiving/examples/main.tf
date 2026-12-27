@@ -129,9 +129,15 @@ module "inbox" {
   blocked_sources     = ["198.51.100.0/24"]
   blocked_recipients  = ["old@${local.domain}"]
   max_message_size_mb = 25
-  tls                 = "1.2"
-  fips                = false
-  enabled             = true
+
+  address_lists = {
+    customers  = {}
+    left-staff = { recipients = "blocked" }
+  }
+
+  tls     = "1.2"
+  fips    = false
+  enabled = true
 
   connection = {
     type    = "open"
@@ -165,6 +171,11 @@ module "inbox" {
         { bounce = { sender = "postmaster@${local.domain}", reason = "SPF and DKIM failed" } },
         { drop = true },
       ]
+    },
+    {
+      name       = "mark-customers"
+      conditions = [{ property = "MAIL_FROM", operator = "IN_ADDRESS_LIST", values = ["customers"] }]
+      actions    = [{ add_header = { name = "X-Customer", value = "yes" } }]
     },
     {
       name = "keep-everything"

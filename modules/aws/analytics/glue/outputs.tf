@@ -76,6 +76,12 @@ output "schema_arns" {
   value       = { for label, schema in aws_glue_schema.this : label => schema.arn }
 }
 
+output "zero_etl_role_arns" {
+  description = "Label of each target of zero_etl to the ARN of the role that writes there, for grants of Lake Formation, bucket policies and key policies."
+  type        = map(string)
+  value       = local.zero_etl_role_arns
+}
+
 output "alarm_arns" {
   description = "Alarm key to alarm ARN, for a composite alarm. Empty when alarms are off."
   type        = map(string)

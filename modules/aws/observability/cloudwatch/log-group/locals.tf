@@ -40,6 +40,61 @@ locals {
     }
   })
 
+  query_targets           = [for query in values(var.scheduled_queries) : query.s3 if query.s3 != null]
+  query_role_arn          = var.scheduled_query_roles.query_role == null ? one(module.query_role[*].arn) : var.scheduled_query_roles.query_role.arn
+  query_delivery_role_arn = var.scheduled_query_roles.delivery_role == null ? one(module.query_delivery_role[*].arn) : var.scheduled_query_roles.delivery_role.arn
+
+  query_log_groups = distinct(concat([aws_cloudwatch_log_group.this.arn], flatten([for query in values(var.scheduled_queries) : query.more_log_group_arns])))
+  query_log_keys   = concat(data.aws_kms_key.this[*].arn, flatten([for query in values(var.scheduled_queries) : query.more_kms_key_arns]))
+
+  query_statements = concat(
+    [
+      {
+        Sid      = "SearchLogs"
+        Effect   = "Allow"
+        Action   = ["logs:StartQuery", "logs:GetQueryResults"]
+        Resource = flatten([for arn in local.query_log_groups : [arn, "${arn}:*"]])
+      },
+      {
+        Sid      = "ActionsWithoutResource"
+        Effect   = "Allow"
+        Action   = ["logs:StopQuery", "logs:DescribeLogGroups"]
+        Resource = "*"
+      },
+    ],
+    [
+      for keys in length(local.query_log_keys) > 0 ? [local.query_log_keys] : [] : {
+        Sid      = "ReadEncryptedLogs"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt", "kms:DescribeKey"]
+        Resource = distinct(keys)
+      }
+    ],
+  )
+
+  query_delivery_statements = concat(
+    [
+      {
+        Sid       = "WriteResults"
+        Effect    = "Allow"
+        Action    = ["s3:PutObject"]
+        Resource  = distinct([for target in local.query_targets : "${target.bucket_arn}/${target.path}*"])
+        Condition = { StringEquals = { "aws:ResourceAccount" = data.aws_caller_identity.current.account_id } }
+      },
+    ],
+    [
+      for target in local.query_targets : {
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey"]
+        Resource = target.kms_key_arn
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.${split(":", target.kms_key_arn)[3]}.${data.aws_partition.current.dns_suffix}" }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = "${target.bucket_arn}*" }
+        }
+      } if target.kms_key_arn != null
+    ],
+  )
+
   possible_alarms = merge(
     {
       for key in keys(var.subscription_filters) : "${key}_delivery_errors" => {
@@ -94,7 +149,9 @@ locals {
     {
       for key in length(var.transformer) > 0 ? ["transformation_errors"] : [] : key => {
         problem    = "The transformer cannot read some log lines of ${var.log_group_name}. Compare its parser with a line of the log group."
-        query      = "SELECT SUM(TransformationErrors) FROM SCHEMA(\"AWS/Logs\", LogGroupName) WHERE LogGroupName = '${var.log_group_name}'"
+        namespace  = "AWS/Logs"
+        metric     = "TransformationErrors"
+        dimensions = { LogGroupName = var.log_group_name }
         operator   = "GreaterThanOrEqualToThreshold"
         threshold  = 1
         period     = 300

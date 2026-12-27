@@ -91,7 +91,7 @@ run "public_zone" {
     }
 
     records = {
-      text      = { description = "A value above 255 characters", name = "long", type = "TXT", values = [join("", [for index in range(300) : "a"])] }
+      text      = { description = "A value above 255 characters", protected = true, name = "long", type = "TXT", values = [join("", [for index in range(300) : "a"])] }
       primary   = { description = "Failover, first", name = "failover", type = "A", values = ["203.0.113.1"], routing = { failover = "PRIMARY" }, health_check = "site" }
       secondary = { description = "Failover, second", name = "failover", type = "A", values = ["203.0.113.2"], routing = { failover = "SECONDARY" } }
       office    = { description = "Office network", name = "ip", type = "A", values = ["203.0.113.3"], routing = { ip_based = { collection = "networks", location = "office" } } }
@@ -140,11 +140,97 @@ run "private_zone" {
     type        = "private"
     main_vpc    = { id = run.setup_vpc.id }
     vpcs        = { second = { id = run.setup_second_vpc.id } }
-    records     = { app = { description = "An app in the VPC", name = "app", type = "A", values = ["10.91.0.5"] } }
+    records     = { app = { description = "An app in the VPC", protected = true, name = "app", type = "A", values = ["10.91.0.5"] } }
   }
 
   assert {
     condition     = aws_route53_zone_association.this["second"].vpc_id == run.setup_second_vpc.id && aws_route53_record.this["app"].fqdn == "app.zone-sbx.internal"
     error_message = "AWS must join both VPCs to the zone."
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.protection) == 1 && aws_cloudcontrolapi_resource.protection["app.zone-sbx.internal A"].id != ""
+    error_message = "AWS must protect the record."
+  }
+}
+
+run "private_zone_unlock_and_change" {
+  state_key = "private"
+
+  variables {
+    domain_name = "zone-sbx.internal"
+    type        = "private"
+    main_vpc    = { id = run.setup_vpc.id }
+    vpcs        = { second = { id = run.setup_second_vpc.id } }
+    records     = { app = { description = "An app in the VPC", name = "app", type = "A", values = ["10.91.0.6"] } }
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.protection) == 0 && one(aws_route53_record.this["app"].records) == "10.91.0.6"
+    error_message = "One apply must take the protection away first, and then change the record."
+  }
+}
+
+run "setup_source_vpc" {
+  state_key = "source_vpc"
+
+  module {
+    source = "../../vpc"
+  }
+
+  variables {
+    name       = "source"
+    cidr_block = "10.93.0.0/24"
+    encryption = "aws_key"
+    subnets = { data = { type = "isolated", cidr_blocks = {
+      "${substr(var.sandbox_zone, 0, length(var.sandbox_zone) - 1)}a" = "10.93.0.0/28"
+      "${substr(var.sandbox_zone, 0, length(var.sandbox_zone) - 1)}b" = "10.93.0.16/28"
+      "${substr(var.sandbox_zone, 0, length(var.sandbox_zone) - 1)}c" = "10.93.0.32/28"
+    } } }
+  }
+}
+
+run "setup_source_security_group" {
+  state_key = "source_security_group"
+
+  module {
+    source = "../../security-group"
+  }
+
+  variables {
+    description = "Route 53 sandbox test"
+    vpc_id      = run.setup_source_vpc.id
+    egress      = { all = { cidr_ipv4 = "10.93.0.0/24", from_port = 443, to_port = 443 } }
+  }
+}
+
+run "private_health_check" {
+  state_key = "source"
+
+  variables {
+    name        = "checks"
+    domain_name = "checks-sbx.internal"
+    type        = "private"
+    main_vpc    = { id = run.setup_source_vpc.id }
+
+    health_check_sources = {
+      test = { subnet_ids = run.setup_source_vpc.subnet_ids["data"], security_group_ids = [run.setup_source_security_group.id] }
+    }
+
+    health_checks = {
+      app = { endpoint = { ip_address = "10.93.0.5", private = { source = "test" } } }
+    }
+
+    records = {
+      main  = { description = "Failover, first", name = "app", type = "A", values = ["10.93.0.5"], routing = { failover = "PRIMARY" }, health_check = "app" }
+      spare = { description = "Failover, second", name = "app", type = "A", values = ["10.93.0.6"], routing = { failover = "SECONDARY" } }
+    }
+
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = output.health_check_source_ids["test"] != "" && output.health_check_ids["app"] != "" && length(module.private_alarms.alarm_arns) == 1
+    error_message = "AWS must accept the source, a health check that uses it, and its alarm."
   }
 }

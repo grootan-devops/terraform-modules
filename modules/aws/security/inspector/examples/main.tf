@@ -74,5 +74,19 @@ module "inspector" {
     }
   }
 
+  cis_scans = {
+    servers = {
+      instance_tags = { Environment = ["prod"], CisScan = ["yes"] }
+      level         = 2
+      every         = "month"
+      on_weekdays   = ["SUNDAY"]
+      time          = "02:30"
+      time_zone     = "Europe/Berlin"
+      accounts      = ["ALL_ACCOUNTS"]
+    }
+
+    security-account = { instance_tags = { CisScan = ["yes"] } }
+  }
+
   depends_on = [module.inspector_admin]
 }

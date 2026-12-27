@@ -1,5 +1,13 @@
 data "aws_caller_identity" "current" {}
 
+data "aws_region" "current" {}
+
+data "aws_subnet" "source" {
+  for_each = merge([for label, source in var.health_check_sources : { for index, subnet_id in source.subnet_ids : "${label}/${index}" => subnet_id }]...)
+
+  id = each.value
+}
+
 data "aws_region" "us_east_1" {
   provider = aws.us_east_1
 

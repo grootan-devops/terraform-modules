@@ -24,6 +24,10 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_cloudcontrolapi_resource" {
+    defaults = { id = "al-0123456789abcdef" }
+  }
+
   mock_resource "aws_mailmanager_ingress_point" {
     defaults = {
       id       = "inp-0123456789abcdef"
@@ -1898,4 +1902,163 @@ run "key_of_other_account" {
   }
 
   expect_failures = [data.aws_kms_key.this]
+}
+
+run "address_lists" {
+  command   = apply
+  state_key = "lists"
+
+  variables {
+    tags               = { Team = "shop" }
+    allowed_recipients = ["arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-x1", "arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-x2"]
+    address_lists = {
+      staff     = { recipients = "allowed" }
+      closed    = { recipients = "blocked" }
+      customers = {}
+    }
+    rules = [{
+      name       = "customers"
+      conditions = [{ property = "MAIL_FROM", operator = "IN_ADDRESS_LIST", values = ["customers"] }, { property = "SUBJECT", values = ["customers"] }]
+      unless     = [{ property = "RECIPIENT", operator = "NOT_IN_ADDRESS_LIST", values = ["staff"] }]
+      actions    = [{ drop = true }]
+    }]
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.address_list["staff"]
+    values = { id = "al-staff" }
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.address_list["closed"]
+    values = { id = "al-closed" }
+  }
+
+  override_resource {
+    target = aws_cloudcontrolapi_resource.address_list["customers"]
+    values = { id = "al-customers" }
+  }
+
+  assert {
+    condition = jsondecode(aws_cloudcontrolapi_resource.address_list["staff"].desired_state) == {
+      AddressListName = "shop-prod-inbox-staff"
+      Tags            = [{ Key = "Application", Value = "shop" }, { Key = "Environment", Value = "prod" }, { Key = "ManagedBy", Value = "Terraform" }, { Key = "Name", Value = "shop-prod-inbox-staff" }, { Key = "Team", Value = "shop" }]
+    }
+    error_message = "A list must have only a name and tags, and never an address."
+  }
+
+  assert {
+    condition     = [for statement in aws_mailmanager_traffic_policy.this.policy_statement : "${statement.action} ${one(statement.condition[0].boolean_expression[0].evaluate[0].is_in_address_list[0].address_lists)}"] == ["DENY arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-closed", "ALLOW arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-x1", "ALLOW arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-x2", "ALLOW arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-staff"]
+    error_message = "Each list needs its own statement, because AWS takes one list in a condition."
+  }
+
+  assert {
+    condition     = aws_mailmanager_rule_set.this.rule[0].condition[0].boolean_expression[0].evaluate[0].is_in_address_list[0].address_lists == tolist(["arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-customers"]) && aws_mailmanager_rule_set.this.rule[0].condition[1].string_expression[0].values == tolist(["customers"]) && aws_mailmanager_rule_set.this.rule[0].unless[0].boolean_expression[0].operator == "IS_FALSE" && aws_mailmanager_rule_set.this.rule[0].unless[0].boolean_expression[0].evaluate[0].is_in_address_list[0].address_lists == tolist(["arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-staff"])
+    error_message = "A label must become the ARN only where a list is asked for."
+  }
+
+  assert {
+    condition     = output.address_list_arns["customers"] == "arn:aws:ses:eu-central-1:111122223333:mailmanager-address-list/al-customers" && length(output.dns_records) == 0
+    error_message = "Other calls need the ARN, and a list gives no domain for an MX record."
+  }
+}
+
+run "address_list_cannot_be_renamed" {
+  command   = plan
+  state_key = "lists"
+
+  variables {
+    name          = "other"
+    address_lists = { staff = { recipients = "allowed" } }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.address_list]
+}
+
+run "address_lists_off_again" {
+  command   = apply
+  state_key = "lists"
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.address_list) + length(terraform_data.address_list) + length(output.address_list_arns) == 0 && length(aws_mailmanager_rule_set.this.rule) == 1
+    error_message = "Without the input the lists must go."
+  }
+}
+
+run "only_an_address_list" {
+  command   = plan
+  state_key = "only_list"
+
+  variables {
+    allowed_recipients = []
+    address_lists      = { staff = { recipients = "allowed" } }
+  }
+
+  assert {
+    condition     = length(aws_mailmanager_traffic_policy.this.policy_statement) == 1
+    error_message = "A list alone is enough to say who gets mail."
+  }
+}
+
+run "nobody_allowed" {
+  command = plan
+
+  variables {
+    allowed_recipients = []
+    address_lists      = { staff = { recipients = "blocked" } }
+  }
+
+  expect_failures = [var.allowed_recipients]
+}
+
+run "wrong_address_list_label" {
+  command = plan
+
+  variables {
+    address_lists = { Staff = {} }
+  }
+
+  expect_failures = [var.address_lists]
+}
+
+run "wrong_address_list_recipients" {
+  command = plan
+
+  variables {
+    address_lists = { staff = { recipients = "all" } }
+  }
+
+  expect_failures = [var.address_lists]
+}
+
+run "too_many_address_lists" {
+  command = plan
+
+  variables {
+    address_lists = { for number in range(101) : "list-${number}" => {} }
+  }
+
+  expect_failures = [var.address_lists]
+}
+
+run "too_many_policy_statements" {
+  command = plan
+
+  variables {
+    allowed_sources = ["192.0.2.0/24", "2001:db8::/32"]
+    address_lists   = { for number in range(10) : "list-${number}" => { recipients = "allowed" } }
+  }
+
+  expect_failures = [aws_mailmanager_traffic_policy.this]
+}
+
+run "two_lists_in_one_condition" {
+  command = plan
+
+  variables {
+    address_lists = { a = {}, b = {} }
+    rules         = [{ name = "x", conditions = [{ property = "RECIPIENT", operator = "IN_ADDRESS_LIST", values = ["a", "b"] }], actions = [{ drop = true }] }]
+  }
+
+  expect_failures = [aws_mailmanager_rule_set.this]
 }

@@ -34,6 +34,12 @@ output "archive_arn" {
   value       = one(aws_mailmanager_archive.this[*].arn)
 }
 
+output "address_list_arns" {
+  description = "Label of address_lists to the ARN of the list, for allowed_recipients and rules of another call. The end of the ARN is the ID that the commands for filling the list need."
+  type        = map(string)
+  value       = local.address_list_arns
+}
+
 output "role_arn" {
   description = "ARN of the role that runs the rules, for the policy of a bucket or key in another account. null when the module makes none."
   type        = string

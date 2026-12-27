@@ -13,6 +13,11 @@ resource "terraform_data" "descriptions" {
       condition     = length(local.mixed_routing) == 0
       error_message = "records with the same name and type must all use the same kind of routing: ${join(", ", local.mixed_routing)}."
     }
+
+    precondition {
+      condition     = length(local.mixed_protection) == 0
+      error_message = "records with the same name and type must all have the same protected: ${join(", ", local.mixed_protection)}. AWS protects a name and type, and not one of its answers."
+    }
   }
 }
 

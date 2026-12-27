@@ -56,6 +56,19 @@ locals {
     } if try(var.single.schedule[action], null) != null
   }
 
+  schedule_key_statements = {
+    for sid, statement in {
+      UseDiskKey = {
+        actions    = ["kms:CreateGrant"]
+        conditions = [{ test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] }]
+      }
+      ReadSchedule = {
+        actions    = ["kms:Decrypt"]
+        conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:scheduler:schedule:arn", values = ["arn:${local.partition}:scheduler:${local.region}:${local.account_id}:schedule/default/${local.short_name}-ec2-*"] }]
+      }
+    } : sid => merge(statement, { resources = [var.kms_key_arn] }) if var.encryption == "customer_key"
+  }
+
   schedule_statements = merge(
     {
       StartAndStop = {
@@ -63,18 +76,36 @@ locals {
         resources = [for instance in values(aws_instance.this) : instance.arn]
       }
     },
+    local.schedule_key_statements,
+  )
+
+  week_days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+
+  maintenance_blocks = flatten([
+    for time in values(var.maintenance_times) : [
+      for day in local.week_days : { start = index(local.week_days, day) * 24 + time.start_hour, hours = time.hours } if contains(time.days, day)
+    ]
+  ])
+
+  maintenance_ranges = [
+    for block in local.maintenance_blocks : {
+      StartWeekDay = local.week_days[floor(block.start / 24)]
+      StartHour    = block.start % 24
+      EndWeekDay   = local.week_days[floor((block.start + block.hours) / 24) % 7]
+      EndHour      = (block.start + block.hours) % 24
+    }
+  ]
+
+  maintenance_window_id = one([for window in aws_cloudcontrolapi_resource.maintenance : element(split("/", window.id), -1)])
+
+  maintenance_statements = merge(
     {
-      for sid, statement in {
-        UseDiskKey = {
-          actions    = ["kms:CreateGrant"]
-          conditions = [{ test = "Bool", variable = "kms:GrantIsForAWSResource", values = ["true"] }]
-        }
-        ReadSchedule = {
-          actions    = ["kms:Decrypt"]
-          conditions = [{ test = "ArnLike", variable = "kms:EncryptionContext:aws:scheduler:schedule:arn", values = ["arn:${local.partition}:scheduler:${local.region}:${local.account_id}:schedule/default/${local.short_name}-ec2-*"] }]
-        }
-      } : sid => merge(statement, { resources = [var.kms_key_arn] }) if var.encryption == "customer_key"
+      ConnectWindow = {
+        actions   = ["ec2:AssociateInstanceEventWindow"]
+        resources = ["arn:${local.partition}:ec2:${local.region}:${local.account_id}:instance-event-window/${coalesce(local.maintenance_window_id, "none")}"]
+      }
     },
+    { for sid, statement in local.schedule_key_statements : sid => statement if sid == "ReadSchedule" },
   )
 
   reservation_subnets = try(var.capacity_reservation.create, false) ? { for index in range(length(local.subnet_ids)) : tostring(index) => index } : {}

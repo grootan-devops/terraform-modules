@@ -148,6 +148,53 @@ variable "registry_statements" {
   }
 }
 
+variable "signing" {
+  description = "ECR signs each new image when it is pushed, by a label, at most 10 rules. Off by default. repositories: filters for the full repository names, where * is any text (all without it). valid_months: how long a signature counts, 135 by default, and a change makes a new signing profile. other_accounts: IDs of accounts whose roles push into this registry and need to sign. profile = { arn } takes your own signing profile of AWS Signer in place of the one that the module makes. Each role that pushes needs signing_policy_json."
+  type = map(object({
+    repositories   = optional(set(string), [])
+    valid_months   = optional(number, 135)
+    other_accounts = optional(set(string), [])
+    profile        = optional(object({ arn = string }), null)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length(var.signing) <= 10
+    error_message = "signing allows 10 entries. Got ${length(var.signing)}."
+  }
+
+  validation {
+    condition     = length([for label in keys(var.signing) : label if !can(regex("^[a-z][a-z0-9-]{0,15}$", label))]) == 0
+    error_message = "signing keys start with a lowercase letter and have at most 16 lowercase letters, digits and -. Invalid keys: ${join(", ", [for label in keys(var.signing) : label if !can(regex("^[a-z][a-z0-9-]{0,15}$", label))])}."
+  }
+
+  validation {
+    condition     = length([for label, rule in var.signing : label if length(rule.repositories) > 100 || length([for filter in rule.repositories : filter if !can(regex("^([a-z0-9*]+([._-][a-z0-9*]+)*/)*[a-z0-9*]+([._-][a-z0-9*]+)*$", filter)) || length(filter) > 256]) > 0]) == 0
+    error_message = "signing[*].repositories takes at most 100 names of at most 256 lowercase letters, digits, . _ - / and *, where * is any text. Invalid keys: ${join(", ", [for label, rule in var.signing : label if length(rule.repositories) > 100 || length([for filter in rule.repositories : filter if !can(regex("^([a-z0-9*]+([._-][a-z0-9*]+)*/)*[a-z0-9*]+([._-][a-z0-9*]+)*$", filter)) || length(filter) > 256]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for label, rule in var.signing : label if !try(rule.valid_months >= 1 && floor(rule.valid_months) == rule.valid_months, false)]) == 0
+    error_message = "signing[*].valid_months must be a whole number of at least 1. Invalid keys: ${join(", ", [for label, rule in var.signing : label if !try(rule.valid_months >= 1 && floor(rule.valid_months) == rule.valid_months, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, rule in var.signing : label if length([for account in rule.other_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0]) == 0
+    error_message = "signing[*].other_accounts must be account IDs of 12 digits. Invalid keys: ${join(", ", [for label, rule in var.signing : label if length([for account in rule.other_accounts : account if !can(regex("^[0-9]{12}$", account))]) > 0])}."
+  }
+
+  validation {
+    condition     = length([for label, rule in var.signing : label if !(rule.profile == null ? true : can(regex("^arn:aws(-[a-z]+)*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[a-zA-Z0-9_]{2,64}$", rule.profile.arn)))]) == 0
+    error_message = "signing[*].profile.arn must be the ARN of a signing profile without its version, such as arn:aws:signer:eu-west-1:111122223333:/signing-profiles/images. Invalid keys: ${join(", ", [for label, rule in var.signing : label if !(rule.profile == null ? true : can(regex("^arn:aws(-[a-z]+)*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[a-zA-Z0-9_]{2,64}$", rule.profile.arn)))])}."
+  }
+
+  validation {
+    condition     = length([for label, rule in var.signing : label if rule.profile != null && (length(rule.other_accounts) > 0 || rule.valid_months != 135)]) == 0
+    error_message = "signing[*].other_accounts and valid_months belong to the profile that the module makes. Set them on your own profile. Invalid keys: ${join(", ", [for label, rule in var.signing : label if rule.profile != null && (length(rule.other_accounts) > 0 || rule.valid_months != 135)])}."
+  }
+}
+
 variable "blob_mounting" {
   description = "Repositories share layers that are the same, so pushes are faster and take less space. Null leaves the setting alone. Removing it does not turn it off: set false first."
   type        = bool

@@ -669,3 +669,476 @@ run "alarms_threshold_fails" {
 
   expect_failures = [var.alarms]
 }
+
+run "no_index_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.index) + length(aws_opensearchserverless_access_policy.indexes) + length(terraform_data.index) + length(output.index_names) == 0
+    error_message = "Without indexes nothing more may exist."
+  }
+}
+
+run "vector_index_for_bedrock" {
+  command   = apply
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    writer_arns         = { knowledge = "arn:aws:iam::111122223333:role/knowledge" }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/ci/deploy", people = "arn:aws:iam::111122223333:role/admin" }
+    indexes             = { handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword" }, for_bedrock = true } }
+  }
+
+  assert {
+    condition     = aws_cloudcontrolapi_resource.index["handbook"].type_name == "AWS::OpenSearchServerless::CollectionIndex" && jsondecode(aws_cloudcontrolapi_resource.index["handbook"].desired_state).Id == "abc123" && jsondecode(aws_cloudcontrolapi_resource.index["handbook"].desired_state).IndexName == "handbook"
+    error_message = "The index belongs to this collection."
+  }
+
+  assert {
+    condition = jsonencode(jsondecode(jsondecode(aws_cloudcontrolapi_resource.index["handbook"].desired_state).IndexSchema)) == jsonencode({
+      mappings = { properties = {
+        AMAZON_BEDROCK_METADATA   = { type = "text", index = false }
+        AMAZON_BEDROCK_TEXT_CHUNK = { type = "text", index = true }
+        embedding                 = { type = "knn_vector", dimension = 1024, space_type = "l2", method = { name = "hnsw", engine = "faiss" } }
+        team                      = { type = "keyword" }
+      } }
+      settings = { index = { knn = true } }
+    })
+    error_message = "The index must have the fields that Bedrock needs."
+  }
+
+  assert {
+    condition = jsonencode(jsondecode(aws_opensearchserverless_access_policy.indexes[0].policy)) == jsonencode([{
+      Description = "Make, change and delete indexes, without reading or writing documents"
+      Principal   = ["arn:aws:iam::111122223333:role/admin", "arn:aws:iam::111122223333:role/ci/deploy"]
+      Rules = [
+        { Permission = ["aoss:DescribeCollectionItems"], Resource = ["collection/shop-dev-products"], ResourceType = "collection" },
+        { Permission = ["aoss:CreateIndex", "aoss:DeleteIndex", "aoss:DescribeIndex", "aoss:UpdateIndex"], Resource = ["index/shop-dev-products/handbook"], ResourceType = "index" },
+      ]
+    }])
+    error_message = "Terraform may manage this index, and never read or write a document."
+  }
+
+  assert {
+    condition     = can(regex("^shop-dev-products-index-[0-9a-f]{4}$", aws_opensearchserverless_access_policy.indexes[0].name)) && length(aws_opensearchserverless_access_policy.data) == 1
+    error_message = "The policy of Terraform must be apart from the one of the writers."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_opensearchserverless_security_policy.network.policy)[0].SourceServices) == jsonencode(["aoss.amazonaws.com", "bedrock.amazonaws.com"]) && !jsondecode(aws_opensearchserverless_security_policy.network.policy)[0].AllowFromPublic
+    error_message = "AWS needs its own service in the network policy to reach a private collection."
+  }
+
+  assert {
+    condition     = output.index_names == tomap({ handbook = "handbook" })
+    error_message = "The output must have the name."
+  }
+}
+
+run "another_index_is_added" {
+  command   = apply
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes = {
+      handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword" }, for_bedrock = true }
+      photos   = { vectors = { front = { dimensions = 16000, distance = "cosinesimil", compression = "1x" }, bits = { dimensions = 8, binary = true } } }
+      notes    = { fields = { title = "text" } }
+    }
+  }
+
+  assert {
+    condition = jsonencode(jsondecode(jsondecode(aws_cloudcontrolapi_resource.index["photos"].desired_state).IndexSchema)) == jsonencode({
+      mappings = { properties = {
+        bits  = { type = "knn_vector", dimension = 8, space_type = "hamming", data_type = "binary" }
+        front = { type = "knn_vector", dimension = 16000, space_type = "cosinesimil", compression_level = "1x" }
+      } }
+      settings = { index = { knn = true } }
+    })
+    error_message = "Each field of a vector must reach the index."
+  }
+
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.index["notes"].desired_state).IndexSchema == jsonencode({ mappings = { properties = { title = { type = "text" } } } })
+    error_message = "An index without vectors needs no settings."
+  }
+}
+
+run "new_field_without_vectors_is_fine" {
+  command   = apply
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes = {
+      handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword" }, for_bedrock = true }
+      notes    = { fields = { title = "text", written = "date" } }
+    }
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.index) == 2 && strcontains(jsondecode(aws_cloudcontrolapi_resource.index["notes"].desired_state).IndexSchema, "written")
+    error_message = "A new field must reach the index."
+  }
+}
+
+run "new_vector_size_stops_fails" {
+  command   = plan
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { handbook = { vectors = { embedding = { dimensions = 512 } }, fields = { team = "keyword" }, for_bedrock = true }, notes = { fields = { title = "text", written = "date" } } }
+  }
+
+  expect_failures = [terraform_data.index["handbook"]]
+}
+
+run "new_field_next_to_vectors_stops_fails" {
+  command   = plan
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword", topic = "keyword" }, for_bedrock = true }, notes = { fields = { title = "text", written = "date" } } }
+  }
+
+  expect_failures = [terraform_data.index["handbook"]]
+}
+
+run "new_type_of_field_stops_fails" {
+  command   = plan
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword" }, for_bedrock = true }, notes = { fields = { title = "keyword", written = "date" } } }
+  }
+
+  expect_failures = [terraform_data.index["notes/title"]]
+}
+
+run "new_type_of_added_field_stops_fails" {
+  command   = plan
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword" }, for_bedrock = true }, notes = { fields = { title = "text", written = "keyword" } } }
+  }
+
+  expect_failures = [terraform_data.index["notes/written"]]
+}
+
+run "vectors_in_old_index_stops_fails" {
+  command   = plan
+  state_key = "indexes"
+
+  variables {
+    type                = "vector"
+    network             = { bedrock = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { handbook = { vectors = { embedding = { dimensions = 1024 } }, fields = { team = "keyword" }, for_bedrock = true }, notes = { vectors = { embedding = { dimensions = 8 } } } }
+  }
+
+  expect_failures = [terraform_data.index["notes"]]
+}
+
+run "indexes_off_again" {
+  command   = apply
+  state_key = "indexes"
+
+  variables {
+    type    = "vector"
+    network = { bedrock = true }
+    indexes = null
+  }
+
+  assert {
+    condition     = length(aws_cloudcontrolapi_resource.index) + length(aws_opensearchserverless_access_policy.indexes) == 0 && jsonencode(jsondecode(aws_opensearchserverless_security_policy.network.policy)[0].SourceServices) == jsonencode(["bedrock.amazonaws.com"]) && aws_opensearchserverless_collection.this.id == "abc123"
+    error_message = "The indexes, the rights of Terraform and the way in must go, and the collection must stay."
+  }
+}
+
+run "public_collection_with_index" {
+  command = plan
+
+  variables {
+    collection_name     = "a2345678901234567890123456789012"
+    network             = { public = true }
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { products = { fields = { a = "binary", b = "boolean", c = "byte", d = "date", e = "double", f = "float", g = "geo_point", h = "integer", i = "ip", j = "keyword", k = "long", l = "short", m = "text" } } }
+  }
+
+  assert {
+    condition     = !can(jsondecode(aws_opensearchserverless_security_policy.network.policy)[0].SourceServices) && length(aws_opensearchserverless_access_policy.indexes[0].name) <= 32
+    error_message = "A public collection needs no service in its policy, and a long name must fit."
+  }
+}
+
+run "index_name_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { Docs = { fields = { a = "text" } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_null_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = null }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_empty_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = {} }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_field_name_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { fields = { "a.b" = "text" } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_field_twice_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8 } }, fields = { embedding = "text" } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_field_type_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { fields = { a = "knn_vector" } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_dimensions_zero_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 0 } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_dimensions_16001_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 16001 } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_binary_dimensions_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 9, binary = true } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_distance_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8, distance = "hamming" } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_binary_distance_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8, binary = true, distance = "innerproduct" } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_compression_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8, compression = "4x" } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_binary_compression_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8, binary = true, compression = "1x" } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_bedrock_without_vector_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { fields = { a = "text" }, for_bedrock = true } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_bedrock_field_twice_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8 } }, fields = { AMAZON_BEDROCK_METADATA = "text" }, for_bedrock = true } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_vectors_in_search_fails" {
+  command = plan
+
+  variables {
+    type                = "search"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { vectors = { embedding = { dimensions = 8 } } } }
+  }
+
+  expect_failures = [var.indexes]
+}
+
+run "index_without_terraform_role_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = {}
+    indexes             = { docs = { fields = { a = "text" } } }
+  }
+
+  expect_failures = [var.terraform_role_arns]
+}
+
+run "terraform_role_without_index_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = {}
+  }
+
+  expect_failures = [var.terraform_role_arns]
+}
+
+run "terraform_role_session_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { me = "arn:aws:sts::111122223333:assumed-role/admin/me" }
+    indexes             = { docs = { fields = { a = "text" } } }
+  }
+
+  expect_failures = [var.terraform_role_arns]
+}
+
+run "terraform_role_other_account_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { other = "arn:aws:iam::444455556666:role/deploy" }
+    indexes             = { docs = { fields = { a = "text" } } }
+  }
+
+  expect_failures = [aws_opensearchserverless_access_policy.indexes[0]]
+}
+
+run "index_too_long_fails" {
+  command = plan
+
+  variables {
+    type                = "vector"
+    terraform_role_arns = { pipeline = "arn:aws:iam::111122223333:role/deploy" }
+    indexes             = { docs = { fields = { for i in range(200) : "field_${i}" => "keyword" } } }
+  }
+
+  expect_failures = [aws_cloudcontrolapi_resource.index["docs"]]
+}

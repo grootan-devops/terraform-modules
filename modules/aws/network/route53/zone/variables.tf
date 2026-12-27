@@ -206,7 +206,7 @@ variable "accelerated_recovery" {
 }
 
 variable "records" {
-  description = "Records of the zone, by a label of your choice. description says why the record exists and is required: AWS has no such field, so it is kept in the Terraform state and shown in the plan. name is the part before the domain, or the full name; leave it out for the domain itself. type, ttl (300 seconds) and values, or alias for a load balancer, CloudFront and other AWS targets: name, zone_id (left out: this zone) and evaluate_target_health. routing makes one of several answers for the same name and type, and takes exactly one of weight, latency_region, failover, geolocation, geoproximity, ip_based and multivalue. health_check is a key of health_checks, health_check_id an ID from another module. set_identifier is the label unless you set it. allow_overwrite takes over a record that exists."
+  description = "Records of the zone, by a label of your choice. description says why the record exists and is required: AWS has no such field, so it is kept in the Terraform state and shown in the plan. name is the part before the domain, or the full name; leave it out for the domain itself. type, ttl (300 seconds) and values, or alias for a load balancer, CloudFront and other AWS targets: name, zone_id (left out: this zone) and evaluate_target_health. routing makes one of several answers for the same name and type, and takes exactly one of weight, latency_region, failover, geolocation, geoproximity, ip_based and multivalue. health_check is a key of health_checks, health_check_id an ID from another module. set_identifier is the label unless you set it. allow_overwrite takes over a record that exists. protected = true lets nobody change or delete the record, also not Terraform, until it is false again: see Protected records in the README."
   type = map(object({
     description     = string
     name            = optional(string, "")
@@ -217,6 +217,7 @@ variable "records" {
     health_check    = optional(string, null)
     health_check_id = optional(string, null)
     allow_overwrite = optional(bool, false)
+    protected       = optional(bool, false)
     alias = optional(object({
       name                   = string
       zone_id                = optional(string, null)
@@ -400,7 +401,7 @@ variable "exclusive_records" {
 }
 
 variable "health_checks" {
-  description = "Health checks that decide if a record gets traffic, by a label. Each has exactly one of: endpoint, a public address that Route 53 calls from outside (protocol HTTPS, HTTP or TCP, domain_name or ip_address, port, path, search_string, interval_seconds 30 or 10, failure_threshold 3, regions, measure_latency); alarm, a CloudWatch alarm, also for private servers (name, region, when_no_data, triggers); calculated, which combines others (health_checks as labels, health_check_ids, healthy_threshold); routing_control, a switch of network/arc (arn). inverted turns the result around, disabled counts as healthy."
+  description = "Health checks that decide if a record gets traffic, by a label. Each has exactly one of: endpoint, a public address that Route 53 calls from outside (protocol HTTPS, HTTP or TCP, domain_name or ip_address, port, path, search_string, interval_seconds 30 or 10, failure_threshold 3, regions, measure_latency), or with private = { source } or { source_id } an address inside your network; alarm, a CloudWatch alarm (name, region, when_no_data, triggers); calculated, which combines others (health_checks as labels, health_check_ids, healthy_threshold); routing_control, a switch of network/arc (arn). inverted turns the result around, disabled counts as healthy."
   type = map(object({
     inverted = optional(bool, false)
     disabled = optional(bool, false)
@@ -415,6 +416,10 @@ variable "health_checks" {
       failure_threshold = optional(number, 3)
       measure_latency   = optional(bool, false)
       regions           = optional(set(string), null)
+      private = optional(object({
+        source    = optional(string, null)
+        source_id = optional(string, null)
+      }), null)
     }), null)
     alarm = optional(object({
       name         = string
@@ -453,8 +458,8 @@ variable "health_checks" {
   }
 
   validation {
-    condition     = length([for key, value in var.health_checks : key if can(regex("^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)", value.endpoint.ip_address))]) == 0
-    error_message = "health_checks[*].endpoint.ip_address must be public: Route 53 calls it from outside. For a private server use alarm. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if can(regex("^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)", value.endpoint.ip_address))])}."
+    condition     = length([for key, value in var.health_checks : key if try(value.endpoint.private == null, false) && can(regex("^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)", value.endpoint.ip_address))]) == 0
+    error_message = "health_checks[*].endpoint.ip_address must be public: Route 53 calls it from outside. For a private server set private. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if try(value.endpoint.private == null, false) && can(regex("^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)", value.endpoint.ip_address))])}."
   }
 
   validation {
@@ -498,6 +503,31 @@ variable "health_checks" {
   }
 
   validation {
+    condition     = length([for key, value in var.health_checks : key if try(value.endpoint.private != null, false) && !try((value.endpoint.private.source == null) != (value.endpoint.private.source_id == null) && (value.endpoint.private.source == null ? true : contains(keys(var.health_check_sources), value.endpoint.private.source)), false)]) == 0
+    error_message = "health_checks[*].endpoint.private needs exactly one of source, a key of health_check_sources, and source_id. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if try(value.endpoint.private != null, false) && !try((value.endpoint.private.source == null) != (value.endpoint.private.source_id == null) && (value.endpoint.private.source == null ? true : contains(keys(var.health_check_sources), value.endpoint.private.source)), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.health_checks : key if try(value.endpoint.private.source_id, null) == null ? false : !can(regex("^[^/: ]{1,64}$", value.endpoint.private.source_id))]) == 0
+    error_message = "health_checks[*].endpoint.private.source_id must be the ID of a health check source, not its ARN. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if try(value.endpoint.private.source_id, null) == null ? false : !can(regex("^[^/: ]{1,64}$", value.endpoint.private.source_id))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.health_checks : key if try(value.endpoint.private != null, false) && (value.disabled || try(value.endpoint.regions, null) != null)]) == 0
+    error_message = "A private health check takes no regions, because it runs in the Region of its source, and Cloud Control cannot disable one: take it off the record instead. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if try(value.endpoint.private != null, false) && (value.disabled || try(value.endpoint.regions, null) != null)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.health_checks : key if try(value.endpoint.private != null, false) && can(regex("^(0\\.|127\\.|169\\.254\\.|22[4-9]\\.|23[0-9]\\.|::|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:|fd00:0?ec2:)", lower(value.endpoint.ip_address)))]) == 0
+    error_message = "A private health check cannot call loopback, link-local or multicast addresses, or those that AWS keeps for itself. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if try(value.endpoint.private != null, false) && can(regex("^(0\\.|127\\.|169\\.254\\.|22[4-9]\\.|23[0-9]\\.|::|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:|fd00:0?ec2:)", lower(value.endpoint.ip_address)))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.health_checks : key if value.calculated == null ? false : length([for child in value.calculated.health_checks : child if try(var.health_checks[child].endpoint.private != null, false)]) > 0]) == 0
+    error_message = "AWS cannot use a private health check in a calculated one. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if value.calculated == null ? false : length([for child in value.calculated.health_checks : child if try(var.health_checks[child].endpoint.private != null, false)]) > 0])}."
+  }
+
+  validation {
     condition     = length([for key, value in var.health_checks : key if !try(value.calculated.healthy_threshold >= 0 && value.calculated.healthy_threshold <= 256, value.calculated == null)]) == 0
     error_message = "health_checks[*].calculated.healthy_threshold must be from 0 to 256. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if !try(value.calculated.healthy_threshold >= 0 && value.calculated.healthy_threshold <= 256, value.calculated == null)])}."
   }
@@ -505,6 +535,36 @@ variable "health_checks" {
   validation {
     condition     = length([for key, value in var.health_checks : key if value.routing_control == null ? false : !can(regex("^arn:aws[a-z-]*:route53-recovery-control::[0-9]{12}:controlpanel/[0-9a-f]+/routingcontrol/[0-9a-f]+$", value.routing_control.arn))]) == 0
     error_message = "health_checks[*].routing_control.arn must be the ARN of a routing control, from routing_control_arns of network/arc. Invalid keys: ${join(", ", [for key, value in var.health_checks : key if value.routing_control == null ? false : !can(regex("^arn:aws[a-z-]*:route53-recovery-control::[0-9]{12}:controlpanel/[0-9a-f]+/routingcontrol/[0-9a-f]+$", value.routing_control.arn))])}."
+  }
+}
+
+variable "health_check_sources" {
+  description = "Places in your VPC from which Route 53 calls private addresses, by a label. subnet_ids: one subnet in each of three Availability Zones of one VPC, two in us-west-1. security_group_ids: 1 to 10, which must let the calls out. Each source has a fixed price by the hour and serves 200 health checks, so share one with health_check_source_ids. A change makes a new source. Off by default."
+  type = map(object({
+    subnet_ids         = list(string)
+    security_group_ids = set(string)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key in keys(var.health_check_sources) : key if !can(regex("^[a-z][a-z0-9_-]{0,62}$", key))]) == 0
+    error_message = "health_check_sources keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 63. Invalid keys: ${join(", ", [for key in keys(var.health_check_sources) : key if !can(regex("^[a-z][a-z0-9_-]{0,62}$", key))])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.health_check_sources : key if !try(length(value.subnet_ids) >= 2 && length(value.subnet_ids) <= 3 && alltrue([for id in value.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", id))]), false)]) == 0
+    error_message = "health_check_sources[*].subnet_ids needs three subnet IDs, or two in us-west-1. Invalid keys: ${join(", ", [for key, value in var.health_check_sources : key if !try(length(value.subnet_ids) >= 2 && length(value.subnet_ids) <= 3 && alltrue([for id in value.subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", id))]), false)])}."
+  }
+
+  validation {
+    condition     = length([for key, value in var.health_check_sources : key if !try(length(value.security_group_ids) >= 1 && length(value.security_group_ids) <= 10 && alltrue([for id in value.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))]), false)]) == 0
+    error_message = "health_check_sources[*].security_group_ids needs 1 to 10 security group IDs. Invalid keys: ${join(", ", [for key, value in var.health_check_sources : key if !try(length(value.security_group_ids) >= 1 && length(value.security_group_ids) <= 10 && alltrue([for id in value.security_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))]), false)])}."
+  }
+
+  validation {
+    condition     = length(var.health_check_sources) == 0 || length(var.tags) <= 6
+    error_message = "With health_check_sources, tags allows at most 6 entries: AWS takes 10 for a source, and the module adds 4. Got ${length(var.tags)}."
   }
 }
 
@@ -618,12 +678,13 @@ variable "kms_key_arn" {
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default: set create = true. They are in us-east-1, and so must be the SNS topic. Keys: <health check>_unhealthy, dnssec_internal_failure and dnssec_key_needs_action, and dns_queries, which exists only with an entry in thresholds. disabled skips single keys."
+  description = "CloudWatch alarms, off by default: set create = true. They are in us-east-1, and so must be the SNS topic. Those of private health checks are in the Region of the provider and need private_sns_topic_arn, a topic there. Keys: <health check>_unhealthy, dnssec_internal_failure and dnssec_key_needs_action, and dns_queries, which exists only with an entry in thresholds. disabled skips single keys."
   type = object({
-    create        = optional(bool, false)
-    sns_topic_arn = optional(string, null)
-    disabled      = optional(set(string), [])
-    thresholds    = optional(map(number), {})
+    create                = optional(bool, false)
+    sns_topic_arn         = optional(string, null)
+    private_sns_topic_arn = optional(string, null)
+    disabled              = optional(set(string), [])
+    thresholds            = optional(map(number), {})
   })
   default  = {}
   nullable = false
@@ -631,6 +692,16 @@ variable "alarms" {
   validation {
     condition     = var.alarms.sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.sns_topic_arn))
     error_message = "alarms.sns_topic_arn must be null or the ARN of an SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = var.alarms.private_sns_topic_arn == null ? true : can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}(\\.fifo)?$", var.alarms.private_sns_topic_arn))
+    error_message = "alarms.private_sns_topic_arn must be null or the ARN of an SNS topic. Got \"${coalesce(var.alarms.private_sns_topic_arn, "null")}\"."
+  }
+
+  validation {
+    condition     = !var.alarms.create || length(local.private_checks) == 0 || (var.alarms.sns_topic_arn == null) == (var.alarms.private_sns_topic_arn == null)
+    error_message = "Set alarms.sns_topic_arn and alarms.private_sns_topic_arn together: the alarms of private health checks are in the Region of the provider, and cannot use a topic of us-east-1. When the provider is in us-east-1, use the same topic for both."
   }
 
   validation {

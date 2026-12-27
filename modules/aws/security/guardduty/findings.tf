@@ -39,7 +39,7 @@ resource "aws_guardduty_ipset" "this" {
 }
 
 resource "aws_guardduty_threatintelset" "this" {
-  for_each = var.threat_lists
+  for_each = var.threat_ip_lists
 
   detector_id = local.detector_id
   name        = "${local.rendered_name}-${each.key}"

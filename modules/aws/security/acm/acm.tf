@@ -1,4 +1,6 @@
 resource "aws_acm_certificate" "this" {
+  count = var.domain_name == null ? 0 : 1
+
   domain_name               = var.domain_name
   subject_alternative_names = var.other_names
   validation_method         = var.private_ca != null ? null : var.validation == "email" ? "EMAIL" : "DNS"
@@ -40,7 +42,7 @@ resource "aws_route53_record" "validation" {
 resource "aws_acm_certificate_validation" "this" {
   count = local.waits ? 1 : 0
 
-  certificate_arn         = aws_acm_certificate.this.arn
+  certificate_arn         = aws_acm_certificate.this[0].arn
   validation_record_fqdns = var.validation == "dns" ? [for record in aws_route53_record.validation : record.fqdn] : null
 
   timeouts {

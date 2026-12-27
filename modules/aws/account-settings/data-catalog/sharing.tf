@@ -1,5 +1,5 @@
 resource "aws_glue_resource_policy" "this" {
-  count = length(var.catalog_access) > 0 ? 1 : 0
+  count = length(var.catalog_access) + length(var.zero_etl) > 0 ? 1 : 0
 
   policy        = local.catalog_policy
   enable_hybrid = "TRUE"

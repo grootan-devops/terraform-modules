@@ -49,7 +49,7 @@ variable "tags" {
 }
 
 variable "sns_topic_arn" {
-  description = "SNS topic ARN used as the default alarm and OK action of every alarm, also of the composite ones. Null creates alarms with no default actions."
+  description = "SNS topic ARN used as the default alarm and OK action of every alarm, also of the log and composite ones. Null creates alarms with no default actions."
   type        = string
   default     = null
 
@@ -645,8 +645,183 @@ variable "alarms" {
   }
 }
 
+variable "log_alarms" {
+  description = "Alarms on a search in logs, by key. AWS runs query on log_group_arns every run_every_minutes, makes a number with aggregation, and compares it with threshold. Each run costs by the data that it reads. kms_key_arns are the keys of encrypted log groups. See the README for every field and its default."
+  type = map(object({
+    description                                             = string
+    log_group_arns                                          = list(string)
+    kms_key_arns                                            = optional(list(string), [])
+    query                                                   = string
+    aggregation                                             = optional(string, "count(*)")
+    run_every_minutes                                       = optional(number, 5)
+    window_minutes                                          = optional(number)
+    delay_seconds                                           = optional(number, 120)
+    comparison_operator                                     = string
+    threshold                                               = number
+    evaluation_periods                                      = optional(number, 1)
+    datapoints_to_alarm                                     = optional(number)
+    treat_missing_data                                      = optional(string, "missing")
+    actions_enabled                                         = optional(bool, true)
+    alarm_actions                                           = optional(list(string))
+    ok_actions                                              = optional(list(string))
+    insufficient_data_actions                               = optional(list(string))
+    log_lines                                               = optional(number, 0)
+    warm_up_period_duration_in_minutes                      = optional(number)
+    warm_up_only_start_evaluating_after_warm_up_period_ends = optional(bool, false)
+    tags_in_messages = optional(object({
+      only   = optional(set(string), [])
+      except = optional(set(string), [])
+    }))
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.log_alarms) : can(regex("^[a-z][a-z0-9_-]{0,127}$", key))])
+    error_message = "log_alarms keys must start with a lowercase letter and have only lowercase letters, digits, _ and -, at most 128. Invalid keys: ${join(", ", [for key in keys(var.log_alarms) : key if !can(regex("^[a-z][a-z0-9_-]{0,127}$", key))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm != null])
+    error_message = "log_alarms entries must not be null; remove the key instead. Null keys: ${join(", ", [for key, alarm in var.log_alarms : key if alarm == null])}."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.log_alarms), keys(var.alarms))) == 0
+    error_message = "log_alarms and alarms must not use the same key, because the names of the alarms would be the same. Used twice: ${join(", ", setintersection(keys(var.log_alarms), keys(var.alarms)))}."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.log_alarms) : length(var.application) + length(var.environment) + length(var.name) + length(key) + 3 <= 255])
+    error_message = "log_alarms names <application>-<environment>-<name>-<key> must be at most 255 characters."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(length(trimspace(alarm.description)) > 0 && length(alarm.description) <= 1024, false)])
+    error_message = "log_alarms[*].description must be 1 to 1,024 characters that say what to do when the alarm fires. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(length(trimspace(alarm.description)) > 0 && length(alarm.description) <= 1024, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(length(alarm.log_group_arns) >= 1 && length(alarm.log_group_arns) <= 50 && alltrue([for arn in alarm.log_group_arns : can(regex("^arn:aws[a-z-]*:logs:[a-z0-9-]+:[0-9]{12}:log-group:[A-Za-z0-9_./#-]{1,512}$", arn))]), false)])
+    error_message = "log_alarms[*].log_group_arns needs 1 to 50 ARNs of log groups, without :* at the end. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(length(alarm.log_group_arns) >= 1 && length(alarm.log_group_arns) <= 50 && alltrue([for arn in alarm.log_group_arns : can(regex("^arn:aws[a-z-]*:logs:[a-z0-9-]+:[0-9]{12}:log-group:[A-Za-z0-9_./#-]{1,512}$", arn))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alltrue([for arn in alarm.kms_key_arns : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))]), false)])
+    error_message = "log_alarms[*].kms_key_arns must be ARNs of KMS keys, not aliases. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alltrue([for arn in alarm.kms_key_arns : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(length(trimspace(alarm.query)) > 0 && length(alarm.query) <= 10000, false)])
+    error_message = "log_alarms[*].query must be 1 to 10,000 characters. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(length(trimspace(alarm.query)) > 0 && length(alarm.query) <= 10000, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(length(alarm.aggregation) <= 2048 && can(regex("^(?i:(count\\(\\*\\)|(count|avg|sum|min|max)\\([^()|]+\\))(\\s+by\\s+[^|()]+)?(\\s*\\|\\s*sort\\s+(asc|desc))?)$", alarm.aggregation)), false)])
+    error_message = "log_alarms[*].aggregation must be one of count(*), count(field), avg(field), sum(field), min(field) or max(field), then if you like by and fields without bin(), and | sort asc or | sort desc, at most 2,048 characters. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(length(alarm.aggregation) <= 2048 && can(regex("^(?i:(count\\(\\*\\)|(count|avg|sum|min|max)\\([^()|]+\\))(\\s+by\\s+[^|()]+)?(\\s*\\|\\s*sort\\s+(asc|desc))?)$", alarm.aggregation)), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(length(split(",", alarm.aggregation)) <= 5, false)])
+    error_message = "log_alarms[*].aggregation may group by at most 5 fields. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(length(split(",", alarm.aggregation)) <= 5, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.run_every_minutes >= 1 && alarm.run_every_minutes <= 43200 && floor(alarm.run_every_minutes) == alarm.run_every_minutes, false)])
+    error_message = "log_alarms[*].run_every_minutes must be a whole number from 1 to 43200 (30 days, as far as a search looks back). Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.run_every_minutes >= 1 && alarm.run_every_minutes <= 43200 && floor(alarm.run_every_minutes) == alarm.run_every_minutes, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try((alarm.window_minutes == null ? true : alarm.window_minutes >= 1 && floor(alarm.window_minutes) == alarm.window_minutes) && alarm.delay_seconds >= 0 && floor(alarm.delay_seconds) == alarm.delay_seconds && coalesce(alarm.window_minutes, alarm.run_every_minutes) * 60 + alarm.delay_seconds <= 2592000, false)])
+    error_message = "log_alarms[*].window_minutes must be a whole number from 1, delay_seconds one from 0, and both together at most 30 days (2,592,000 seconds). Without window_minutes the window is run_every_minutes. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try((alarm.window_minutes == null ? true : alarm.window_minutes >= 1 && floor(alarm.window_minutes) == alarm.window_minutes) && alarm.delay_seconds >= 0 && floor(alarm.delay_seconds) == alarm.delay_seconds && coalesce(alarm.window_minutes, alarm.run_every_minutes) * 60 + alarm.delay_seconds <= 2592000, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(contains(["GreaterThanOrEqualToThreshold", "GreaterThanThreshold", "LessThanThreshold", "LessThanOrEqualToThreshold"], alarm.comparison_operator), false)])
+    error_message = "log_alarms[*].comparison_operator must be GreaterThanOrEqualToThreshold, GreaterThanThreshold, LessThanThreshold or LessThanOrEqualToThreshold. A log alarm knows no band. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(contains(["GreaterThanOrEqualToThreshold", "GreaterThanThreshold", "LessThanThreshold", "LessThanOrEqualToThreshold"], alarm.comparison_operator), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.threshold != null, false)])
+    error_message = "log_alarms[*].threshold must be a number. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.threshold != null, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.evaluation_periods >= 1 && alarm.evaluation_periods <= 100 && floor(alarm.evaluation_periods) == alarm.evaluation_periods && (alarm.datapoints_to_alarm == null ? true : alarm.datapoints_to_alarm >= 1 && alarm.datapoints_to_alarm <= alarm.evaluation_periods && floor(alarm.datapoints_to_alarm) == alarm.datapoints_to_alarm), false)])
+    error_message = "log_alarms[*].evaluation_periods must be a whole number from 1 to 100, and datapoints_to_alarm one from 1 to evaluation_periods. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.evaluation_periods >= 1 && alarm.evaluation_periods <= 100 && floor(alarm.evaluation_periods) == alarm.evaluation_periods && (alarm.datapoints_to_alarm == null ? true : alarm.datapoints_to_alarm >= 1 && alarm.datapoints_to_alarm <= alarm.evaluation_periods && floor(alarm.datapoints_to_alarm) == alarm.datapoints_to_alarm), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(contains(["missing", "ignore", "breaching", "notBreaching"], alarm.treat_missing_data), false)])
+    error_message = "log_alarms[*].treat_missing_data must be missing, ignore, breaching or notBreaching. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(contains(["missing", "ignore", "breaching", "notBreaching"], alarm.treat_missing_data), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alltrue([for actions in [alarm.alarm_actions, alarm.ok_actions, alarm.insufficient_data_actions] : actions == null || try(length(actions) <= 5 && alltrue([for arn in actions : can(regex("^arn:aws[a-z-]*:(sns|lambda|ssm):", arn))]), false)]), false)])
+    error_message = "log_alarms[*] allow at most 5 actions of each kind, all ARNs of SNS, Lambda or Systems Manager OpsItems. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alltrue([for actions in [alarm.alarm_actions, alarm.ok_actions, alarm.insufficient_data_actions] : actions == null || try(length(actions) <= 5 && alltrue([for arn in actions : can(regex("^arn:aws[a-z-]*:(sns|lambda|ssm):", arn))]), false)]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(!anytrue([for arn in flatten([for actions in [alarm.ok_actions, alarm.insufficient_data_actions] : actions == null ? [] : actions]) : can(regex("^arn:aws[a-z-]*:ssm:", arn))]), false)])
+    error_message = "log_alarms[*] take ARNs of Systems Manager only in alarm_actions. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(!anytrue([for arn in flatten([for actions in [alarm.ok_actions, alarm.insufficient_data_actions] : actions == null ? [] : actions]) : can(regex("^arn:aws[a-z-]*:ssm:", arn))]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.log_lines >= 0 && alarm.log_lines <= 50 && floor(alarm.log_lines) == alarm.log_lines, false)])
+    error_message = "log_alarms[*].log_lines must be a whole number from 0 to 50. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.log_lines >= 0 && alarm.log_lines <= 50 && floor(alarm.log_lines) == alarm.log_lines, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.log_lines == 0 || (!can(regex("(?i)\\sby\\s", alarm.aggregation)) && !can(regex("(?i)unmask\\s*\\(", alarm.query))), false)])
+    error_message = "log_alarms[*].log_lines works only without by in aggregation and without unmask() in query. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.log_lines == 0 || (!can(regex("(?i)\\sby\\s", alarm.aggregation)) && !can(regex("(?i)unmask\\s*\\(", alarm.query))), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.warm_up_period_duration_in_minutes == null ? !alarm.warm_up_only_start_evaluating_after_warm_up_period_ends : alarm.warm_up_period_duration_in_minutes >= 1 && alarm.warm_up_period_duration_in_minutes <= 2880 && floor(alarm.warm_up_period_duration_in_minutes) == alarm.warm_up_period_duration_in_minutes, false)])
+    error_message = "log_alarms[*].warm_up_period_duration_in_minutes must be a whole number from 1 to 2880, and warm_up_only_start_evaluating_after_warm_up_period_ends needs it. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.warm_up_period_duration_in_minutes == null ? !alarm.warm_up_only_start_evaluating_after_warm_up_period_ends : alarm.warm_up_period_duration_in_minutes >= 1 && alarm.warm_up_period_duration_in_minutes <= 2880 && floor(alarm.warm_up_period_duration_in_minutes) == alarm.warm_up_period_duration_in_minutes, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for alarm in values(var.log_alarms) : alarm == null || try(alarm.tags_in_messages == null ? true : (length(alarm.tags_in_messages.only) == 0 || length(alarm.tags_in_messages.except) == 0) && max(length(alarm.tags_in_messages.only), length(alarm.tags_in_messages.except)) <= 50 && alltrue([for tag in setunion(alarm.tags_in_messages.only, alarm.tags_in_messages.except) : length(tag) >= 1 && length(tag) <= 128]), false)])
+    error_message = "log_alarms[*].tags_in_messages takes only or except, not both, each with at most 50 tag keys of 1 to 128 characters. Invalid keys: ${join(", ", [for key, alarm in var.log_alarms : key if !(alarm == null || try(alarm.tags_in_messages == null ? true : (length(alarm.tags_in_messages.only) == 0 || length(alarm.tags_in_messages.except) == 0) && max(length(alarm.tags_in_messages.only), length(alarm.tags_in_messages.except)) <= 50 && alltrue([for tag in setunion(alarm.tags_in_messages.only, alarm.tags_in_messages.except) : length(tag) >= 1 && length(tag) <= 128]), false))])}."
+  }
+}
+
+variable "log_alarm_roles" {
+  description = "Roles of all log_alarms of this call. By default the module makes one that runs the searches, and one that reads log lines when an alarm has log_lines. query_policy_arns and log_lines_policy_arns attach more policies, and permissions_boundary_arn limits both. query_role and log_lines_role take your own role instead: { arn }."
+  type = object({
+    query_role               = optional(object({ arn = string }))
+    query_policy_arns        = optional(list(string), [])
+    log_lines_role           = optional(object({ arn = string }))
+    log_lines_policy_arns    = optional(list(string), [])
+    permissions_boundary_arn = optional(string)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for role in [var.log_alarm_roles.query_role, var.log_alarm_roles.log_lines_role] : role == null ? true : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", role.arn))])
+    error_message = "log_alarm_roles.query_role and log_lines_role need the ARN of an IAM role in arn."
+  }
+
+  validation {
+    condition     = (var.log_alarm_roles.query_role == null || length(var.log_alarm_roles.query_policy_arns) == 0) && (var.log_alarm_roles.log_lines_role == null || length(var.log_alarm_roles.log_lines_policy_arns) == 0)
+    error_message = "log_alarm_roles attaches policies only to roles that the module makes. Leave out query_policy_arns with query_role, and log_lines_policy_arns with log_lines_role."
+  }
+
+  validation {
+    condition     = var.log_alarm_roles.query_role == null || alltrue([for alarm in values(var.log_alarms) : try(length(alarm.kms_key_arns) == 0, true)])
+    error_message = "log_alarms[*].kms_key_arns has no effect with log_alarm_roles.query_role. Give your own role kms:Decrypt and kms:DescribeKey, and leave out kms_key_arns."
+  }
+
+  validation {
+    condition     = alltrue([for arn in concat(var.log_alarm_roles.query_policy_arns, var.log_alarm_roles.log_lines_policy_arns, var.log_alarm_roles.permissions_boundary_arn == null ? [] : [var.log_alarm_roles.permissions_boundary_arn]) : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "log_alarm_roles.query_policy_arns, log_lines_policy_arns and permissions_boundary_arn must be ARNs of IAM policies."
+  }
+}
+
 variable "composite_alarms" {
-  description = "Alarms that combine other alarms, so that one problem sends one message. Per key: description; rule, such as ALARM(cpu) AND NOT ALARM(deploy), with keys of alarms; other_alarms, key to name or ARN of alarms from another call. suppressor mutes the actions while its alarm is on; alarm is a key of alarms, a name or an ARN."
+  description = "Alarms that combine other alarms, so that one problem sends one message. Per key: description; rule, such as ALARM(cpu) AND NOT ALARM(deploy), with keys of alarms and log_alarms; other_alarms, key to name or ARN of alarms from another call. suppressor mutes the actions while its alarm is on; alarm is a key of alarms or log_alarms, a name or an ARN."
   type = map(object({
     description               = string
     rule                      = string
@@ -675,8 +850,8 @@ variable "composite_alarms" {
   }
 
   validation {
-    condition     = length(setintersection(keys(var.composite_alarms), keys(var.alarms))) == 0
-    error_message = "composite_alarms and alarms must not use the same key, because the names of the alarms would be the same. Used twice: ${join(", ", setintersection(keys(var.composite_alarms), keys(var.alarms)))}."
+    condition     = length(setintersection(keys(var.composite_alarms), concat(keys(var.alarms), keys(var.log_alarms)))) == 0
+    error_message = "composite_alarms must not use a key of alarms or log_alarms, because the names of the alarms would be the same. Used twice: ${join(", ", setintersection(keys(var.composite_alarms), concat(keys(var.alarms), keys(var.log_alarms))))}."
   }
 
   validation {
@@ -691,12 +866,12 @@ variable "composite_alarms" {
 
   validation {
     condition     = alltrue([for key, alarm in var.composite_alarms : alarm == null || try(trimspace(alarm.rule) == alarm.rule && length(alarm.rule) > 0 && can(regex("^[A-Za-z0-9_%(), \\n-]+$", alarm.rule)), false)])
-    error_message = "composite_alarms[*].rule must be a rule such as ALARM(cpu) AND NOT ALARM(deploy), with keys of alarms and not with names in quotes. Invalid keys: ${join(", ", [for key, alarm in var.composite_alarms : key if !(alarm == null || try(trimspace(alarm.rule) == alarm.rule && length(alarm.rule) > 0 && can(regex("^[A-Za-z0-9_%(), \\n-]+$", alarm.rule)), false))])}."
+    error_message = "composite_alarms[*].rule must be a rule such as ALARM(cpu) AND NOT ALARM(deploy), with keys of alarms and log_alarms and not with names in quotes. Invalid keys: ${join(", ", [for key, alarm in var.composite_alarms : key if !(alarm == null || try(trimspace(alarm.rule) == alarm.rule && length(alarm.rule) > 0 && can(regex("^[A-Za-z0-9_%(), \\n-]+$", alarm.rule)), false))])}."
   }
 
   validation {
-    condition     = alltrue([for key, alarm in var.composite_alarms : alarm == null || try(length(setsubtract(regexall("[A-Za-z_][A-Za-z0-9_-]*", alarm.rule), concat(["ALARM", "OK", "INSUFFICIENT_DATA", "AND", "OR", "NOT", "TRUE", "FALSE", "AT_LEAST"], keys(var.alarms), keys(alarm.other_alarms)))) == 0, false)])
-    error_message = "composite_alarms[*].rule may use only keys of alarms and of its own other_alarms, and the words ALARM, OK, INSUFFICIENT_DATA, AND, OR, NOT, TRUE, FALSE and AT_LEAST. Invalid keys: ${join(", ", [for key, alarm in var.composite_alarms : key if !(alarm == null || try(length(setsubtract(regexall("[A-Za-z_][A-Za-z0-9_-]*", alarm.rule), concat(["ALARM", "OK", "INSUFFICIENT_DATA", "AND", "OR", "NOT", "TRUE", "FALSE", "AT_LEAST"], keys(var.alarms), keys(alarm.other_alarms)))) == 0, false))])}."
+    condition     = alltrue([for key, alarm in var.composite_alarms : alarm == null || try(length(setsubtract(regexall("[A-Za-z_][A-Za-z0-9_-]*", alarm.rule), concat(["ALARM", "OK", "INSUFFICIENT_DATA", "AND", "OR", "NOT", "TRUE", "FALSE", "AT_LEAST"], keys(var.alarms), keys(var.log_alarms), keys(alarm.other_alarms)))) == 0, false)])
+    error_message = "composite_alarms[*].rule may use only keys of alarms, log_alarms and of its own other_alarms, and the words ALARM, OK, INSUFFICIENT_DATA, AND, OR, NOT, TRUE, FALSE and AT_LEAST. Invalid keys: ${join(", ", [for key, alarm in var.composite_alarms : key if !(alarm == null || try(length(setsubtract(regexall("[A-Za-z_][A-Za-z0-9_-]*", alarm.rule), concat(["ALARM", "OK", "INSUFFICIENT_DATA", "AND", "OR", "NOT", "TRUE", "FALSE", "AT_LEAST"], keys(var.alarms), keys(var.log_alarms), keys(alarm.other_alarms)))) == 0, false))])}."
   }
 
   validation {
@@ -710,8 +885,8 @@ variable "composite_alarms" {
   }
 
   validation {
-    condition     = alltrue([for key, alarm in var.composite_alarms : alarm == null || try(alltrue([for key, name in alarm.other_alarms : can(regex("^[a-z][a-z0-9_-]{0,127}$", key)) && !contains(keys(var.alarms), key) && length(name) >= 1 && !can(regex("[\"\\\\]", name))]), false)])
-    error_message = "composite_alarms[*].other_alarms needs keys of lowercase letters, digits, _ and - that alarms does not use, and names or ARNs without quotes. Invalid keys: ${join(", ", [for key, alarm in var.composite_alarms : key if !(alarm == null || try(alltrue([for key, name in alarm.other_alarms : can(regex("^[a-z][a-z0-9_-]{0,127}$", key)) && !contains(keys(var.alarms), key) && length(name) >= 1 && !can(regex("[\"\\\\]", name))]), false))])}."
+    condition     = alltrue([for key, alarm in var.composite_alarms : alarm == null || try(alltrue([for key, name in alarm.other_alarms : can(regex("^[a-z][a-z0-9_-]{0,127}$", key)) && !contains(concat(keys(var.alarms), keys(var.log_alarms)), key) && length(name) >= 1 && !can(regex("[\"\\\\]", name))]), false)])
+    error_message = "composite_alarms[*].other_alarms needs keys of lowercase letters, digits, _ and - that alarms and log_alarms do not use, and names or ARNs without quotes. Invalid keys: ${join(", ", [for key, alarm in var.composite_alarms : key if !(alarm == null || try(alltrue([for key, name in alarm.other_alarms : can(regex("^[a-z][a-z0-9_-]{0,127}$", key)) && !contains(concat(keys(var.alarms), keys(var.log_alarms)), key) && length(name) >= 1 && !can(regex("[\"\\\\]", name))]), false))])}."
   }
 
   validation {
@@ -726,7 +901,7 @@ variable "composite_alarms" {
 }
 
 variable "mute_rules" {
-  description = "Alarm mute rules keyed by stable rule key. Each rule mutes only alarms of this call, named by their key of alarms or composite_alarms in alarm_keys. expression is cron(...) or at(yyyy-MM-ddThh:mm); duration uses day, hour and minute fields only (PnDTnHnM, for example PT30M, PT4H, P1DT12H), from 1 minute to 15 days."
+  description = "Alarm mute rules keyed by stable rule key. Each rule mutes only alarms of this call, named by their key of alarms, log_alarms or composite_alarms in alarm_keys. expression is cron(...) or at(yyyy-MM-ddThh:mm); duration uses day, hour and minute fields only (PnDTnHnM, for example PT30M, PT4H, P1DT12H), from 1 minute to 15 days."
   type = map(object({
     alarm_keys  = set(string)
     expression  = string
@@ -760,8 +935,8 @@ variable "mute_rules" {
   }
 
   validation {
-    condition     = alltrue([for rule in values(var.mute_rules) : rule.alarm_keys == null ? true : alltrue([for alarm_key in rule.alarm_keys : contains(concat(keys(var.alarms), keys(var.composite_alarms)), alarm_key)])])
-    error_message = "Mute rules name unknown alarm keys: ${join(", ", flatten([for key, rule in var.mute_rules : rule.alarm_keys == null ? [] : [for alarm_key in rule.alarm_keys : "${key} (${alarm_key})" if !contains(concat(keys(var.alarms), keys(var.composite_alarms)), alarm_key)]]))}. Allowed: keys of alarms and composite_alarms in this call: ${jsonencode(concat(keys(var.alarms), keys(var.composite_alarms)))}."
+    condition     = alltrue([for rule in values(var.mute_rules) : rule.alarm_keys == null ? true : alltrue([for alarm_key in rule.alarm_keys : contains(concat(keys(var.alarms), keys(var.log_alarms), keys(var.composite_alarms)), alarm_key)])])
+    error_message = "Mute rules name unknown alarm keys: ${join(", ", flatten([for key, rule in var.mute_rules : rule.alarm_keys == null ? [] : [for alarm_key in rule.alarm_keys : "${key} (${alarm_key})" if !contains(concat(keys(var.alarms), keys(var.log_alarms), keys(var.composite_alarms)), alarm_key)]]))}. Allowed: keys of alarms, log_alarms and composite_alarms in this call: ${jsonencode(concat(keys(var.alarms), keys(var.log_alarms), keys(var.composite_alarms)))}."
   }
 
   validation {

@@ -216,6 +216,10 @@ module "web" {
     copy-logs = { on = "terminate", wait_seconds = 300, if_no_answer = "ABANDON" }
   }
 
+  maintenance_times = {
+    nights = { days = ["tuesday", "wednesday"], start_hour = 1, hours = 3 }
+  }
+
   alarms = { create = true, sns_topic_arn = module.alerts.arn, thresholds = { cpu = 85 } }
   alerts = { servers = { sns_topic_arn = module.alerts.arn } }
 }
@@ -233,6 +237,7 @@ module "reports" {
   kms_key_arn        = module.kms.arn
   data_disks         = { files = { device_name = "/dev/sdf", size = 100 } }
   backup             = { plan_id = module.backup.plan_ids["daily"], role_arn = module.backup.role_arn }
+  maintenance_times  = { sunday = { days = ["sunday"], start_hour = 2, hours = 6 } }
 
   single = {
     subnet_id  = module.vpc.subnet_ids["public"][0]

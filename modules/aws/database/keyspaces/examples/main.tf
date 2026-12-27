@@ -63,6 +63,11 @@ module "orders" {
   encryption  = "customer_key"
   kms_key_arn = module.kms.arn
 
+  types = {
+    address = { street = "text", city = "text", zip = "text", country = "text" }
+    contact = { name = "text", phones = "list<text>", places = "map<text, frozen<address>>" }
+  }
+
   tables = {
     orders = {
       columns = {
@@ -72,6 +77,8 @@ module "orders" {
         customer_name = "text"
         status        = "text"
         items         = "map<text, int>"
+        ship_to       = "frozen<address>"
+        bill_to       = "contact"
       }
 
       partition_key = ["customer_id"]
@@ -111,7 +118,7 @@ module "orders" {
       columns                = { cart_id = "uuid", products = "list<uuid>" }
       partition_key          = ["cart_id"]
       ttl                    = { default_seconds = 604800 }
-      point_in_time_recovery = false
+      point_in_time_recovery = true
     }
   }
 

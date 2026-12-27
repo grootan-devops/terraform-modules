@@ -220,6 +220,84 @@ variable "admin_arns" {
   }
 }
 
+variable "indexes" {
+  description = "Indexes to make in the collection, by name. vectors: field to { dimensions, distance = l2, binary = false, compression }, only with type vector. fields: other fields to their type, such as { status = \"keyword\" }. for_bedrock = true adds the two text fields of a knowledge base and the engine that it needs. Needs terraform_role_arns. A field that exists, and an index with vectors, can never change: the plan stops. Removing an entry deletes the index with its data."
+  type = map(object({
+    vectors = optional(map(object({
+      dimensions  = number
+      distance    = optional(string, "l2")
+      binary      = optional(bool, false)
+      compression = optional(string)
+    })), {})
+    fields      = optional(map(string), {})
+    for_bedrock = optional(bool, false)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for name, index in var.indexes : can(regex("^[a-z][a-z0-9_-]{0,254}$", name)) && index != null])
+    error_message = "indexes needs names of 1 to 255 lowercase letters, digits, _ and -, that start with a letter, and no null entry. Wrong: ${join(", ", [for name, index in var.indexes : name if !can(regex("^[a-z][a-z0-9_-]{0,254}$", name)) || index == null])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(length(index.vectors) + length(index.fields) > 0, false)])
+    error_message = "indexes[*] needs vectors or fields. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(length(index.vectors) + length(index.fields) > 0, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(length(index.vectors) == 0 || var.type == "vector", false)])
+    error_message = "indexes[*].vectors works only in a collection with type vector. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(length(index.vectors) == 0 || var.type == "vector", false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(alltrue([for field in concat(keys(index.vectors), keys(index.fields)) : can(regex("^[A-Za-z][A-Za-z0-9_-]{0,63}$", field))]) && length(setintersection(keys(index.vectors), keys(index.fields))) == 0, false)])
+    error_message = "indexes[*] needs field names of 1 to 64 letters, digits, _ and -, that start with a letter, and no name in both vectors and fields. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(alltrue([for field in concat(keys(index.vectors), keys(index.fields)) : can(regex("^[A-Za-z][A-Za-z0-9_-]{0,63}$", field))]) && length(setintersection(keys(index.vectors), keys(index.fields))) == 0, false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(alltrue([for type in values(index.fields) : contains(["binary", "boolean", "byte", "date", "double", "float", "geo_point", "integer", "ip", "keyword", "long", "short", "text"], type)]), false)])
+    error_message = "indexes[*].fields takes the types binary, boolean, byte, date, double, float, geo_point, integer, ip, keyword, long, short and text. Vectors belong in vectors. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(alltrue([for type in values(index.fields) : contains(["binary", "boolean", "byte", "date", "double", "float", "geo_point", "integer", "ip", "keyword", "long", "short", "text"], type)]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(alltrue([for vector in values(index.vectors) : vector.dimensions >= 1 && vector.dimensions <= 16000 && floor(vector.dimensions) == vector.dimensions && (!vector.binary || vector.dimensions % 8 == 0)]), false)])
+    error_message = "indexes[*].vectors[*].dimensions must be a whole number from 1 to 16000, and a multiple of 8 with binary. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(alltrue([for vector in values(index.vectors) : vector.dimensions >= 1 && vector.dimensions <= 16000 && floor(vector.dimensions) == vector.dimensions && (!vector.binary || vector.dimensions % 8 == 0)]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(alltrue([for vector in values(index.vectors) : contains(["l2", "cosinesimil", "innerproduct"], vector.distance) && (!vector.binary || vector.distance == "l2")]), false)])
+    error_message = "indexes[*].vectors[*].distance must be l2, cosinesimil or innerproduct. Leave it out with binary = true, which always compares the bits (hamming). Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(alltrue([for vector in values(index.vectors) : contains(["l2", "cosinesimil", "innerproduct"], vector.distance) && (!vector.binary || vector.distance == "l2")]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(alltrue([for vector in values(index.vectors) : vector.compression == null ? true : contains(["1x", "2x", "8x", "16x", "32x"], vector.compression) && !vector.binary]), false)])
+    error_message = "indexes[*].vectors[*].compression must be 1x, 2x, 8x, 16x or 32x, and not with binary = true. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(alltrue([for vector in values(index.vectors) : vector.compression == null ? true : contains(["1x", "2x", "8x", "16x", "32x"], vector.compression) && !vector.binary]), false))])}."
+  }
+
+  validation {
+    condition     = alltrue([for index in values(var.indexes) : index == null || try(!index.for_bedrock || (length(index.vectors) == 1 && !anytrue([for field in concat(keys(index.vectors), keys(index.fields)) : contains(["AMAZON_BEDROCK_TEXT_CHUNK", "AMAZON_BEDROCK_METADATA"], field)])), false)])
+    error_message = "indexes[*].for_bedrock needs exactly one entry in vectors, and adds the fields AMAZON_BEDROCK_TEXT_CHUNK and AMAZON_BEDROCK_METADATA by itself. Wrong: ${join(", ", [for name, index in var.indexes : name if !(index == null || try(!index.for_bedrock || (length(index.vectors) == 1 && !anytrue([for field in concat(keys(index.vectors), keys(index.fields)) : contains(["AMAZON_BEDROCK_TEXT_CHUNK", "AMAZON_BEDROCK_METADATA"], field)])), false))])}."
+  }
+}
+
+variable "terraform_role_arns" {
+  description = "IAM roles that run Terraform for this collection, by label, needed with indexes. They may make, look at, change and delete the indexes in indexes, and never read or write a document. Add each role that plans or applies, also those of people."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for arn in values(var.terraform_role_arns) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
+    error_message = "terraform_role_arns must be ARNs of IAM roles, not of a session (sts). Wrong labels: ${join(", ", [for label, arn in var.terraform_role_arns : label if !can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])}."
+  }
+
+  validation {
+    condition     = (length(var.indexes) > 0) == (length(var.terraform_role_arns) > 0)
+    error_message = "indexes needs terraform_role_arns, the roles that run Terraform, or AWS refuses to make the indexes. Without indexes leave terraform_role_arns out."
+  }
+}
+
 variable "alarms" {
   description = "CloudWatch alarms, off by default: set create = true. Keys: server_errors, search_errors and write_errors (1 in each of 5 minutes), search_capacity and indexing_capacity (80 percent of the max of the group), and, only with an entry in thresholds, search_slow and write_slow (milliseconds)."
   type = object({

@@ -114,6 +114,61 @@ run "customer_key" {
   }
 }
 
+run "types" {
+  state_key = "types"
+
+  variables {
+    name       = "typed"
+    encryption = "aws_key"
+
+    types = {
+      address = { street = "text", numbers = "set<int>" }
+      contact = { name = "text", home = "frozen<address>", others = "list<frozen<address>>", labels = "frozen<map<text, frozen<list<text>>>>" }
+    }
+
+    tables = {
+      people = {
+        columns                = { id = "uuid", ship_to = "frozen<address>", bill_to = "address", contact = "contact" }
+        partition_key          = ["id"]
+        point_in_time_recovery = false
+      }
+    }
+  }
+
+  assert {
+    condition     = { for column in aws_keyspaces_table.this["people"].schema_definition[0].column : column.name => column.type } == { id = "uuid", ship_to = "frozen<address>", bill_to = "address", contact = "contact" }
+    error_message = "AWS must take the types, and return the columns as they were given."
+  }
+}
+
+run "types_no_change" {
+  command   = plan
+  state_key = "types"
+
+  variables {
+    name       = "typed"
+    encryption = "aws_key"
+
+    types = {
+      address = { street = "text", numbers = "set<int>" }
+      contact = { name = "text", home = "frozen<address>", others = "list<frozen<address>>", labels = "frozen<map<text, frozen<list<text>>>>" }
+    }
+
+    tables = {
+      people = {
+        columns                = { id = "uuid", ship_to = "frozen<address>", bill_to = "address", contact = "contact" }
+        partition_key          = ["id"]
+        point_in_time_recovery = false
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_keyspaces_table.this["people"].arn == run.types.table_arns["people"]
+    error_message = "A second plan must keep the types and the table."
+  }
+}
+
 run "setup_role" {
   state_key = "role"
 
