@@ -59,7 +59,7 @@ run "app_every_field" {
   }
 
   assert {
-    condition     = aws_amplify_app.this.description == "Shop" && aws_amplify_app.this.custom_headers == "customHeaders: []" && aws_amplify_app.this.cache_config[0].type == "AMPLIFY_MANAGED_NO_COOKIES" && aws_amplify_app.this.tags["Team"] == "web" && aws_amplify_app.this.tags["Name"] == "shop-dev-web"
+    condition     = aws_amplify_app.this.description == "Shop" && aws_amplify_app.this.custom_headers == "[]" && aws_amplify_app.this.cache_config[0].type == "AMPLIFY_MANAGED_NO_COOKIES" && aws_amplify_app.this.tags["Team"] == "web" && aws_amplify_app.this.tags["Name"] == "shop-dev-web"
     error_message = "Every field must be passed."
   }
 

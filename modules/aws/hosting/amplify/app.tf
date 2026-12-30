@@ -1,8 +1,9 @@
 resource "aws_amplify_app" "this" {
-  name           = local.rendered_name
-  description    = var.description
-  platform       = "WEB"
-  custom_headers = var.custom_headers
+  name        = local.rendered_name
+  description = var.description
+  platform    = "WEB"
+  # Amplify gives the list back as JSON. Sent as YAML, each plan would show a change.
+  custom_headers = var.custom_headers == null ? null : jsonencode(yamldecode(var.custom_headers).customHeaders)
 
   cache_config {
     type = var.cache_by_cookies ? "AMPLIFY_MANAGED" : "AMPLIFY_MANAGED_NO_COOKIES"
