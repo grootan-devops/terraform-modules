@@ -200,3 +200,16 @@ module "role" {
 
   inline_policies = local.role_policies
 }
+
+resource "time_sleep" "role_rights" {
+  count = var.role == null ? 1 : 0
+
+  create_duration = "30s"
+
+  triggers = {
+    role   = module.role[0].unique_id
+    rights = sha256(jsonencode([local.role_policies, var.managed_policy_arns, var.permissions_boundary_arn]))
+  }
+
+  depends_on = [module.role]
+}

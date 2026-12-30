@@ -164,21 +164,28 @@ locals {
         Condition = { StringEquals = local.via_agentcore }
       },
       {
-        Sid       = "UseKey"
-        Effect    = "Allow"
-        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-        Resource  = [var.kms_key_arn]
-        Condition = { StringEquals = local.via_agentcore, StringLike = local.key_context }
-      },
-      {
-        Sid      = "UsePolicyKey"
+        Sid      = "UseKey"
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource = [var.kms_key_arn]
         Condition = {
-          StringEquals = local.via_agentcore
-          StringLike   = { "kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn" = "${local.agentcore_prefix}:policy-engine/${local.policy_engine_prefix}_*" }
+          StringEquals = { "kms:EncryptionContext:accountId" = local.account_id }
+          StringLike   = { "kms:EncryptionContext:gatewayId" = "${local.gateway_name}-*" }
         }
+      },
+      {
+        Sid       = "UseKeyForTargets"
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = [var.kms_key_arn]
+        Condition = { StringLike = local.key_context }
+      },
+      {
+        Sid       = "UsePolicyKey"
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = [var.kms_key_arn]
+        Condition = { StringLike = { "kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn" = "${local.agentcore_prefix}:policy-engine/${local.policy_engine_prefix}_*" } }
       },
       {
         Sid      = "GrantKey"

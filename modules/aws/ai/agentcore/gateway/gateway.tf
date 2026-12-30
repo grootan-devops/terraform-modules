@@ -99,7 +99,7 @@ resource "aws_bedrockagentcore_gateway" "this" {
 
   tags = local.tags
 
-  depends_on = [module.role, data.aws_kms_key.this]
+  depends_on = [time_sleep.role_rights, data.aws_kms_key.this]
 
   lifecycle {
     replace_triggered_by = [terraform_data.new_gateway]

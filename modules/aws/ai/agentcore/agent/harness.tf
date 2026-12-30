@@ -146,7 +146,7 @@ resource "aws_cloudcontrolapi_resource" "harness" {
     }
   }
 
-  depends_on = [module.role, aws_bedrockagentcore_memory_strategy.this]
+  depends_on = [time_sleep.role_rights, aws_bedrockagentcore_memory_strategy.this]
 }
 
 resource "terraform_data" "harness_runtime" {

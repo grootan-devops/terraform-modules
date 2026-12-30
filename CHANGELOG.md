@@ -99,6 +99,9 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   `latency_p99`), and the rollback alert of `management/appconfig` uses the event name of AWS. `database/documentdb` has one `capacity` alarm for each serverless instance, and `node_missing` of
   `analytics/opensearch/domain` no longer counts coordinator nodes, because it could have rung for ever.
 - The module standard and both skills have the rules for gaps of the provider (Cloud Control, no `awscc`), proof of alarm names, point-in-time recovery in every environment, plans against a real account, and where a change is written down.
+- `ai/agentcore/gateway`: a gateway with your own key can be created. The role allowed the key only with the conditions that AWS documents, but AWS sends others when it creates a gateway. The module also
+  waits 30 seconds after each change of the rights of its role, and 15 minutes for a policy. It now also needs the provider `hashicorp/time >= 0.14.2`: run `terraform init` and commit the lock file.
+- `ai/agentcore/agent`: waits 30 seconds after each change of the rights of its role, so the first apply does not end with `Role validation failed`. It needs `hashicorp/time` too.
 - `security/kms`: the new input `aws_services` allows AWS services by name, such as `["sns", "events", "logs"]`, with optional actions, resources and conditions, and `*` where you want it. Without conditions it does not
   limit the account.
 - `modules/aws/README.md` lists what only Cloud Control and `awscc` can set, compared with the schemas of AWS. `observability/cloudwatch/cross-account-observability` says how to keep private data out of the central logs.

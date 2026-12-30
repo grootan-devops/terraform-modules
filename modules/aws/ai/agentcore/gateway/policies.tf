@@ -26,6 +26,12 @@ resource "aws_bedrockagentcore_policy" "permit" {
     }
   }
 
+  timeouts {
+    create = "15m"
+    update = "15m"
+    delete = "15m"
+  }
+
   depends_on = [aws_bedrockagentcore_gateway_target.this]
 }
 
@@ -40,6 +46,12 @@ resource "aws_bedrockagentcore_policy" "forbid" {
     cedar {
       statement = trimspace(replace(var.policies[each.key], "{gateway_arn}", aws_bedrockagentcore_gateway.this.gateway_arn))
     }
+  }
+
+  timeouts {
+    create = "15m"
+    update = "15m"
+    delete = "15m"
   }
 
   depends_on = [aws_bedrockagentcore_gateway_target.this, aws_bedrockagentcore_policy.permit]

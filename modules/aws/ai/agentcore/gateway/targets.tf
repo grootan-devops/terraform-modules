@@ -415,7 +415,7 @@ resource "aws_bedrockagentcore_gateway_target" "this" {
     }
   }
 
-  depends_on = [module.role]
+  depends_on = [time_sleep.role_rights]
 
   lifecycle {
     precondition {

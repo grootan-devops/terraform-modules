@@ -122,6 +122,8 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "time" {}
+
 run "defaults" {
   command = apply
 
@@ -160,8 +162,9 @@ run "defaults" {
       { Sid = "ReadPolicyEngine", Effect = "Allow", Action = ["bedrock-agentcore:GetPolicyEngine"], Resource = ["arn:aws:bedrock-agentcore:us-east-1:111122223333:policy-engine/shop_prod_tools_*"] },
       { Sid = "CheckPolicies", Effect = "Allow", Action = ["bedrock-agentcore:AuthorizeAction", "bedrock-agentcore:PartiallyAuthorizeActions"], Resource = ["arn:aws:bedrock-agentcore:us-east-1:111122223333:policy-engine/shop_prod_tools_*", "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-tools-*"] },
       { Sid = "DescribeKey", Effect = "Allow", Action = ["kms:DescribeKey"], Resource = [var.kms_key_arn], Condition = { StringEquals = { "kms:ViaService" = "bedrock-agentcore.us-east-1.amazonaws.com" } } },
-      { Sid = "UseKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [var.kms_key_arn], Condition = { StringEquals = { "kms:ViaService" = "bedrock-agentcore.us-east-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn" = "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-tools-*" } } },
-      { Sid = "UsePolicyKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [var.kms_key_arn], Condition = { StringEquals = { "kms:ViaService" = "bedrock-agentcore.us-east-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn" = "arn:aws:bedrock-agentcore:us-east-1:111122223333:policy-engine/shop_prod_tools_*" } } },
+      { Sid = "UseKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [var.kms_key_arn], Condition = { StringEquals = { "kms:EncryptionContext:accountId" = "111122223333" }, StringLike = { "kms:EncryptionContext:gatewayId" = "shop-prod-tools-*" } } },
+      { Sid = "UseKeyForTargets", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [var.kms_key_arn], Condition = { StringLike = { "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn" = "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/shop-prod-tools-*" } } },
+      { Sid = "UsePolicyKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [var.kms_key_arn], Condition = { StringLike = { "kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn" = "arn:aws:bedrock-agentcore:us-east-1:111122223333:policy-engine/shop_prod_tools_*" } } },
       {
         Sid      = "GrantKey"
         Effect   = "Allow"
@@ -175,6 +178,11 @@ run "defaults" {
       },
     ])
     error_message = "Without targets the role may only use the key and its own policy engine."
+  }
+
+  assert {
+    condition     = time_sleep.role_rights[0].create_duration == "30s" && time_sleep.role_rights[0].triggers["role"] == module.role[0].unique_id
+    error_message = "The gateway waits 30 seconds for the rights of a new role."
   }
 
   assert {
@@ -410,7 +418,7 @@ run "every_kind_of_target" {
   }
 
   assert {
-    condition = { for statement in slice(local.role_statements, 6, length(local.role_statements)) : statement.Sid => { action = join(" ", statement.Action), resource = join(" ", statement.Resource) } } == {
+    condition = { for statement in slice(local.role_statements, 7, length(local.role_statements)) : statement.Sid => { action = join(" ", statement.Action), resource = join(" ", statement.Resource) } } == {
       CallFunctions               = { action = "lambda:InvokeFunction", resource = "arn:aws:lambda:us-east-1:111122223333:function:invoices:live arn:aws:lambda:us-east-1:111122223333:function:orders" }
       CallApis                    = { action = "execute-api:Invoke", resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/GET/items/* arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/items/* arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/GET/items/*/parts" }
       CallSignedApis              = { action = "execute-api:Invoke", resource = "arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/*" }
@@ -444,7 +452,7 @@ run "all_targets_off" {
   state_key = "on_off"
 
   assert {
-    condition     = length(aws_bedrockagentcore_gateway_target.this) + length(aws_bedrockagentcore_api_key_credential_provider.this) + length(aws_bedrockagentcore_oauth2_credential_provider.this) == 0 && length(local.role_statements) == 6 && output.id == run.every_kind_of_target.id
+    condition     = length(aws_bedrockagentcore_gateway_target.this) + length(aws_bedrockagentcore_api_key_credential_provider.this) + length(aws_bedrockagentcore_oauth2_credential_provider.this) == 0 && length(local.role_statements) == 7 && output.id == run.every_kind_of_target.id
     error_message = "Targets, logins and their rights must go, and the gateway must stay."
   }
 }
@@ -741,6 +749,11 @@ run "policies_log_only" {
     condition     = aws_bedrockagentcore_policy.permit["read_orders"].name == "shop_prod_tools_read_orders" && aws_bedrockagentcore_policy.forbid["no_deletes"].name == "shop_prod_tools_no_deletes"
     error_message = "The name of a policy must be unique in the account, so it has the name of the gateway in it."
   }
+
+  assert {
+    condition     = aws_bedrockagentcore_policy.forbid["no_deletes"].timeouts.create == "15m" && aws_bedrockagentcore_policy.forbid["no_deletes"].timeouts.update == "15m" && aws_bedrockagentcore_policy.forbid["no_deletes"].timeouts.delete == "15m"
+    error_message = "A policy with forbid gets the same time as one with permit."
+  }
 }
 
 run "policies_enforced" {
@@ -756,6 +769,11 @@ run "policies_enforced" {
   assert {
     condition     = aws_bedrockagentcore_gateway.this.policy_engine_configuration[0].mode == "ENFORCE" && aws_bedrockagentcore_policy.permit["read_orders"].validation_mode == "FAIL_ON_ANY_FINDINGS" && length(aws_bedrockagentcore_policy.forbid) == 0 && output.id == run.policies_log_only.id
     error_message = "The same gateway must now enforce the policies."
+  }
+
+  assert {
+    condition     = aws_bedrockagentcore_policy.permit["read_orders"].timeouts.create == "15m" && aws_bedrockagentcore_policy.permit["read_orders"].timeouts.update == "15m" && aws_bedrockagentcore_policy.permit["read_orders"].timeouts.delete == "15m"
+    error_message = "AWS needs longer than the 5 minutes of the provider for several policies."
   }
 }
 
@@ -913,7 +931,7 @@ run "own_role" {
   }
 
   assert {
-    condition     = length(module.role) == 0 && aws_bedrockagentcore_gateway.this.role_arn == "arn:aws:iam::111122223333:role/own" && output.role_arn == "arn:aws:iam::111122223333:role/own"
+    condition     = length(module.role) == 0 && length(time_sleep.role_rights) == 0 && aws_bedrockagentcore_gateway.this.role_arn == "arn:aws:iam::111122223333:role/own" && output.role_arn == "arn:aws:iam::111122223333:role/own"
     error_message = "With an own role the module makes none, and does not ask for its rights."
   }
 }
@@ -930,6 +948,11 @@ run "more_rights_for_the_role" {
   assert {
     condition     = length(module.role) == 1 && aws_bedrockagentcore_gateway_target.this["tables"].target_configuration[0].mcp[0].smithy_model[0].s3[0].uri == "s3://schemas-bucket/tables.json"
     error_message = "The caller can add policies and a boundary to the role."
+  }
+
+  assert {
+    condition     = time_sleep.role_rights[0].triggers["rights"] != sha256(jsonencode([local.role_statements, [], null]))
+    error_message = "Other policies or another boundary make the gateway wait again."
   }
 }
 
@@ -955,7 +978,8 @@ run "partition" {
   command = apply
 
   providers = {
-    aws = aws.china
+    aws  = aws.china
+    time = time
   }
 
   variables {
@@ -975,7 +999,8 @@ run "gateway_before_a_change" {
   state_key = "replace"
 
   providers = {
-    aws = aws.europe
+    aws  = aws.europe
+    time = time
   }
 
   variables {
@@ -994,7 +1019,8 @@ run "small_change_keeps_the_gateway" {
   state_key = "replace"
 
   providers = {
-    aws = aws.europe
+    aws  = aws.europe
+    time = time
   }
 
   variables {
@@ -1016,7 +1042,8 @@ run "tool_search_makes_a_new_gateway" {
   state_key = "replace"
 
   providers = {
-    aws = aws.europe
+    aws  = aws.europe
+    time = time
   }
 
   variables {
@@ -1036,7 +1063,8 @@ run "protocol_makes_a_new_gateway" {
   state_key = "replace"
 
   providers = {
-    aws = aws.europe
+    aws  = aws.europe
+    time = time
   }
 
   variables {
@@ -2186,7 +2214,8 @@ run "rejects_tool_search_in_other_region" {
   command = plan
 
   providers = {
-    aws = aws.china
+    aws  = aws.china
+    time = time
   }
 
   variables {
@@ -2202,7 +2231,8 @@ run "rejects_web_search_in_other_region" {
   command = plan
 
   providers = {
-    aws = aws.china
+    aws  = aws.china
+    time = time
   }
 
   variables {

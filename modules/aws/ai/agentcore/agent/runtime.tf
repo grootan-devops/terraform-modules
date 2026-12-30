@@ -131,7 +131,7 @@ resource "aws_bedrockagentcore_agent_runtime" "this" {
     }
   }
 
-  depends_on = [module.role]
+  depends_on = [time_sleep.role_rights]
 }
 
 resource "aws_bedrockagentcore_agent_runtime_endpoint" "this" {

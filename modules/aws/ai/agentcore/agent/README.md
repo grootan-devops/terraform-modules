@@ -542,7 +542,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | --- | --- | --- |
 | No access to the model | The call ends with `AccessDeniedException` | [`account-settings/bedrock`](../../../account-settings/bedrock) |
 | An apply of a harness failed | The next plan stops and names the settings that AWS does not have | [When AWS and the code differ](#when-aws-and-the-code-differ) |
-| The new role is not known everywhere yet | The first apply ends with `Role validation failed` | Apply again |
+| The new role is not known everywhere yet | The first apply ends with `Role validation failed` | The module waits 30 seconds for its own role (`time_sleep.role_rights`). With an own `role`, apply again |
 | A role of `memories` or `access` calls outside its `actor_ids` or `namespaces` | `AccessDeniedException` in the log of the agent | Send the namespace in every call, with `/` at both ends |
 | The model refuses a setting | The call ends with `ValidationException`, such as for `temperature` | Leave `temperature`, `top_p` and `top_k` out |
 | The model is not in your Region | `ValidationException` in the call | Use a profile such as `eu.<model>` |
@@ -677,7 +677,6 @@ You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). The
 - That the browser needs its right on logs (`/aws/bedrock-agentcore/*`). AWS lists it for recordings with `*`.
 - That AWS makes the log group of the agent before `online` looks for it. If the apply fails there, call the agent once and apply again.
 - That a harness reads a memory or a gateway of another account.
-- That the Cloud Control API waits until a new role is known, as the resource of the provider does. If not, the first apply fails and the second one works.
 - That removing `container` in the code removes it in AWS. If not, the plan stops: set `uncompared_settings = ["EnvironmentArtifact"]`.
 - That a harness with `search = false` for every strategy searches nothing. The module sends an empty list.
 - That AWS gives back the settings of a harness as they were sent. If not, the plan stops without a reason: name the setting in `uncompared_settings`, and tell DevOps. The sandbox test shows it.
@@ -692,6 +691,7 @@ You pay by use, [prices](https://aws.amazon.com/bedrock/agentcore/pricing/). The
 | --- | --- |
 | Terraform | >= 1.17.0 |
 | hashicorp/aws | >= 6.75.0 |
+| hashicorp/time | >= 0.14.2 |
 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet.
 

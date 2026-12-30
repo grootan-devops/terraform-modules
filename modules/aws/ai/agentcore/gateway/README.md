@@ -84,9 +84,11 @@ flowchart LR
 | `module.alarms` ([`alarm`](../../../observability/cloudwatch/alarm/README.md)) | With `alarms.create` | `alarms` |
 | `terraform_data.new_gateway` | Always. Nothing in AWS. It makes a new gateway when AWS cannot change the old one | `protocol`, `mcp.tool_search` |
 | `terraform_data.region` | Always. Nothing in AWS. It keeps the Region in the name of the role | - |
+| `time_sleep.role_rights[0]` | Unless you set `role`. Nothing in AWS. It waits 30 seconds after each change of the rights of the role | - |
 
-The gateway and its targets wait for the whole role (`depends_on`), because AWS checks the rights when it creates them. The policies wait
-for the targets, because AWS checks them against the tools.
+The gateway and its targets wait for the whole role and 30 seconds more (`depends_on`), because AWS checks the rights when it creates them, IAM
+needs some seconds until new rights work, and the provider does not try again. An apply that changes no rights does not wait. The policies
+wait for the targets, because AWS checks them against the tools.
 
 ### Choosing inputs
 
@@ -224,6 +226,9 @@ name in AWS is `<gateway>_<label>` with every `-` as `_`, or `<label>_<hash>` wh
 - `policy_checks = "strict"` also refuses policies that allow too much, block too much or do nothing. A `forbid` then needs a `permit`
   for the same tool.
 - `terraform apply` needs `bedrock-agentcore:InvokeGateway` on the gateway. Without it the policy ends in `CREATE_FAILED`.
+- **Many policies at once: `terraform apply -parallelism=2`.** AWS checks a new policy against all others. One took 1 to 4 minutes with five at
+  a time, and once all five failed after 6 minutes with `An internal error occurred during creation`. Terraform makes ten at a time and cannot
+  limit it for one kind of resource. The module waits 15 minutes for each. A failed policy is marked, and the next apply makes it again.
 
 ### Rate limits
 
@@ -262,10 +267,17 @@ engine need no statement. Another key policy must allow:
 
 | Who | Actions | Condition |
 | --- | --- | --- |
-| The role of the gateway (`role_arn`) | `kms:DescribeKey`, `kms:Decrypt`, `kms:GenerateDataKey`, `kms:CreateGrant` | `kms:ViaService` is `bedrock-agentcore.<region>.amazonaws.com`. `kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn` like `arn:aws:bedrock-agentcore:<region>:<account>:gateway/<name>-*`; with `policies` also the next one, for `Decrypt` and `GenerateDataKey` |
-| The role that runs Terraform | The same, and `kms:ListGrants` | The context of the gateway as above; with `policies` also `kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn` like `arn:aws:bedrock-agentcore:<region>:<account>:policy-engine/*` |
+| The role of the gateway (`role_arn`), for the gateway | `kms:Decrypt`, `kms:GenerateDataKey` | `kms:EncryptionContext:accountId` is the account, and `kms:EncryptionContext:gatewayId` like `<name>-*`. **No `kms:ViaService`** |
+| The same role, with `policies` | `kms:Decrypt`, `kms:GenerateDataKey` | `kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn` like `arn:aws:bedrock-agentcore:<region>:<account>:policy-engine/*`. **No `kms:ViaService`** |
+| The same role, for the targets | `kms:Decrypt`, `kms:GenerateDataKey` | `kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn` like `arn:aws:bedrock-agentcore:<region>:<account>:gateway/<name>-*`. **No `kms:ViaService`** |
+| The same role, as AWS documents it | `kms:DescribeKey`, `kms:CreateGrant` | `kms:ViaService` is `bedrock-agentcore.<region>.amazonaws.com`, and for `CreateGrant` the context of the targets as above |
+| The role that runs Terraform | `kms:DescribeKey`, `kms:Decrypt`, `kms:GenerateDataKey`, `kms:CreateGrant`, `kms:ListGrants` | `kms:ViaService` and the context of the gateway as in the row above; with `policies` also `kms:EncryptionContext:aws:bedrock-agentcore-policy:policy-engine-arn` like `arn:aws:bedrock-agentcore:<region>:<account>:policy-engine/*` |
 | `logs.<region>.amazonaws.com`, with `logs` | See [`log-group`](../../../observability/cloudwatch/log-group/README.md) | |
 | `delivery.logs.amazonaws.com`, with `logs` | `kms:GenerateDataKey`, `kms:Decrypt` | `kms:EncryptionContext:SourceArn` like `arn:aws:logs:<region>:<account>:*` |
+
+**The example of AWS alone is not enough.** When AWS creates a gateway, it takes the role of the gateway and sends other names in the encryption
+context than its page shows, and no `kms:ViaService` (seen in CloudTrail on 2026-12-30). With only the documented statement the gateway fails with
+`Failed to encrypt data with the Gateway encryption key`. The role of the module has all of them.
 
 If the key is off or gone, the gateway and its policies cannot be read any more, and AWS denies the calls.
 
@@ -339,7 +351,7 @@ because AWS has no resource for them. The second works only when the account all
 | `AWS::BedrockAgentCore::GatewayRateLimit` | `DimensionKeys`, `Entries`, `Description`, `RateLimitId` | `rate_limits` and its label |
 | | `Tokens` in an entry | Not used: only for models behind a gateway |
 | | `type_version_id` of `aws_cloudcontrolapi_resource` | Not used: AWS takes its current version of the type |
-| All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times |
+| All | `region`, `timeouts` | Not inputs: the Region of the provider, and its waiting times. Only policies wait longer, always 15 minutes |
 
 ### Not covered
 
@@ -433,6 +445,7 @@ AgentCore writes each request under several sets of dimensions, so the alarms ar
 | --- | --- |
 | terraform | `>= 1.17.0` |
 | aws (`hashicorp/aws`) | `>= 6.75.0` |
+| time (`hashicorp/time`) | `>= 0.14.2`, to wait for new rights. Run `terraform init` once, and commit the new entry in `.terraform.lock.hcl` |
 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-25 AgentCore was on none of
 the AWS lists of services that end, and no argument in use was deprecated.
@@ -541,6 +554,7 @@ and `principals` with `jwt`; `jwt`, `token` and `token_exchange` with `iam`; `ro
 | Only the label of a rate limit | Terraform makes the new limit while it deletes the old one, and AWS allows only one with the same `by`. Apply again if AWS reports a conflict |
 | Two rules swap their `priority` | Not in one step: AWS allows each number once. Give one of them a free number first |
 | Taking a target away that a policy or rule names | Take it out of `policies` and `rules` first, in an apply of its own. AWS may refuse it otherwise |
+| A new label of a target that a policy names | Give the policy a new label too: Terraform then deletes the old policy, then the old target, and makes the new policy after the new target. **With the same label of the policy the old target goes first**, while the policy still names it. In both cases agents miss the tools and the policies for some minutes. Safest: first an apply without the old policies, then one with the new targets and policies |
 
 ### What can fail
 
@@ -550,7 +564,9 @@ and `principals` with `jwt`; `jwt`, `token` and `token_exchange` with `iam`; `ro
 | Policy `CREATE_FAILED`, action not defined | The tool name is wrong, or the MCP server did not show the tool | Compare with the list of tools of the gateway |
 | Conflict or throttling with many targets | AWS works on at most 5 targets of a gateway at a time | `terraform apply -parallelism=5` |
 | Target `FAILED` | AWS cannot reach the server, or the login is wrong | Read the reason with `aws bedrock-agentcore-control get-gateway-target` |
-| Access denied right after the first apply | IAM needs some seconds for a new role | Apply again |
+| `Failed to encrypt data with the Gateway encryption key` | An own `role` or a key policy allows the key only with `kms:ViaService` or the context that AWS documents | See [Key policy](#key-policy) |
+| Policy `CREATE_FAILED`, `An internal error occurred during creation`, or a timeout in `CREATING` | AWS works on too many policies at once | Apply again with `-parallelism=2` |
+| Access denied right after a change of the role | IAM needs some seconds. The module waits 30 for its own role, but not for an own `role` | Apply again. Let the call of the module wait for an own `role` and its policies |
 | `Policy evaluation failed`, all calls blocked | An own `role` has no rights on the policy engine | See [Rights of the role](#rights-of-the-role) |
 | No tool list for any agent | A server with `live_list` is down | Take it out, or use the stored list |
 

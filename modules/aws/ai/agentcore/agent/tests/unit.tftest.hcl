@@ -6,6 +6,8 @@ variables {
   system_prompt = "You answer questions about orders."
 }
 
+mock_provider "time" {}
+
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111122223333" }
@@ -1311,7 +1313,7 @@ run "null_inputs" {
 
 run "govcloud" {
   command   = apply
-  providers = { aws = aws.gov }
+  providers = { aws = aws.gov, time = time }
   state_key = "govcloud"
 
   variables {
