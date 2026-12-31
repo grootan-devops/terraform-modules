@@ -205,7 +205,7 @@ The condition `kms:EncryptionContext:aws:dynamodb:tableName` limits a right to o
 
 ```hcl
 items = {
-  midgard = jsonencode({ cluster = "midgard", team = "platform", max_replicas = 10, regions = ["ap-south-1"] })
+  shop-prod = jsonencode({ cluster = "shop-prod", team = "platform", max_replicas = 10, regions = ["ap-south-1"] })
 }
 ```
 
