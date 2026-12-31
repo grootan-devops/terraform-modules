@@ -67,6 +67,9 @@ jobs:
           persist-credentials: false
 
       - name: Verify Terraform Modules
+        # tflint downloads its rules from GitHub, which allows few requests without a token.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: make validate PART=${{ matrix.part }}
 
   verify-blueprints:
@@ -94,6 +97,9 @@ jobs:
           install -m 0755 /tmp/terragrunt /usr/local/bin/terragrunt
 
       - name: Verify Blueprints
+        # tflint downloads its rules from GitHub, which allows few requests without a token.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: make blueprints
 
   verify:
