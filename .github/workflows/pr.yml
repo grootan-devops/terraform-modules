@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   init:
-    uses: grootan-devops/github-ci-library/.github/workflows/init.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/init.yml@2.1.0
     permissions:
       contents: read
       actions: read
@@ -25,7 +25,7 @@ jobs:
       ignore-chart: "true"
 
   lint:
-    uses: grootan-devops/github-ci-library/.github/workflows/lint.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/lint.yml@2.1.0
     permissions:
       contents: read
     secrets: inherit
@@ -34,14 +34,14 @@ jobs:
 
   check:
     needs: init
-    uses: grootan-devops/github-ci-library/.github/workflows/check.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/check.yml@2.1.0
     permissions:
       contents: read
     secrets: inherit
     with:
       tag: ${{ needs.init.outputs.tag }}
   secret-scan:
-    uses: grootan-devops/github-ci-library/.github/workflows/secret-scanning.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/secret-scanning.yml@2.1.0
     permissions:
       contents: read
     secrets: inherit
@@ -55,7 +55,7 @@ jobs:
     permissions:
       contents: read
     container:
-      image: grootantech/toolkit:2.5.0
+      image: grootantech/toolkit:2.6.0
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +76,7 @@ jobs:
     permissions:
       contents: read
     container:
-      image: grootantech/toolkit:2.5.0
+      image: grootantech/toolkit:2.6.0
     env:
       TERRAGRUNT_VERSION: 1.2.4
       TERRAGRUNT_SHA256: 333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7
@@ -106,7 +106,7 @@ jobs:
     permissions:
       contents: read
     container:
-      image: grootantech/toolkit:2.5.0
+      image: grootantech/toolkit:2.6.0
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
