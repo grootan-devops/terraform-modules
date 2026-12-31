@@ -57,7 +57,7 @@ Always read `docs/module-standard/README.md` (who owns which rule) and `10-check
    and topic. List what cannot be combined in the README. The gate applies it with mock answers.
 7. **README.** Follow file 11, first the contract: At a glance, Connects to, Values by environment. Then run
    `python3 tests/catalog.py --write`. Use short sentences and plain words. The README links to the example and never repeats it.
-8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), the README of the group, `docs/repository-layout.md` and `TODO.md` where
+8. **Shared files.** Update the root `CHANGELOG.md` (a module has none), the README of the group and `docs/repository-layout.md` where
    the change affects them. Search the repository for the old name after you rename or remove something.
    File 11, "Where a change is written down", has the full list.
 9. **Gate.** Run it for the module you changed, not for all modules:

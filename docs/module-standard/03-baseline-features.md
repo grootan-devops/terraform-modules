@@ -37,7 +37,7 @@ Check every new or reworked module against all eleven points, in the code and no
 | Cost | Retention or a lifecycle rule for data that grows | [08](08-design-considerations.md) section 8.10 |
 
 - Close a point with the modules of this repository (`kms`, `log-group`, `export`, `alarm`, `iam/role`, `sns`), never with a second way.
-- A gap gets an item in [`TODO.md`](../../TODO.md). Remove the item when it is built.
+- A gap is named in the README of the module, under "What this module cannot set". Remove it there when it is built.
 - "Not supported" needs a check in the AWS docs or the provider schema, not a guess.
 
 **Only references.** A module never creates a KMS key, a secret or a backup plan, and never lets AWS create a secret in the
@@ -72,7 +72,7 @@ variable "alarms" {
 - With several entries of a resource in one call, the key is `<label>_<alarm>`.
 - **No guessed names.** A wrong metric, dimension or event field gives an alarm that stays silent for ever, and nobody notices. Look for proof in this order: the AWS page, the API reference, code of AWS (samples, CDK),
   recorded tests of public projects. Link the proof in the README.
-- **No proof?** Then the alarm must not depend on the unclear name, or the README says it in one sentence and `TODO.md` has an item. An alarm that rings too early is better than one that never rings.
+- **No proof?** Then the alarm must not depend on the unclear name, or the README says it in one sentence. An alarm that rings too early is better than one that never rings.
 - If AWS does not document every dimension, use a Metrics Insights query with the dimensions that are known. Only then: AWS allows 200 alarms with such a query
   in a Region, for all modules together, and does not raise it.
 - **No metric, but events:** if the service only sends events to EventBridge, such as Security Hub, offer `alerts` instead: a map
@@ -235,7 +235,7 @@ Logs use the `encryption` and `kms_key_arn` of the module, never a second key in
 
 **Log groups that AWS creates**, such as `/aws/lambda/<name>`, have no key and mostly no end date. If the name is known at plan,
 the module creates the log group first, with `observability/cloudwatch/log-group`. If it is not known, the README says how to set the
-retention and the key by hand, and `TODO.md` has an item.
+retention and the key by hand.
 
 ## 3.8 Deletion protection
 

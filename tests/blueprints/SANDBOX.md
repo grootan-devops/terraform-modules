@@ -26,7 +26,7 @@ cd /tmp/sbx-api/envs/dev/data && terragrunt apply --backend-bootstrap
 cd ../app && terragrunt apply
 ```
 
-Read each plan before you say yes. **An error here is a result:** copy it into [`TODO.md`](../../TODO.md) with the module and the message.
+Read each plan before you say yes. **An error here is a result:** send it to the DevOps team with the module and the message.
 
 ## 3. Check
 
@@ -70,7 +70,7 @@ The last command must show only KMS keys: they are deleted after 7 days. Delete 
 
 ## 6. Write it down
 
-In [`TODO.md`](../../TODO.md): the blueprint, the commit, the Region, the date, and what differed from the table. Then the blueprint may say "ran in
+In the pull request: the blueprint, the commit, the Region, the date, and what differed from the table. Then the blueprint may say "ran in
 AWS" in its README in place of "Nothing of this has run in AWS yet".
 
 [Blueprints](../../blueprints/README.md)
