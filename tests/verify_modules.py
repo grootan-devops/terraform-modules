@@ -894,6 +894,19 @@ def tool_checks(module, scratch):
     return failures
 
 
+def provider_versions(name, modules=MODULES):
+    """The version constraints that the modules set for a provider, together. The newest release may be too new for them."""
+    pattern = re.compile(rf'source\s*=\s*"{re.escape(name)}"\s*version\s*=\s*"([^"]+)"')
+    found = {
+        part.strip()
+        for path in sorted(modules.rglob("*.tf"))
+        if ".terraform" not in path.parts
+        for text in pattern.findall(path.read_text())
+        for part in text.split(",")
+    }
+    return ", ".join(sorted(found))
+
+
 def prepare_tools(scratch):
     """Download the providers, tflint rules and trivy checks once, before modules run in parallel."""
     run(["tflint", "--init", f"--config={TFLINT_CONFIG}"], scratch)
@@ -905,7 +918,9 @@ def prepare_tools(scratch):
     providers = scratch / "providers"
     providers.mkdir()
     sources = sorted(provider for provider, _, _ in FAMILIES.values())
-    required = "\n".join(f'    p{i} = {{ source = "{name}" }}' for i, name in enumerate(sources))
+    required = "\n".join(
+        f'    p{i} = {{\n      source  = "{name}"\n      version = "{provider_versions(name)}"\n    }}' for i, name in enumerate(sources)
+    )
     (providers / "versions.tf").write_text(
         f"terraform {{\n  required_providers {{\n{required}\n  }}\n}}\n"
     )

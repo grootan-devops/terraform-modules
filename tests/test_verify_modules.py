@@ -247,6 +247,19 @@ Provisions an example.
 """
 
 
+class ProviderVersionTests(unittest.TestCase):
+    def test_providers_are_downloaded_in_a_version_that_the_modules_allow(self):
+        with tempfile.TemporaryDirectory() as folder:
+            modules = Path(folder)
+            for name, limit in {"a": ">= 18.2.1, < 19.0.0", "b": ">= 18.3.0, < 19.0.0"}.items():
+                (modules / name).mkdir()
+                (modules / name / "main.tf").write_text(
+                    f'terraform {{\n  required_providers {{\n    x = {{\n      source  = "o/x"\n      version = "{limit}"\n    }}\n  }}\n}}\n'
+                )
+            self.assertEqual(verify_modules.provider_versions("o/x", modules), "< 19.0.0, >= 18.2.1, >= 18.3.0")
+            self.assertEqual(verify_modules.provider_versions("o/y", modules), "")
+
+
 class RebuiltModuleStandardTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
