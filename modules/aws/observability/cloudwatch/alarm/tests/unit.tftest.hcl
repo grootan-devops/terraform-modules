@@ -176,6 +176,26 @@ run "alarm_name_is_rendered_name_and_key" {
     condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].alarm_description == var.simple_alarm.description
     error_message = "description must map to alarm_description."
   }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.this["queue_depth"].alarm_actions) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].ok_actions) == 0
+    error_message = "A null sns_topic_arn must give empty alarm and OK actions."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].treat_missing_data == "missing"
+    error_message = "treat_missing_data must default to missing."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].actions_enabled == true
+    error_message = "actions_enabled must default to true."
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.this["queue_depth"].evaluation_criteria) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].evaluation_window) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].warm_up_configuration) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].metric_query) == 0
+    error_message = "A simple alarm must render no optional blocks."
+  }
 }
 
 run "default_actions_from_topic" {
@@ -201,21 +221,6 @@ run "default_actions_from_topic" {
   assert {
     condition     = length(aws_cloudwatch_metric_alarm.this["queue_depth"].insufficient_data_actions) == 0
     error_message = "insufficient_data_actions must be empty by default."
-  }
-}
-
-run "no_actions_without_topic" {
-  command = plan
-
-  variables {
-    alarms = {
-      queue_depth = var.simple_alarm
-    }
-  }
-
-  assert {
-    condition     = length(aws_cloudwatch_metric_alarm.this["queue_depth"].alarm_actions) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].ok_actions) == 0
-    error_message = "A null sns_topic_arn must give empty alarm and OK actions."
   }
 }
 
@@ -294,31 +299,6 @@ run "governance_tags_win" {
       Team        = "core"
     })
     error_message = "Mute rule tags: governance tags must win, caller tags must be kept, Name must be the rule name."
-  }
-}
-
-run "alarm_defaults" {
-  command = plan
-
-  variables {
-    alarms = {
-      queue_depth = var.simple_alarm
-    }
-  }
-
-  assert {
-    condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].treat_missing_data == "missing"
-    error_message = "treat_missing_data must default to missing."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_metric_alarm.this["queue_depth"].actions_enabled == true
-    error_message = "actions_enabled must default to true."
-  }
-
-  assert {
-    condition     = length(aws_cloudwatch_metric_alarm.this["queue_depth"].evaluation_criteria) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].evaluation_window) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].warm_up_configuration) == 0 && length(aws_cloudwatch_metric_alarm.this["queue_depth"].metric_query) == 0
-    error_message = "A simple alarm must render no optional blocks."
   }
 }
 

@@ -96,6 +96,21 @@ run "defaults" {
     condition     = length(aws_iam_role_policy.this) + length(aws_iam_role_policy_attachment.this) + length(aws_iam_policy.this) + length(aws_iam_role_policy_attachment.created) + length(aws_iam_instance_profile.this) == 0
     error_message = "Exactly the expected optional resources must exist."
   }
+
+  assert {
+    condition     = aws_iam_role.this.name == "shop-dev-worker" && aws_iam_role.this.tags["Environment"] == "dev"
+    error_message = "dev label must appear in the name and the Environment tag."
+  }
+
+  assert {
+    condition     = aws_iam_role.this.path == "/" && aws_iam_role.this.max_session_duration == 3600 && aws_iam_role.this.force_detach_policies == false && aws_iam_role.this.permissions_boundary == null
+    error_message = "Settings must not depend on the environment."
+  }
+
+  assert {
+    condition     = aws_iam_role.this.assume_role_policy == "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":[\"lambda.amazonaws.com\"]}}],\"Version\":\"2012-10-17\"}"
+    error_message = "Trust policy must not depend on the environment."
+  }
 }
 
 run "role_name" {
@@ -186,25 +201,6 @@ run "tag_precedence" {
       ManagedBy   = "Terraform"
     })
     error_message = "Governance tags must win over caller tags."
-  }
-}
-
-run "environment_dev" {
-  command = plan
-
-  assert {
-    condition     = aws_iam_role.this.name == "shop-dev-worker" && aws_iam_role.this.tags["Environment"] == "dev"
-    error_message = "dev label must appear in the name and the Environment tag."
-  }
-
-  assert {
-    condition     = aws_iam_role.this.path == "/" && aws_iam_role.this.max_session_duration == 3600 && aws_iam_role.this.force_detach_policies == false && aws_iam_role.this.permissions_boundary == null
-    error_message = "Settings must not depend on the environment."
-  }
-
-  assert {
-    condition     = aws_iam_role.this.assume_role_policy == "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":[\"lambda.amazonaws.com\"]}}],\"Version\":\"2012-10-17\"}"
-    error_message = "Trust policy must not depend on the environment."
   }
 }
 

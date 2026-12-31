@@ -5,7 +5,9 @@ MODULE ?=
 JOBS ?= 4
 # A part of the modules, for example PART=2/4, for a pipeline with several machines. Empty means all.
 PART ?=
-VERIFY = python3 tests/verify_modules.py $(foreach path,$(MODULE),--module $(path)) $(if $(PART),--part $(PART))
+# Only what differs from this branch, and what uses it, for example CHANGED=origin/main. Empty means everything.
+CHANGED ?=
+VERIFY = python3 tests/verify_modules.py $(foreach path,$(MODULE),--module $(path)) $(if $(PART),--part $(PART)) $(if $(CHANGED),--changed $(CHANGED))
 
 contracts:
 	python3 -m unittest discover -s tests -p 'test_*.py' -v
@@ -15,7 +17,7 @@ validate:
 	$(VERIFY) --jobs $(JOBS)
 
 blueprints:
-	python3 tests/verify_blueprints.py
+	python3 tests/verify_blueprints.py $(if $(CHANGED),--changed $(CHANGED))
 
 # The blueprints use many modules, so a check of one module leaves them out.
 test: validate $(if $(MODULE),,blueprints)

@@ -5,7 +5,9 @@ not tested.
 
 ## What the gate runs
 
-`make verify` runs all of this. `make verify MODULE=modules/aws/security/kms` runs it for one module.
+`make verify` runs all of this. `make verify MODULE=modules/aws/security/kms` runs it for one module, and `make verify CHANGED=origin/main` for what differs from
+`main` and for every module and blueprint that uses it. A pull request does the last. After a change in `tests/` that is everything. Run all of it before a release and
+after a new version of the provider.
 
 | Step | Fails when |
 | --- | --- |
@@ -30,7 +32,8 @@ not tested.
   Terraform refuses the input before it looks at a resource. So write such a run with `command = plan`, its `variables` and `expect_failures = [var.<name>]`, and nothing
   else. All other runs plan the whole module: put several asserts about the same inputs into one run.
 - All gates on one computer share the places for `terraform test`, also those of other terminals, and wait for each other. A test without an end after 20 minutes is stopped.
-- The providers stay in `~/.cache/terraform-modules-gate` for the next time.
+- The providers and the list of their arguments stay in `~/.cache/terraform-modules-gate` for the next time. Check several modules in one command, not one after the
+  other: `make verify MODULE="modules/aws/a modules/aws/b"`.
 - The real sandbox test is not part of the gate, because it creates real resources. The rehearsal runs a copy of it in the scratch folder, with a mock in place
   of each provider and without the asserts. It shows mistakes before somebody pays for a run. It does not show what AWS refuses.
 

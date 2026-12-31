@@ -57,6 +57,8 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   side by side, and names settings and invented outputs that no layer uses any more.
 - A blueprint has only Terraform, its wiring and its values, and no programs and no tests. Its README says what your programs get and must do. The answers of AWS for the check are in
   `tests/blueprints/`.
+- `make verify CHANGED=origin/main` checks only what differs from `main`, and every module and blueprint that uses it. A pull request does the same, and checks
+  everything after a change in `tests/`. The gate keeps the providers in `~/.cache/terraform-modules-gate`.
 - `blueprints/new.py add` adds an environment to a project. `tests/verify_blueprints.py --project` refuses resources that are not from our modules, and `--report` writes what each
   environment gets and what each role may do.
 - **An audit of all 125 modules**, each against the AWS documentation: every connection between modules, every right in 6,600 policy statements, every alarm and alert, and what happens when a setting goes. What it found is fixed:

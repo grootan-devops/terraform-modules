@@ -403,7 +403,7 @@ variables {
   }
 }
 
-run "pages_are_named_after_name_or_key" {
+run "all_settings_in_one_plan" {
   command = plan
 
   assert {
@@ -438,10 +438,6 @@ run "pages_are_named_after_name_or_key" {
     condition     = oneuptime_status_page.this["internal"].labels == toset(["e476c4a4-cc86-5f6e-ae25-e8454e1b705c"])
     error_message = "A page without label_names should carry the application label."
   }
-}
-
-run "a_silent_page_takes_every_default" {
-  command = plan
 
   assert {
     condition = (
@@ -497,10 +493,6 @@ run "a_silent_page_takes_every_default" {
     )
     error_message = "A silent page should have every subscriber channel and reports off."
   }
-}
-
-run "page_values_win_over_the_defaults" {
-  command = plan
 
   assert {
     condition = (
@@ -520,60 +512,6 @@ run "page_values_win_over_the_defaults" {
     )
     error_message = "Attributes a page does not set should still come from the defaults."
   }
-}
-
-run "stack_defaults_apply_where_a_page_is_silent" {
-  command = plan
-
-  variables {
-    status_page_defaults = merge(var.status_page_defaults, {
-      show_uptime_history_in_days   = 45
-      enable_search_engine_indexing = false
-      group                         = merge(var.status_page_defaults.group, { view_mode = "Grid" })
-      resource                      = merge(var.status_page_defaults.resource, { uptime_percent_precision = "99.9% (One Decimal)" })
-      subscriber                    = merge(var.status_page_defaults.subscriber, { send_you_have_subscribed_message = false })
-      announcement                  = { should_status_page_subscribers_be_notified = false }
-    })
-  }
-
-  assert {
-    condition = (
-      oneuptime_status_page.this["internal"].show_uptime_history_in_days == 45
-      && oneuptime_status_page.this["internal"].enable_search_engine_indexing == false
-      && oneuptime_status_page.this["core"].show_uptime_history_in_days == 60
-    )
-    error_message = "Stack defaults should reach a silent page, and lose to a page's own value."
-  }
-
-  assert {
-    condition = (
-      oneuptime_status_page_group.this["core.application"].view_mode == "Grid"
-      && oneuptime_status_page_group.this["core.tools"].view_mode == "Grid"
-    )
-    error_message = "status_page_defaults.group should reach every group that does not set its own."
-  }
-
-  assert {
-    condition = (
-      oneuptime_status_page_resource.this["core.api"].uptime_percent_precision == "99.9% (One Decimal)"
-      && oneuptime_status_page_monitor_rule.this["core.platform"].uptime_percent_precision == "99.9% (One Decimal)"
-    )
-    error_message = "status_page_defaults.resource should reach resources and monitor rules alike."
-  }
-
-  assert {
-    condition     = oneuptime_status_page_subscriber.this["core.oncall"].send_you_have_subscribed_message == false
-    error_message = "status_page_defaults.subscriber should reach every subscriber."
-  }
-
-  assert {
-    condition     = oneuptime_status_page_announcement.this["upgrade"].should_status_page_subscribers_be_notified == false
-    error_message = "status_page_defaults.announcement should reach an announcement that does not set its own."
-  }
-}
-
-run "groups_fall_back_to_their_key_and_sorted_position" {
-  command = plan
 
   assert {
     condition = (
@@ -613,10 +551,6 @@ run "groups_fall_back_to_their_key_and_sorted_position" {
     )
     error_message = "A group's own view settings and grid axes should pass through."
   }
-}
-
-run "resources_resolve_their_monitor_and_fall_back_on_names" {
-  command = plan
 
   assert {
     condition     = toset(keys(oneuptime_status_page_resource.this)) == toset(["core.api", "core.platform-group", "core.external"])
@@ -667,10 +601,6 @@ run "resources_resolve_their_monitor_and_fall_back_on_names" {
     )
     error_message = "Resources should take status_page_defaults.resource unless they set their own."
   }
-}
-
-run "monitor_rules_publish_by_label_or_pattern" {
-  command = plan
 
   assert {
     condition = (
@@ -699,10 +629,6 @@ run "monitor_rules_publish_by_label_or_pattern" {
     )
     error_message = "Monitor rules should take status_page_defaults.resource unless they set their own."
   }
-}
-
-run "links_fall_back_to_their_key_and_sorted_position" {
-  command = plan
 
   assert {
     condition = (
@@ -729,10 +655,6 @@ run "links_fall_back_to_their_key_and_sorted_position" {
     )
     error_message = "Footer links should fall back the same way as header links."
   }
-}
-
-run "a_pages_uptime_bands_replace_the_empty_default" {
-  command = plan
 
   assert {
     condition     = toset(keys(oneuptime_status_page_history_chart_bar_color.this)) == toset(["core.99", "core.95", "core.0.01"])
@@ -748,10 +670,6 @@ run "a_pages_uptime_bands_replace_the_empty_default" {
     )
     error_message = "A band's order should be its own, else its position in the list."
   }
-}
-
-run "subscribers_private_users_and_owners" {
-  command = plan
 
   assert {
     condition = (
@@ -808,10 +726,6 @@ run "subscribers_private_users_and_owners" {
     )
     error_message = "A page's domain should be attached by its id with its subdomain."
   }
-}
-
-run "announcements_without_pages_target_every_page" {
-  command = plan
 
   assert {
     condition     = local.status_page_announcements["upgrade"].status_page_keys == toset(["core", "internal"])
@@ -839,6 +753,56 @@ run "announcements_without_pages_target_every_page" {
       && oneuptime_status_page_announcement.this["api-maintenance"].should_status_page_subscribers_be_notified == false
     )
     error_message = "monitor_keys should resolve to monitor ids, and the announcement's own notify flag should win."
+  }
+}
+
+run "stack_defaults_apply_where_a_page_is_silent" {
+  command = plan
+
+  variables {
+    status_page_defaults = merge(var.status_page_defaults, {
+      show_uptime_history_in_days   = 45
+      enable_search_engine_indexing = false
+      group                         = merge(var.status_page_defaults.group, { view_mode = "Grid" })
+      resource                      = merge(var.status_page_defaults.resource, { uptime_percent_precision = "99.9% (One Decimal)" })
+      subscriber                    = merge(var.status_page_defaults.subscriber, { send_you_have_subscribed_message = false })
+      announcement                  = { should_status_page_subscribers_be_notified = false }
+    })
+  }
+
+  assert {
+    condition = (
+      oneuptime_status_page.this["internal"].show_uptime_history_in_days == 45
+      && oneuptime_status_page.this["internal"].enable_search_engine_indexing == false
+      && oneuptime_status_page.this["core"].show_uptime_history_in_days == 60
+    )
+    error_message = "Stack defaults should reach a silent page, and lose to a page's own value."
+  }
+
+  assert {
+    condition = (
+      oneuptime_status_page_group.this["core.application"].view_mode == "Grid"
+      && oneuptime_status_page_group.this["core.tools"].view_mode == "Grid"
+    )
+    error_message = "status_page_defaults.group should reach every group that does not set its own."
+  }
+
+  assert {
+    condition = (
+      oneuptime_status_page_resource.this["core.api"].uptime_percent_precision == "99.9% (One Decimal)"
+      && oneuptime_status_page_monitor_rule.this["core.platform"].uptime_percent_precision == "99.9% (One Decimal)"
+    )
+    error_message = "status_page_defaults.resource should reach resources and monitor rules alike."
+  }
+
+  assert {
+    condition     = oneuptime_status_page_subscriber.this["core.oncall"].send_you_have_subscribed_message == false
+    error_message = "status_page_defaults.subscriber should reach every subscriber."
+  }
+
+  assert {
+    condition     = oneuptime_status_page_announcement.this["upgrade"].should_status_page_subscribers_be_notified == false
+    error_message = "status_page_defaults.announcement should reach an announcement that does not set its own."
   }
 }
 

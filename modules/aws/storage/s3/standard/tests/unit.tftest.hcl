@@ -1268,6 +1268,11 @@ run "object_lock_without_event_hold" {
     condition     = length(aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].default_event_hold) == 0
     error_message = "Without event_hold files have a fixed time."
   }
+
+  assert {
+    condition     = aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].days == 1 && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].mode == "GOVERNANCE"
+    error_message = "days work too."
+  }
 }
 
 run "refuses_event_hold_without_mode" {
@@ -1318,19 +1323,6 @@ run "refuses_event_hold_above_days" {
   }
 
   expect_failures = [var.object_lock]
-}
-
-run "object_lock_days" {
-  command = plan
-
-  variables {
-    object_lock = { mode = "GOVERNANCE", days = 1 }
-  }
-
-  assert {
-    condition     = aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].days == 1 && aws_s3_bucket_object_lock_configuration.this[0].rule[0].default_retention[0].mode == "GOVERNANCE"
-    error_message = "days work too."
-  }
 }
 
 run "single_alarms_off" {

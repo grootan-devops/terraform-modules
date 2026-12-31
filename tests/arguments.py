@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULES = ROOT / "modules/aws"
 SHARED = ROOT / "docs/arguments.md"
 COMMENT = re.compile(r"(?m)^\s*#.*$")
+# The providers and their arguments are large, so a computer keeps them for the next time.
+CACHE = Path.home() / ".cache/terraform-modules-gate"
 
 
 @lru_cache(maxsize=1)
@@ -25,11 +27,25 @@ def schema():
     """The resources of the newest provider that the modules allow."""
     with tempfile.TemporaryDirectory() as folder:
         Path(folder, "main.tf").write_text((MODULES / "security/kms/versions.tf").read_text())
-        for command in (["init", "-backend=false", "-input=false"], ["providers", "schema", "-json"]):
+
+        def terraform(*command):
             done = subprocess.run(["terraform", *command], cwd=folder, text=True, capture_output=True)
             if done.returncode:
                 raise AssertionError(f"terraform {command[0]} failed\n{done.stderr}")
-    return json.loads(done.stdout)["provider_schemas"]["registry.terraform.io/hashicorp/aws"]["resource_schemas"]
+            return done.stdout
+
+        terraform("init", "-backend=false", "-input=false")
+        version = re.search(r'(?m)^  version\s*=\s*"([^"]+)"', Path(folder, ".terraform.lock.hcl").read_text()).group(1)
+        known = CACHE / f"aws-{version}.json"
+        if known.is_file():
+            return json.loads(known.read_text())
+        found = json.loads(terraform("providers", "schema", "-json"))["provider_schemas"]["registry.terraform.io/hashicorp/aws"]["resource_schemas"]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    # Another gate may read at the same time: it sees the whole file or none.
+    with tempfile.NamedTemporaryFile("w", dir=CACHE, delete=False) as file:
+        json.dump(found, file)
+    Path(file.name).replace(known)
+    return found
 
 
 @lru_cache(maxsize=1)

@@ -53,10 +53,6 @@ run "builds_all_five_notifications_by_default" {
     condition     = length(output.workflow_variable_contents) == 0
     error_message = "With no webhook URL the variables must be left to the placeholder, so no contents are emitted."
   }
-}
-
-run "links_default_to_oneuptime_com" {
-  command = plan
 
   assert {
     condition = alltrue([

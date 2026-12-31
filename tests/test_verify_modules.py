@@ -497,6 +497,19 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         self.add("roles.tf", role % '"${var.name}-worker-${terraform_data.region.output}"')
         self.assertEqual(verify_modules.global_name_checks(self.module), [])
 
+    def test_a_change_checks_the_module_and_who_calls_it(self):
+        root = verify_modules.ROOT
+        alarm, queue, other = (root / "modules/aws" / name for name in ("alarm", "messaging/queue", "other"))
+        for module in (alarm, other):
+            module.mkdir(parents=True)
+        (queue / "alarms.tf").write_text('module "alarms" {\n  source = "../../alarm"\n}\n')
+        every = [alarm, queue, other]
+        touched = lambda *files: verify_modules.touched(every, list(files))
+        self.assertEqual(touched("modules/aws/alarm/variables.tf"), [alarm, queue])
+        self.assertEqual(touched("modules/aws/messaging/queue/tests/unit.tftest.hcl"), [queue])
+        self.assertEqual(touched("docs/testing.md"), [])
+        self.assertEqual(touched("tests/verify_modules.py"), every)
+
     def test_parts_have_every_module_once(self):
         everything = list(range(10))
         parts = [verify_modules.part_of(everything, f"{number}/3") for number in (1, 2, 3)]

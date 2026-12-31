@@ -65,11 +65,17 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # to see what differs from the target branch
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Verify Terraform Modules
         # tflint downloads its rules from GitHub, which allows few requests without a token.
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Only what differs, and what uses it. A change in tests/ checks everything.
+          CHANGED: origin/${{ github.base_ref }}
         run: make validate PART=${{ matrix.part }}
 
   verify-blueprints:
@@ -88,6 +94,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # to see what differs from the target branch
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # The toolkit image has no terragrunt yet.
       - name: Install Terragrunt
@@ -100,6 +110,8 @@ jobs:
         # tflint downloads its rules from GitHub, which allows few requests without a token.
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Only what differs, and what uses it. A change in tests/ checks everything.
+          CHANGED: origin/${{ github.base_ref }}
         run: make blueprints
 
   verify:

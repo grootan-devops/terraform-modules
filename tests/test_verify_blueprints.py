@@ -249,6 +249,17 @@ class BlueprintTests(BlueprintBase):
         self.assertEqual(verify_blueprints.hcl("${x}"), '"$${x}"')
 
 
+class ChangedTests(unittest.TestCase):
+    def test_a_change_checks_the_blueprints_that_use_it(self):
+        every = [path for path in sorted(verify_blueprints.BLUEPRINTS.iterdir()) if (path / "README.md").is_file() and path.name != "project"]
+        touched = lambda *files: [path.name for path in verify_blueprints.touched(every, list(files))]
+        self.assertEqual(touched("blueprints/worker/envs/dev/env.hcl"), ["worker"])
+        self.assertIn("document-inbox", touched("modules/aws/integration/ses/receiving/variables.tf"))
+        self.assertNotIn("worker", touched("modules/aws/integration/ses/receiving/variables.tf"))
+        self.assertEqual(touched("docs/testing.md"), [])
+        self.assertEqual(len(touched("blueprints/project/root.hcl")), len(every))
+
+
 class PlacesTests(BlueprintBase):
     """Folders in envs/ that are one account in one Region, each with its own layers."""
 

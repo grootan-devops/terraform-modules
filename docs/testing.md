@@ -4,6 +4,7 @@
 
 ```bash
 make verify MODULE=modules/aws/security/kms   # everything, for one module
+make verify CHANGED=origin/main               # what differs from main, and every module and blueprint that uses it
 make verify                                   # everything, for every module and every blueprint
 make contracts                                # contract checks only, no tools required
 make blueprints                               # only the blueprints

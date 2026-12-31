@@ -1034,17 +1034,12 @@ def provider_versions(name, modules=MODULES):
     return ", ".join(sorted(found))
 
 
-def prepare_tools(scratch):
-    """Download the providers, tflint rules and trivy checks once, before modules run in parallel."""
-    run(["tflint", "--init", f"--config={TFLINT_CONFIG}"], scratch)
-    empty = scratch / "empty"
-    empty.mkdir()
-    run(["trivy", "config", "--quiet", "."], empty)
+def prepare_providers():
+    """Download the providers once for this computer, and let every Terraform take them from there."""
     # A file that is gone would make each folder download the providers again.
     if os.path.isfile(os.environ.get("TF_CLI_CONFIG_FILE", "")):
         return
-    # They are large, so a computer keeps them for the next time.
-    providers = scratch / "providers" if os.environ.get("CI") else Path.home() / ".cache/terraform-modules-gate"
+    providers = arguments.CACHE
     providers.mkdir(parents=True, exist_ok=True)
     sources = sorted(provider for provider, _, _ in FAMILIES.values())
     required = "\n".join(
@@ -1059,13 +1054,22 @@ def prepare_tools(scratch):
         run(["terraform", "init", "-upgrade", "-backend=false", "-input=false"], providers)
     mirror = (providers / ".terraform/providers").as_posix()
     names = json.dumps([f"registry.terraform.io/{name}" for name in sources])
-    config = scratch / "terraform.rc"
+    config = providers / "terraform.rc"
     config.write_text(
         "provider_installation {\n"
         f'  filesystem_mirror {{\n    path    = "{mirror}"\n    include = {names}\n  }}\n'
         f"  direct {{\n    exclude = {names}\n  }}\n}}\n"
     )
     os.environ["TF_CLI_CONFIG_FILE"] = config.as_posix()
+
+
+def prepare_tools(scratch):
+    """Download the providers, tflint rules and trivy checks once, before modules run in parallel."""
+    prepare_providers()
+    run(["tflint", "--init", f"--config={TFLINT_CONFIG}"], scratch)
+    empty = scratch / "empty"
+    empty.mkdir()
+    run(["trivy", "config", "--quiet", "."], empty)
 
 
 def documentation_checks(directories=None):
@@ -1092,6 +1096,41 @@ def select(discovered, paths):
     return [m for m in discovered if any(m == w or w in m.parents for w in wanted)]
 
 
+def changed_files(base):
+    """Files that differ from where this work left the base, such as origin/main, also the ones that are not committed."""
+    def git(*command):
+        done = subprocess.run(["git", *command], cwd=ROOT, text=True, capture_output=True)
+        if done.returncode:
+            raise SystemExit(f"--changed {base}: git {command[0]} failed\n{done.stderr}")
+        return done.stdout.splitlines()
+
+    start = git("merge-base", base, "HEAD")[0]
+    return git("diff", "--name-only", start) + git("ls-files", "--others", "--exclude-standard")
+
+
+def touched(discovered, files):
+    """The modules with a changed file, and every module that calls one of them. All of them when the gate itself changed."""
+    if any(name.startswith(("tests/", ".tflint.hcl")) for name in files):
+        return discovered
+    callers = {}
+    for module in discovered:
+        for path in module.glob("*.tf"):
+            for source in re.findall(r'source\s*=\s*"(\.\.?/[^"]+)"', path.read_text()):
+                callers.setdefault((module / source).resolve(), set()).add(module)
+    # A file belongs to the deepest module above it.
+    todo = {
+        max(above, key=lambda module: len(module.parts))
+        for name in files
+        if (above := [module for module in discovered if module in (ROOT / name).parents])
+    }
+    found = set()
+    while todo:
+        module = todo.pop()
+        found.add(module)
+        todo |= callers.get(module.resolve(), set()) - found
+    return [module for module in discovered if module in found]
+
+
 def part_of(discovered, part):
     """Every n-th module, so that the pipeline can check all of them on several machines."""
     if not part:
@@ -1108,11 +1147,18 @@ def main():
     parser.add_argument("--module", action="append", default=[], help="module path; repeatable")
     parser.add_argument("--jobs", type=int, default=4, help="modules to check at the same time")
     parser.add_argument("--part", help="only a part of the modules, such as 2/4")
+    parser.add_argument("--changed", metavar="BASE", help="only modules that differ from this branch, such as origin/main, and the modules that call them")
     args = parser.parse_args()
     failures = []
-    discovered = part_of(select(modules(), args.module), args.part)
-    if not discovered:
+    discovered = select(modules(), args.module)
+    if args.changed:
+        discovered = touched(discovered, changed_files(args.changed))
+    discovered = part_of(discovered, args.part)
+    if not discovered and not args.changed:
         failures.append("no Terraform modules discovered")
+    if discovered and not args.static_only and shutil.which("terraform"):
+        # The check of the arguments needs the provider too.
+        prepare_providers()
     failures.extend(documentation_checks(discovered if args.module else None))
     for module in discovered:
         failures.extend(contract_checks(module))

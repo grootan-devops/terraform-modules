@@ -156,6 +156,11 @@ run "defaults" {
     condition     = output.anomaly_detector_arn == null
     error_message = "anomaly_detector_arn must be null when the detector is off."
   }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 3 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD" && aws_cloudwatch_log_group.this.deletion_protection_enabled == false
+    error_message = "dev settings must be the defaults."
+  }
 }
 
 run "tags_merge" {
@@ -184,15 +189,6 @@ run "tags_merge" {
       aws_cloudwatch_log_group.this.tags["Application"] == "orders",
     ])
     error_message = "Governance tags must win over caller tags."
-  }
-}
-
-run "environment_dev" {
-  command = plan
-
-  assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 3 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD" && aws_cloudwatch_log_group.this.deletion_protection_enabled == false
-    error_message = "dev settings must be the defaults."
   }
 }
 

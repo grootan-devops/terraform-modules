@@ -624,12 +624,26 @@ def stack_checks(blueprint, scratch, layer, chain=None):
     return {name: (*home, names_in(states.get(name, {}))) for name, home in homes.items()}
 
 
+def touched(blueprints, files):
+    """The blueprints with a changed file or module. All of them when the gate, or what every project gets, changed."""
+    shared = [name for name in files if name.startswith("blueprints/") and name.split("/")[1] not in [p.name for p in blueprints] and not name.endswith(".md")]
+    if shared or any(name.startswith(("tests/", ".tflint.hcl")) for name in files):
+        return blueprints
+    modules = {module.relative_to(verify.ROOT).as_posix() for module in verify.touched(verify.modules(), files)}
+    return [
+        blueprint for blueprint in blueprints
+        if any(name.startswith(f"blueprints/{blueprint.name}/") for name in files)
+        or modules & {found["path"] for path in blueprint.rglob("*.tf") for found in verify.PUBLIC_SOURCE.finditer(path.read_text())}
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blueprint", action="append", default=[], help="name; repeatable. Default: all")
     parser.add_argument("--project", help="folder of a project that blueprints/new.py made")
     parser.add_argument("--report", help="with --project: file for what each environment gets and what each role may do")
     parser.add_argument("--static-only", action="store_true", help="no tools")
+    parser.add_argument("--changed", metavar="BASE", help="only blueprints that differ from this branch, such as origin/main, or use a module that does")
     args = parser.parse_args()
     if args.report and (not args.project or args.static_only):
         parser.error("--report needs --project, and not --static-only")
@@ -638,6 +652,8 @@ def main():
     found = [p for p in sorted(BLUEPRINTS.iterdir()) if p.is_dir() and p.name not in ("project", "__pycache__")]
     blueprints = [p for p in found if not args.blueprint or p.name in args.blueprint]
     failures = [f"no blueprint {name!r}" for name in args.blueprint if name not in [p.name for p in found]]
+    if args.changed:
+        blueprints = touched(blueprints, verify.changed_files(args.changed))
     if args.project:
         blueprints = [Path(args.project).resolve()]
         if not is_project(blueprints[0]) or not environments(blueprints[0]):

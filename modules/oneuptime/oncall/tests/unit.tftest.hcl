@@ -93,7 +93,7 @@ variables {
   }
 }
 
-run "one_on_call_setup_per_component" {
+run "all_settings_in_one_plan" {
   command = plan
 
   assert {
@@ -109,10 +109,6 @@ run "one_on_call_setup_per_component" {
     ])
     error_message = "Expected exactly one policy, owner rule, escalation rule, schedule, binding and layer per component."
   }
-}
-
-run "resources_are_named_after_the_component" {
-  command = plan
 
   assert {
     condition     = oneuptime_on_call_policy.this["platform"].name == "platform-oncall-policy"
@@ -158,10 +154,6 @@ run "resources_are_named_after_the_component" {
     condition     = oneuptime_on_call_schedule_layer.this["application"].name == "application-oncall-schedule-layer"
     error_message = "Schedule layer should be named \"<component>-oncall-schedule-layer\"."
   }
-}
-
-run "policies_carry_component_and_group_labels_and_every_owning_team" {
-  command = plan
 
   assert {
     condition     = oneuptime_on_call_policy.this["application"].labels == toset(["cb5b72e1-9dd3-5876-9e5f-ff3f4c904968", "4de13809-4246-5728-88a6-ad8e29ac227a", "52e66ab4-f302-5e9f-b1f2-caffa57a09cc"])
@@ -187,10 +179,6 @@ run "policies_carry_component_and_group_labels_and_every_owning_team" {
     condition     = oneuptime_on_call_policy_owner_rule.this["platform"].owner_teams == toset(["4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
     error_message = "The platform owner rule should name the devops team only."
   }
-}
-
-run "default_timings_flow_through" {
-  command = plan
 
   assert {
     condition = alltrue([
@@ -218,10 +206,6 @@ run "default_timings_flow_through" {
     ])
     error_message = "Schedule layers should take starts_at, hand_off_time and order from on_call_schedule_layer_config."
   }
-}
-
-run "default_layer_is_a_weekly_unrestricted_rotation_in_the_wire_format" {
-  command = plan
 
   assert {
     condition = jsondecode(oneuptime_on_call_schedule_layer.this["platform"].rotation) == {
