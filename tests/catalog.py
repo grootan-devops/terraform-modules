@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# The shape of catalog.json. Raise it when a tool that reads the file would break (docs/testing.md).
+SCHEMA = 1
 ENVIRONMENTS = ("sandbox", "dev", "test", "qa", "uat", "staging", "preprod", "prod")
 LEVELS = ("dev", "uat", "preprod", "prod")
 LAYERS = ("account", "network", "data", "app", "any")
@@ -340,6 +342,7 @@ def catalog(contracts, interfaces, root=None):
             }
         modules[name] = entry
     return {
+        "schema": SCHEMA,
         "source": "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/<module>?ref=<version>",
         "rules": [
             "An output that ends with _policy_json fits inline_policies of every compute module and of security/iam/role.",

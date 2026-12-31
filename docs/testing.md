@@ -43,6 +43,16 @@ terraform validate
 terraform test          # tests/*.tftest.hcl; the suites need Terraform >= 1.10 (state_key)
 ```
 
+## The data file for tools
+
+`modules/aws/catalog.json` has the contract of every AWS module in one file. `tests/catalog.py --write` writes it from the READMEs and the
+code, and the gate fails when it is old. Tools read it at the release that a project pins, such as the skill
+[`aws-tf-module-consumer`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer).
+
+Its `schema` number says which shape it has. **Raise it when a tool that reads the file would break:** a key is gone or renamed, or a value
+has another type or meaning. A new key, a new module or new content keeps the number. The number is `SCHEMA` in `tests/catalog.py`.
+When you raise it, write it into `CHANGELOG.md`, and add the new shape to the skill, which refuses a number that it does not know.
+
 ## Test levels
 
 | Level | What it covers | State today |

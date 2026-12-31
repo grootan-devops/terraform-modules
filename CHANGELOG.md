@@ -20,10 +20,13 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   organization (`central_logs`), `cloudwatch/export` delivers logs between accounts, `vpc-endpoint` reaches OpenSearch and Redshift of other accounts,
   `load-balancer` lets a Global Accelerator of another account in, `detective` accepts an invitation, and `iam/role` limits a service to organizations.
 - **Breaking:** `organization_id` is now `organization_ids` in `vpc-endpoint`, `vpc-lattice` (`access`) and `api-gateway/rest` (`access`), and `pull_from_organization_ids` in `ecr`.
-- `aws-ai-skill/`: a skill for AI tools that makes a project from "I am building this" and looks after it. It updates itself, works with the Agent Toolkit for AWS, finds the module
-  of an AWS service, compares rights with the code of an app, prepares the first start, explains a plan and finds errors. It uses only modules of this repository. For each module it takes the wiring from a blueprint, and features from the
-  example of the module: `catalog.py code` names both.
-- `blueprints/blank`: an empty start with keys, alarms, states and environments, for a system that no blueprint fits. `catalog.py fit` of the skill names the nearest start for a need.
+- A project from "I am building this": the skill `aws-tf-module-consumer` in [`ai-skills`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer)
+  makes it and looks after it, only with modules of this repository. It reads the facts from here.
+- [`docs/change-a-project.md`](docs/change-a-project.md): how to add or take away a module, add an environment, check a project and
+  prepare the first start.
+- `modules/aws/catalog.json` starts with a `schema` number, `1`. It is raised when a tool that reads the file would break, see
+  [testing](docs/testing.md#the-data-file-for-tools).
+- `blueprints/blank`: an empty start with keys, alarms, states and environments, for a system that no blueprint fits.
 - `blueprints/online-shop`: a whole company in AWS as one example, with 67 modules in 12 layers: a shop on EKS behind CloudFront, events, functions, APIs, an
   assistant, search, nightly reports with Lake Formation and Redshift, a VPN and DNS to a warehouse, and monitoring. Each layer can be taken away.
 - `blueprints/many-accounts`: five accounts and two Regions that work together, with all 14 modules that connect accounts, networks and Regions. A folder in `envs/` is one account in one
@@ -76,7 +79,6 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Found by plans against a real account:** a first apply of `compute/ecs` with blue/green, canary or linear releases failed when the load balancer is in the same project, because a timeout depended on an ARN that did not exist yet.
   In `blueprints/many-accounts` the layer `base` takes `shared_apps = { arn }`. All examples were planned with a real login, and each blueprint as one chain from the first layer to the last. Nothing was applied.
 - **The sandbox tests use the new settings**, or the README of the module names the ones that a sandbox cannot try, with the reason. No sandbox test has run in AWS yet.
-- `aws-ai-skill/`: `catalog.py fit` always shows the blueprint that has most of what you need, also when much must go from it.
 - `database/elasticache` and `database/rds/aurora` now really wait 600 and 300 seconds after each automatic scaling, as their READMEs say. The provider sent 0 for a missing value, so nodes and readers could come and go all the time.
 - `compute/eks`: nested virtualization also on the newer lists of AWS, such as `m7i` and `x8i`, and `wait_minutes` of a repair rule only from 10 to 120 in steps of 10. `ai/agentcore/agent`: `gateway.oauth_clients` takes
   `client_authentication`, and `service_name` is checked like AWS does.
@@ -98,7 +100,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - **Alarms with unclear names are checked**, about 25 of them. Two would probably never have rung: the alarms of `network/vpc-lattice` now cover all zones (`server_errors` and `latency` in place of `error_rate` and
   `latency_p99`), and the rollback alert of `management/appconfig` uses the event name of AWS. `database/documentdb` has one `capacity` alarm for each serverless instance, and `node_missing` of
   `analytics/opensearch/domain` no longer counts coordinator nodes, because it could have rung for ever.
-- The module standard and both skills have the rules for gaps of the provider (Cloud Control, no `awscc`), proof of alarm names, point-in-time recovery in every environment, plans against a real account, and where a change is written down.
+- The module standard and its skill `aws-module-standard` have the rules for gaps of the provider (Cloud Control, no `awscc`), proof of alarm names, point-in-time recovery in every environment, plans against a real account, and where a change is written down.
 - `ai/agentcore/gateway`: a gateway with your own key can be created. The role allowed the key only with the conditions that AWS documents, but AWS sends others when it creates a gateway. The module also
   waits 30 seconds after each change of the rights of its role, and 15 minutes for a policy. It now also needs the provider `hashicorp/time >= 0.14.2`: run `terraform init` and commit the lock file.
 - `ai/agentcore/agent`: waits 30 seconds after each change of the rights of its role, so the first apply does not end with `Role validation failed`. It needs `hashicorp/time` too.
@@ -186,6 +188,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.
 - Scaling by time: `schedules` in `database/rds/aurora`, `database/neptune`, `database/elasticache`, `database/dynamodb`, `database/keyspaces` and `compute/lambda`, off by default.
+- CI calls the github-ci-library 2.1.0 reusable workflows instead of 1.9.1 and runs in `grootantech/toolkit:2.6.0`; `.gitleaks.toml` is in the `filter` format of Betterleaks 2.
 
 ### Added
 

@@ -27,7 +27,8 @@ as the account and the domain. Then follow the `README.md` in the new project. H
 | Something that none of them fits | [`blank`](blank/README.md) | Only keys, a topic for alarms, states and environments. You add the modules |
 
 **A blueprint is a head start and no limit.** What you need decides: take away the modules that you do not need, and add the ones that are missing.
-`python3 aws-ai-skill/scripts/catalog.py --library . fit <modules that you need>` says which start is the nearest.
+The skill [`aws-tf-module-consumer`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer) says which start is the
+nearest: ask it. How to add and take away: [Change a project](../docs/change-a-project.md).
 
 These exist once, not for each environment:
 

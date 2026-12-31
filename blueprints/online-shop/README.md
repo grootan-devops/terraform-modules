@@ -204,7 +204,7 @@ By the hour, the big ones first. Look up the prices of your Region in the [calcu
 
 ## Try it with the skill
 
-Ask [`aws-ai-skill`](../../aws-ai-skill/README.md) in this project:
+Ask the skill [`aws-tf-module-consumer`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer) in this project:
 
 - "We have no warehouse any more."
 - "We need no assistant."

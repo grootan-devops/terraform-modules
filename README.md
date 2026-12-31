@@ -9,7 +9,8 @@ and the OneUptime monitoring that watches it.
 
 | Task | Read |
 | --- | --- |
-| Tell an AI tool what you build, and get a project | [AWS AI skill](aws-ai-skill/README.md) |
+| Tell an AI tool what you build, and get a project | [Skill `aws-tf-module-consumer`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer) |
+| Change a project: a module or an environment | [Change a project](docs/change-a-project.md) |
 | Start a project for dev, uat and prod | [Blueprints](blueprints/README.md), [Terragrunt architecture](docs/terragrunt.md) |
 | Use one account or several, one Region or several, or more organizations | [One account or several](docs/terragrunt.md#one-account-or-several-one-region-or-several), [AWS modules](modules/aws/README.md#other-accounts-regions-and-organizations) |
 | See which AWS modules exist, come later or are ignored | [AWS modules](modules/aws/README.md), [AWS module guide](docs/aws-module-guide.md) |
@@ -36,6 +37,8 @@ branch, tag, commit or local checkout, including uncommitted edits. Do not conca
 or the module READMEs. Read the release a stack pins in its module `source` (`?ref=`), or the
 latest release tag for a new stack; an example pin shows the syntax and does not select a release.
 For upgrades, also read [MIGRATION.md](MIGRATION.md) and [CHANGELOG.md](CHANGELOG.md).
+Tools read the inputs, outputs and connections of every AWS module from
+[modules/aws/catalog.json](modules/aws/catalog.json) at that same ref.
 
 ## License
 

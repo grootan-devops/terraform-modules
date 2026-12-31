@@ -9,7 +9,6 @@ VERIFY = python3 tests/verify_modules.py $(foreach path,$(MODULE),--module $(pat
 
 contracts:
 	python3 -m unittest discover -s tests -p 'test_*.py' -v
-	python3 -m unittest discover -s aws-ai-skill/scripts/tests
 	$(VERIFY) --static-only
 
 validate:

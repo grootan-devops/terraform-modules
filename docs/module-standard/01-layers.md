@@ -3,7 +3,7 @@
 | Layer | Location | Audience | Purpose |
 | --- | --- | --- | --- |
 | 1. Service module | `modules/aws/<category>/<service>` | Platform and power users | One resource family, typed `object()` inputs with `optional(type, default)`. |
-| 2. Blueprint | `blueprints/<name>` | Product developers, and the AI skill that writes projects | A tested project for one kind of system, such as `blueprints/web-app`: layers with their own state, wired from Layer 1 modules, with values for each environment. The blueprint is the caller that supplies the keys (section 3.3). |
+| 2. Blueprint | `blueprints/<name>` | Product developers, and the AI skill `aws-tf-module-consumer` that writes projects | A tested project for one kind of system, such as `blueprints/web-app`: layers with their own state, wired from Layer 1 modules, with values for each environment. The blueprint is the caller that supplies the keys (section 3.3). |
 
 Modules meet only through outputs and inputs (file 11, Connects to). The wiring is in blueprints and projects, never inside a module.
 

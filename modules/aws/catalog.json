@@ -1,4 +1,5 @@
 {
+ "schema": 1,
  "source": "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/<module>?ref=<version>",
  "rules": [
   "An output that ends with _policy_json fits inline_policies of every compute module and of security/iam/role.",

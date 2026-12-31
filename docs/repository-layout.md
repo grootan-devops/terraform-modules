@@ -16,7 +16,6 @@ terraform-modules/
 │   ├── repository-layout.md            # This layout
 │   ├── terragrunt.md                   # The Terragrunt live-repository layout
 │   └── testing.md                      # make verify, the gate, test levels and test shapes
-├── aws-ai-skill/                       # Skill for AI tools: makes a project from "I am building this", and looks after it
 ├── blueprints/                         # Whole projects for common systems, for developers and AI tools. No programs, no tests
 │   ├── new.py                          # Makes a project from one of them
 │   ├── project/                        # What every project gets: root.hcl, rules for AI tools

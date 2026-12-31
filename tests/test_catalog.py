@@ -120,6 +120,18 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(without["App Runner"]["status"], "never")
         self.assertEqual(without["App Runner"]["use"], "`compute/ecs`")
 
+    def test_the_catalog_starts_with_its_schema(self):
+        self.write()
+        found = json.loads((self.root / "modules/aws/catalog.json").read_text())
+        self.assertEqual(next(iter(found)), "schema")
+        self.assertEqual(found["schema"], 1)
+
+    def test_a_catalog_of_another_schema_is_old(self):
+        self.write()
+        path = self.root / "modules/aws/catalog.json"
+        path.write_text(path.read_text().replace('"schema": 1,', '"schema": 2,'))
+        self.assertTrue(any("catalog.json: not up to date" in error for error in catalog.errors(self.root)))
+
     def test_used_by_and_catalog_follow_from_connects_to(self):
         self.write()
         self.assertEqual(catalog.errors(self.root), [])

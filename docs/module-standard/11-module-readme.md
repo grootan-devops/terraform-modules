@@ -81,7 +81,8 @@ A feature that nobody finds does not exist. A new, changed or removed feature is
 | [Module guide](../aws-module-guide.md) | When it answers "I need this, which module?", or is made only once and shared |
 | `TODO.md` | What only AWS can prove. Take out what is done |
 | Blueprints | When a blueprint needs it, or worked around it before |
-| `aws-ai-skill` | When the skill gave another answer before. It finds inputs by itself |
+| [`docs/change-a-project.md`](../change-a-project.md) | A fact that somebody needs to change or start a project, such as a new two-step switch or a step that Terraform cannot do |
+| Skill [`aws-tf-module-consumer`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer), in `ai-skills` | Only when a procedure changes, or the `schema` of `catalog.json` ([testing](../testing.md#the-data-file-for-tools)). It reads the facts from here |
 
 Say honestly what is not proven: "AWS does not say", "not tried yet". Never write that something works because the gate is green.
 
