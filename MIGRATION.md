@@ -8,6 +8,59 @@ To upgrade, apply every section after your pinned version up to the target, olde
 Newer sections are split into **Required** (the upgrade breaks or misbehaves without it),
 **Recommended** (aligns an existing stack with the current standards) and **Verify**.
 
+## 4.0.0
+
+All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has a new name, and
+AWS makes many resources again.** So changing `?ref=` is not enough. OneUptime has no changes here.
+
+### Required
+
+1. **Stay on 3.1.0 until you have read this for each module that you use.** Both releases work side by side: move one module after the other.
+2. Use Terraform `>= 1.17.0` and the provider `hashicorp/aws >= 6.75.0`.
+3. For each module look up what happens to its resources:
+
+| In 3.1.0 | Now | What happens |
+| --- | --- | --- |
+| `database/dynamodb` | [`database/dynamodb`](modules/aws/database/dynamodb/README.md#move-from-310) with steps | The table and its data stay when its name and keys stay |
+| `database/rds/postgres` | [`database/rds/instance`](modules/aws/database/rds/instance/README.md#move-from-310) with steps | The database stays when you follow the steps. Make a snapshot first |
+| `database/rds/proxy` | [`database/rds/proxy`](modules/aws/database/rds/proxy/README.md#move-from-310) with steps | The proxy stays |
+| `database/elasticache/valkey` | [`database/elasticache`](modules/aws/database/elasticache/README.md#move-from-310) with steps | The cache can stay, with `type = "cluster"` |
+| `security/secrets-manager` | [`security/secrets-manager`](modules/aws/security/secrets-manager/README.md#move-from-310) with steps | The secrets and their values stay |
+| `security/cognito` | [`security/cognito`](modules/aws/security/cognito/README.md#move-from-310) with steps | See the steps. Clients with a secret get a new ID |
+| `integration/sqs` | [`integration/sqs`](modules/aws/integration/sqs/README.md#move-from-310) with steps | See the steps |
+| `integration/step-functions` | [`integration/step-functions`](modules/aws/integration/step-functions/README.md#move-from-310) with steps | See the steps. The logs have a new log group |
+| `integration/api-gateway` | [`integration/api-gateway/rest`](modules/aws/integration/api-gateway/rest/README.md#move-from-310) with steps | See the steps |
+| `security/kms` | [`security/kms`](modules/aws/security/kms/README.md) | **Look at the plan:** the key must not be replaced. The alias gets a new name |
+| `storage/s3` | [`storage/s3/standard`](modules/aws/storage/s3/standard/README.md) | **New, empty buckets.** Copy the files, or stay on 3.1.0 for the old ones |
+| `storage/efs` | [`storage/efs`](modules/aws/storage/efs/README.md) | Look at the plan before you apply: a new file system is empty |
+| `network/vpc` | [`network/vpc`](modules/aws/network/vpc/README.md) | **A new network.** Build it next to the old one and move the apps |
+| `compute/eks` | [`compute/eks`](modules/aws/compute/eks/README.md) | A new cluster. Build it next to the old one and move the apps |
+| `network/alb` | [`network/load-balancer`](modules/aws/network/load-balancer/README.md) | A new load balancer with a new address. Move the DNS name at the end |
+| `compute/ecs` | [`compute/ecs`](modules/aws/compute/ecs/README.md) | New services. Without data of their own |
+| `compute/batch` | [`compute/batch`](modules/aws/compute/batch/README.md) | New queues. Let the old ones run empty first |
+| `compute/lambda` | [`compute/lambda`](modules/aws/compute/lambda/README.md) | A new function. Your pipeline releases the code |
+| `network/cloudfront` | [`network/cloudfront`](modules/aws/network/cloudfront/README.md) | New policies and functions. Look at the plan: the distribution should stay |
+| `network/waf` | [`network/waf`](modules/aws/network/waf/README.md) | A new web ACL. Add your own rules again |
+| `storage/amplify` | [`hosting/amplify`](modules/aws/hosting/amplify/README.md) | Only static websites. Your CI/CD uploads the files |
+| `integration/eventbridge` | [`integration/eventbridge/rules`](modules/aws/integration/eventbridge/rules/README.md) | Rules are made again. Own events, schedules and pipes: `event-bus`, `scheduler`, `pipe` next to it |
+
+1. **Give every module a key.** Encryption is on by default and takes `kms_key_arn` of `security/kms`. No module makes a key itself. The key must
+   allow the AWS services in "Key policy" of the README of each module. `encryption = "aws_key"` uses the key of AWS.
+2. **Secrets have no value in Terraform any more.** Store them yourself in Secrets Manager.
+3. Names are `<application>-<environment>-<name>`. `environment` takes `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` and `prod`.
+
+### Recommended
+
+- Start new projects with [`blueprints/`](blueprints/README.md): `blueprints/new.py` makes one for all environments.
+- Use the lock file of S3 (`use_lockfile = true`) in place of the DynamoDB table.
+
+### Verify
+
+- **Read each plan before you apply.** A database, bucket, file system or key that shows "must be replaced" or "will be destroyed" loses its data:
+  stop, and read the README of the module.
+- Move `dev` first, and `prod` last.
+- A second plan shows no changes.
+
 ## 3.3.0
 
 No migration is required. This release only updates dependencies.

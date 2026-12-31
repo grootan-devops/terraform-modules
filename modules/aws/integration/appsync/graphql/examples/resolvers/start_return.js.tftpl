@@ -1,0 +1,19 @@
+import { util } from '@aws-appsync/utils';
+
+export function request(ctx) {
+  return {
+    method: 'POST',
+    resourcePath: '/',
+    params: {
+      headers: { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': 'AWSStepFunctions.StartExecution' },
+      body: { stateMachineArn: '${state_machine_arn}', input: JSON.stringify({ id: ctx.args.id, customer: ctx.identity.username }) },
+    },
+  };
+}
+
+export function response(ctx) {
+  if (ctx.error) {
+    util.error(ctx.error.message, ctx.error.type);
+  }
+  return JSON.parse(ctx.result.body).executionArn;
+}

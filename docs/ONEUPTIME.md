@@ -292,7 +292,7 @@ remote_state {
     region         = "us-east-2"
     encrypt        = true
     kms_key_id     = "arn:aws:kms:us-east-2:123456789012:key/company-global-state-key"
-    dynamodb_table = "company-tf-locks"
+    use_lockfile   = true
   }
 }
 

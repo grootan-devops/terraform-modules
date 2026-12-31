@@ -1,496 +1,1243 @@
-# The logging configuration, associations and IP set references validate their
-# ARN arguments even under the mock provider, so the Web ACL, log group and IP
-# sets get well-formed ARNs instead of random strings.
+variables {
+  application = "shop"
+  environment = "dev"
+  name        = "web"
+}
+
 mock_provider "aws" {
-  mock_resource "aws_wafv2_web_acl" {
-    defaults = {
-      arn = "arn:aws:wafv2:us-west-2:123456789012:regional/webacl/core-prod-edge-acl/12345678-1234-1234-1234-123456789012"
-    }
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
   }
 
-  mock_resource "aws_cloudwatch_log_group" {
-    defaults = {
-      arn = "arn:aws:logs:us-west-2:123456789012:log-group:aws-waf-logs-core-prod-edge"
-    }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
+
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/mocked/0123" }
   }
 
   mock_resource "aws_wafv2_ip_set" {
-    defaults = {
-      arn = "arn:aws:wafv2:us-west-2:123456789012:regional/ipset/core-prod-edge-blocked/12345678-1234-1234-1234-123456789012"
-    }
+    defaults = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/ipset/mocked/0123" }
+  }
+
+  mock_resource "aws_wafv2_rule_group" {
+    defaults = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/mocked/0123" }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111122223333:log-group:aws-waf-logs-mocked" }
+  }
+
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    defaults = { arn = "arn:aws:cloudwatch:eu-west-1:111122223333:alarm:mocked" }
   }
 }
 
-variables {
-  application = "core"
-  environment = "prod"
-  name        = "edge"
-  kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
-}
-
-run "verify_rendered_names" {
-  command = plan
+run "defaults" {
+  command   = apply
+  state_key = "all"
 
   assert {
-    condition     = aws_wafv2_web_acl.this.name == "core-prod-edge-acl"
-    error_message = "Web ACL name did not match <application>-<environment>-<name>-acl."
+    condition     = aws_wafv2_web_acl.this.scope == "REGIONAL" && length(aws_wafv2_web_acl.this.default_action[0].allow) == 1 && { for key, rule in aws_wafv2_web_acl_rule.managed : key => rule.priority } == { common = 240, ip_reputation = 210, known_bad_inputs = 230 }
+    error_message = "Three free rule sets of AWS must protect the app."
   }
 
   assert {
-    condition     = aws_wafv2_web_acl.this.description == "WAF for core-prod-edge"
-    error_message = "Web ACL description did not use the rendered name."
+    condition     = length(aws_wafv2_web_acl_rule.managed["common"].override_action[0].none) == 1 && aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].name == "AWSManagedRulesCommonRuleSet"
+    error_message = "The rule sets must block, not only count."
   }
 
   assert {
-    condition     = aws_wafv2_web_acl.this.visibility_config[0].metric_name == "core-prod-edge-acl-metric"
-    error_message = "Web ACL metric name did not match <rendered_name>-acl-metric."
+    condition     = length(aws_wafv2_rule_group.own) + length(aws_wafv2_ip_set.this) + length(aws_wafv2_web_acl_association.this) + length(aws_wafv2_web_acl_logging_configuration.this) + length(aws_wafv2_api_key.this) + length(output.alarm_arns) == 0 && output.own_rule_group_arn == null && output.log_group_name == null
+    error_message = "Everything else is off."
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.this.name == "aws-waf-logs-core-prod-edge"
-    error_message = "WAF log group name must be aws-waf-logs-<rendered_name>."
-  }
-
-  assert {
-    condition     = toset([for r in aws_wafv2_web_acl.this.rule : r.name]) == toset(["core-prod-edge-common", "core-prod-edge-ip_reputation", "core-prod-edge-known_bad"])
-    error_message = "Managed rule names must be <rendered_name>-<rule key>."
-  }
-
-  assert {
-    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : r.visibility_config[0].metric_name == "${r.name}-metric"])
-    error_message = "Each rule metric name must be <rendered_name>-<rule key>-metric."
+    condition     = output.arn == "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/mocked/0123" && aws_wafv2_web_acl.this.tags["Name"] == "shop-dev-web"
+    error_message = "Outputs and tags must be set."
   }
 }
 
-run "verify_name_fallback_when_null" {
-  command = plan
+run "every_feature" {
+  command   = apply
+  state_key = "all"
 
   variables {
-    name = null
-  }
-
-  assert {
-    condition     = aws_wafv2_web_acl.this.name == "core-prod-acl" && aws_wafv2_web_acl.this.tags["Name"] == "core-prod-acl"
-    error_message = "Web ACL name did not fall back to <application>-<environment>-acl when name is null."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_log_group.this.name == "aws-waf-logs-core-prod"
-    error_message = "WAF log group name did not fall back to aws-waf-logs-<application>-<environment> when name is null."
-  }
-}
-
-run "verify_name_fallback_when_empty" {
-  command = plan
-
-  variables {
-    name = ""
-  }
-
-  assert {
-    condition     = aws_wafv2_web_acl.this.name == "core-prod-acl" && aws_cloudwatch_log_group.this.name == "aws-waf-logs-core-prod"
-    error_message = "Names did not fall back to <application>-<environment> when name is empty."
-  }
-}
-
-run "verify_tags" {
-  command = plan
-
-  variables {
-    tags = {
-      CostCenter = "1234"
-      Team       = "security"
+    association_arns    = { web = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/web/0123456789abcdef" }
+    allowed_ips         = ["203.0.113.0/24", "2001:db8::/32"]
+    blocked_ips         = ["198.51.100.7/32"]
+    blocked_countries   = ["KP"]
+    client_ip_header    = "X-Forwarded-For"
+    ip_sets             = { office = ["192.0.2.0/24"] }
+    block_page          = { body = "<h1>No</h1>", status = 429 }
+    body_limit_kb       = 32
+    token_domains       = ["example.com"]
+    captcha_key_domains = ["example.com"]
+    rate_limits = {
+      all   = { limit = 1000 }
+      login = { limit = 50, window_seconds = 60, paths = ["/login", "/Reset"], action = "captcha" }
     }
-
-    ip_sets = {
-      blocked = {
-        name               = "blocked"
-        description        = "Blocked addresses"
-        ip_address_version = "IPV4"
-        addresses          = ["198.51.100.14/32"]
-      }
+    rules = {
+      admin = { priority = 1, conditions = [{ field = "path", compare = "starts_with", values = ["/Admin"] }, { field = "ip", values = ["office"], not = true }] }
+      bots  = { priority = 2, action = "count", labels = ["bot"], conditions = [{ field = "header:User-Agent", compare = "contains", values = ["curl", "wget"] }] }
+      sql   = { priority = 3, action = "challenge", conditions = [{ field = "query", compare = "sql_injection" }] }
+      xss   = { priority = 4, conditions = [{ field = "cookies", compare = "cross_site_scripting" }] }
+      many  = { priority = 5, action = "allow", conditions = [{ field = "body", compare = "larger_than", values = ["1000"] }, { field = "country", values = ["DE"] }, { field = "asn", values = ["64500"] }, { field = "path", compare = "regex", values = ["^/A"], case_sensitive = true }, { field = "label", values = ["bot"] }] }
     }
-
-    regex_pattern_sets = {
-      bad_agents = {
-        name        = "bad-agents"
-        description = "Unwanted user agents"
-        regexes     = ["^curl/.*$"]
-      }
-    }
-  }
-
-  assert {
-    condition     = aws_wafv2_web_acl.this.tags["Application"] == "core" && aws_wafv2_web_acl.this.tags["Environment"] == "prod" && aws_wafv2_web_acl.this.tags["Name"] == "core-prod-edge-acl"
-    error_message = "Web ACL is missing the Application or Environment tags, or its Name was not overridden to the ACL name."
-  }
-
-  assert {
-    condition     = aws_wafv2_web_acl.this.tags["CostCenter"] == "1234" && aws_wafv2_web_acl.this.tags["Team"] == "security"
-    error_message = "Caller tags from var.tags were not preserved on the Web ACL."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_log_group.this.tags["Name"] == "aws-waf-logs-core-prod-edge" && aws_cloudwatch_log_group.this.tags["Application"] == "core" && aws_cloudwatch_log_group.this.tags["CostCenter"] == "1234"
-    error_message = "Log group tags must carry governance and caller tags with Name overridden to the log group name."
-  }
-
-  assert {
-    condition     = aws_wafv2_ip_set.this["blocked"].tags["Name"] == "core-prod-edge-blocked" && aws_wafv2_ip_set.this["blocked"].tags["Environment"] == "prod" && aws_wafv2_ip_set.this["blocked"].tags["Team"] == "security"
-    error_message = "IP set tags must carry governance and caller tags with Name overridden to the IP set name."
-  }
-
-  assert {
-    condition     = aws_wafv2_regex_pattern_set.this["bad_agents"].tags["Name"] == "core-prod-edge-bad-agents" && aws_wafv2_regex_pattern_set.this["bad_agents"].tags["Application"] == "core"
-    error_message = "Regex pattern set tags must carry governance tags with Name overridden to the pattern set name."
-  }
-}
-
-run "verify_security_defaults" {
-  command = plan
-
-  assert {
-    condition     = aws_wafv2_web_acl.this.scope == "REGIONAL"
-    error_message = "Web ACL scope must default to REGIONAL."
-  }
-
-  assert {
-    condition     = length(aws_wafv2_web_acl.this.default_action[0].allow) == 1 && length(aws_wafv2_web_acl.this.default_action[0].block) == 0
-    error_message = "Web ACL default action must default to allow."
-  }
-
-  assert {
-    condition = toset([
-      for r in aws_wafv2_web_acl.this.rule : r.statement[0].managed_rule_group_statement[0].name
-    ]) == toset(["AWSManagedRulesCommonRuleSet", "AWSManagedRulesAmazonIpReputationList", "AWSManagedRulesKnownBadInputsRuleSet"])
-    error_message = "Web ACL must ship the Common, Amazon IP Reputation and Known Bad Inputs managed rule groups."
-  }
-
-  assert {
-    condition = alltrue([
-      for r in aws_wafv2_web_acl.this.rule :
-      r.statement[0].managed_rule_group_statement[0].vendor_name == "AWS" &&
-      length(r.override_action[0].none) == 1 && length(r.override_action[0].count) == 0
-    ])
-    error_message = "Default managed rule groups must be AWS-vended and enforced (override_action none), not counted."
-  }
-
-  assert {
-    condition = {
-      for r in aws_wafv2_web_acl.this.rule : r.name => r.priority
-      } == {
-      "core-prod-edge-common"        = 10
-      "core-prod-edge-ip_reputation" = 11
-      "core-prod-edge-known_bad"     = 12
-    }
-    error_message = "Managed rules must take priorities from 10 in key order."
-  }
-
-  assert {
-    condition     = aws_wafv2_web_acl.this.visibility_config[0].cloudwatch_metrics_enabled == true && aws_wafv2_web_acl.this.visibility_config[0].sampled_requests_enabled == true
-    error_message = "Web ACL must publish CloudWatch metrics and sampled requests."
-  }
-
-  assert {
-    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : r.visibility_config[0].cloudwatch_metrics_enabled && r.visibility_config[0].sampled_requests_enabled])
-    error_message = "Every rule must publish CloudWatch metrics and sampled requests."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_log_group.this.kms_key_id == "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"
-    error_message = "WAF log group must be encrypted with var.kms_key_arn when cloudwatch_logs.kms_key_arn is not set."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 30 && aws_cloudwatch_log_group.this.log_group_class == "STANDARD"
-    error_message = "WAF log group must default to 30-day retention in the STANDARD class."
-  }
-
-  assert {
-    condition     = startswith(aws_cloudwatch_log_group.this.name, "aws-waf-logs-")
-    error_message = "WAF log group name must start with aws-waf-logs-, which WAF logging requires."
-  }
-
-  assert {
-    condition     = length(aws_wafv2_web_acl_logging_configuration.this.redacted_fields) == 0
-    error_message = "No log fields must be redacted by default."
-  }
-}
-
-run "verify_logging_wiring" {
-  command = apply
-
-  assert {
-    condition     = aws_wafv2_web_acl_logging_configuration.this.resource_arn == aws_wafv2_web_acl.this.arn
-    error_message = "Logging configuration must be attached to the module's Web ACL."
-  }
-
-  assert {
-    condition     = aws_wafv2_web_acl_logging_configuration.this.log_destination_configs == toset([aws_cloudwatch_log_group.this.arn])
-    error_message = "WAF logs must be delivered only to the module's KMS-encrypted log group."
-  }
-
-  assert {
-    condition     = output.web_acl_arn == aws_wafv2_web_acl.this.arn && output.web_acl_id == aws_wafv2_web_acl.this.id && output.web_acl_capacity == aws_wafv2_web_acl.this.capacity
-    error_message = "Outputs must expose the Web ACL ARN, id and capacity."
-  }
-}
-
-run "verify_parameter_defaults" {
-  command = plan
-
-  assert {
-    condition     = length(aws_wafv2_web_acl.this.rule) == 3
-    error_message = "Only the three default managed rules must be present by default."
-  }
-
-  assert {
-    condition     = length(aws_wafv2_api_key.this) == 0
-    error_message = "No WAF API key must be created when token_domains is empty."
-  }
-
-  assert {
-    condition     = length(aws_wafv2_ip_set.this) == 0 && length(aws_wafv2_regex_pattern_set.this) == 0
-    error_message = "No IP sets or regex pattern sets must be created by default."
-  }
-
-  assert {
-    condition     = length(aws_wafv2_web_acl_association.this) == 0
-    error_message = "No Web ACL associations must be created by default."
-  }
-}
-
-run "verify_parameter_overrides" {
-  command = plan
-
-  variables {
-    scope          = "CLOUDFRONT"
-    default_action = "block"
-    token_domains  = ["app.example.com", "www.example.com"]
-
+    rule_groups = { team = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/team/0123", priority = 600, count_only = true } }
     managed_rules = {
-      common = {
-        name            = "AWSManagedRulesCommonRuleSet"
-        vendor_name     = "AWS"
-        override_action = "none"
-      }
-      sqli = {
-        name            = "AWSManagedRulesSQLiRuleSet"
-        vendor_name     = "AWS"
-        override_action = "count"
-      }
+      common           = { actions = { SizeRestrictions_BODY = "count", NoUserAgent_HEADER = "captcha" }, version = "Version_1.0" }
+      php              = { count_only = true }
+      bot_control      = { bot_control = { level = "TARGETED" } }
+      anti_ddos        = { anti_ddos = { challenge = false } }
+      account_takeover = { login = { path = "/login" } }
+      account_creation = { login = { path = "/new", registration_page = "/signup" } }
     }
-
-    cloudwatch_logs = {
-      retention_in_days = 90
-      kms_key_arn       = "arn:aws:kms:us-west-2:123456789012:key/abcdefab-1234-1234-1234-abcdefabcdef"
-    }
-
-    redacted_fields = {
-      headers      = ["Authorization", "Cookie"]
-      query_string = true
-      uri_path     = true
-    }
+    logs       = { create = true, retention_in_days = 7, actions = ["BLOCK", "COUNT"], hide_query = true }
+    encryption = "aws_key"
+    alarms     = { create = true, sns_topic_arn = "arn:aws:sns:eu-west-1:111122223333:alerts", thresholds = { blocked_requests = 100, allowed_requests = 100000 }, disabled = ["allowed_requests"] }
   }
 
   assert {
-    condition     = aws_wafv2_web_acl.this.scope == "CLOUDFRONT"
-    error_message = "scope override did not flow through to the Web ACL."
+    condition     = [for rule in jsondecode(aws_wafv2_rule_group.own[0].rules_json) : rule.Name] == ["allowed-ipv4", "allowed-ipv6", "blocked-ipv4", "blocked-countries", "rate-all", "rate-login", "admin", "bots", "sql", "xss", "many"] && [for rule in jsondecode(aws_wafv2_rule_group.own[0].rules_json) : rule.Priority] == [for index in range(11) : index]
+    error_message = "Your own rules must be in order: allowed addresses first."
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl.this.default_action[0].block) == 1 && length(aws_wafv2_web_acl.this.default_action[0].allow) == 0
-    error_message = "default_action = block did not flow through to the Web ACL."
+    condition     = jsondecode(aws_wafv2_rule_group.own[0].rules_json)[5].Statement.RateBasedStatement.Limit == 50 && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[5].Statement.RateBasedStatement.EvaluationWindowSec == 60 && length(jsondecode(aws_wafv2_rule_group.own[0].rules_json)[5].Statement.RateBasedStatement.ScopeDownStatement.OrStatement.Statements) == 2 && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[5].Statement.RateBasedStatement.AggregateKeyType == "FORWARDED_IP" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[5].Action == { Captcha = {} }
+    error_message = "A rate limit must follow its paths and window."
   }
 
   assert {
-    condition     = length(aws_wafv2_api_key.this) == 1 && aws_wafv2_api_key.this[0].scope == "CLOUDFRONT" && aws_wafv2_api_key.this[0].token_domains == toset(["app.example.com", "www.example.com"])
-    error_message = "token_domains must create one API key in the Web ACL scope."
+    condition     = jsondecode(aws_wafv2_rule_group.own[0].rules_json)[6].Statement.AndStatement.Statements[0].ByteMatchStatement.SearchString == "/admin" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[6].Statement.AndStatement.Statements[1].NotStatement.Statement.IPSetReferenceStatement.IPSetForwardedIPConfig.HeaderName == "X-Forwarded-For" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[6].Action.Block.CustomResponse.ResponseCode == 429
+    error_message = "All conditions must match, and not must turn one around."
   }
 
   assert {
-    condition = {
-      for r in aws_wafv2_web_acl.this.rule : r.statement[0].managed_rule_group_statement[0].name => {
-        priority = r.priority
-        count    = length(r.override_action[0].count)
-        none     = length(r.override_action[0].none)
-      }
-      } == {
-      AWSManagedRulesCommonRuleSet = { priority = 10, count = 0, none = 1 }
-      AWSManagedRulesSQLiRuleSet   = { priority = 11, count = 1, none = 0 }
-    }
-    error_message = "managed_rules override must replace the default set, with each rule's override_action and priority."
+    condition     = jsondecode(aws_wafv2_rule_group.own[0].rules_json)[7].RuleLabels[0].Name == "bot" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[7].Statement.OrStatement.Statements[0].ByteMatchStatement.FieldToMatch.SingleHeader.Name == "user-agent" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[8].Statement.SqliMatchStatement.SensitivityLevel == "LOW" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[9].Statement.XssMatchStatement.FieldToMatch.Cookies.MatchScope == "VALUE"
+    error_message = "Headers, labels and attacks must be found."
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 90 && aws_cloudwatch_log_group.this.kms_key_id == "arn:aws:kms:us-west-2:123456789012:key/abcdefab-1234-1234-1234-abcdefabcdef"
-    error_message = "cloudwatch_logs retention and KMS key overrides did not flow through."
+    condition     = [for statement in jsondecode(aws_wafv2_rule_group.own[0].rules_json)[10].Statement.AndStatement.Statements : one(keys(statement))] == ["SizeConstraintStatement", "GeoMatchStatement", "AsnMatchStatement", "RegexMatchStatement", "LabelMatchStatement"] && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[10].Statement.AndStatement.Statements[3].RegexMatchStatement.TextTransformations[0].Type == "NONE" && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[10].Statement.AndStatement.Statements[2].AsnMatchStatement.AsnList == [64500]
+    error_message = "Every kind of condition must work."
   }
 
   assert {
-    condition     = toset(flatten([for f in aws_wafv2_web_acl_logging_configuration.this.redacted_fields : [for h in f.single_header : h.name]])) == toset(["authorization", "cookie"])
-    error_message = "Redacted headers must be logged as lowercase single_header fields."
+    condition     = length(aws_wafv2_web_acl_rule.managed["php"].override_action[0].count) == 1 && length(aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].rule_action_override) == 2 && aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].version == "Version_1.0" && aws_wafv2_web_acl_rule.managed["anti_ddos"].priority == 100
+    error_message = "A set can count only, and single rules can change."
   }
 
   assert {
-    condition = (
-      length([for f in aws_wafv2_web_acl_logging_configuration.this.redacted_fields : f if length(f.query_string) == 1]) == 1 &&
-      length([for f in aws_wafv2_web_acl_logging_configuration.this.redacted_fields : f if length(f.uri_path) == 1]) == 1 &&
-      length(aws_wafv2_web_acl_logging_configuration.this.redacted_fields) == 4
-    )
-    error_message = "query_string and uri_path redaction must each add one redacted field."
+    condition     = aws_wafv2_web_acl_rule.managed["bot_control"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_bot_control_rule_set[0].inspection_level == "TARGETED" && aws_wafv2_web_acl_rule.managed["anti_ddos"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_anti_ddos_rule_set[0].client_side_action_config[0].challenge[0].usage_of_action == "DISABLED" && aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].login_path == "/login" && aws_wafv2_web_acl_rule.managed["account_creation"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_acfp_rule_set[0].registration_page_path == "/signup"
+    error_message = "The paid sets must get their settings."
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl_association.this) == 1 && length(aws_wafv2_web_acl_rule.rule_group["team"].override_action[0].count) == 1 && length(aws_wafv2_api_key.this) == 1 && length(aws_wafv2_ip_set.this) == 4 && aws_wafv2_web_acl.this.association_config[0].request_body[0].api_gateway[0].default_size_inspection_limit == "KB_32"
+    error_message = "Protected resources, foreign groups and limits must work."
+  }
+
+  assert {
+    condition     = output.log_group_name == "aws-waf-logs-shop-dev-web" && length(aws_wafv2_web_acl_logging_configuration.this[0].redacted_fields) == 3 && length(aws_wafv2_web_acl_logging_configuration.this[0].logging_filter[0].filter) == 1 && jsonencode(keys(output.alarm_arns)) == jsonencode(["blocked_requests"]) && local.alarms["blocked_requests"].dimensions["Region"] == "eu-west-1"
+    error_message = "The log must hide secrets, and the alarm must exist."
   }
 }
 
-run "verify_optional_rules_and_associations" {
-  command = apply
+run "back_to_defaults" {
+  command   = apply
+  state_key = "all"
+
+  assert {
+    condition     = length(aws_wafv2_rule_group.own) + length(aws_wafv2_ip_set.this) + length(aws_wafv2_web_acl_logging_configuration.this) == 0 && length(aws_wafv2_web_acl_rule.managed) == 3
+    error_message = "The extras must go again."
+  }
+}
+
+run "uploads" {
+  command   = apply
+  state_key = "uploads"
 
   variables {
-    ip_sets = {
-      blocked = {
-        name               = "blocked"
-        description        = "Blocked addresses"
-        ip_address_version = "IPV4"
-        addresses          = ["198.51.100.14/32", "203.0.113.0/24"]
-      }
-    }
-
-    regex_pattern_sets = {
-      bad_agents = {
-        name        = "bad-agents"
-        description = "Unwanted user agents"
-        regexes     = ["^curl/.*$", "^python-requests/.*$"]
-      }
-    }
-
-    rate_limit_rules = {
-      per_ip = {
-        name   = "per-ip"
-        limit  = 2000
-        action = "block"
-      }
-      per_ip_challenge = {
-        name   = "per-ip-challenge"
-        limit  = 500
-        action = "captcha"
-      }
-    }
-
-    ip_block_rules = {
-      blocked_ips = {
-        name       = "blocked-ips"
-        ip_set_key = "blocked"
-        action     = "block"
-      }
-    }
-
-    geo_block_rules = {
-      embargoed = {
-        name      = "embargoed"
-        action    = "count"
-        countries = ["KP", "IR"]
-      }
-    }
-
-    association_arns = [
-      "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/core-prod-web/0123456789abcdef",
-    ]
+    upload_paths  = ["/Upload", "/api/files"]
+    managed_rules = { common = { actions = { NoUserAgent_HEADER = "count" } }, ip_reputation = {} }
   }
 
   assert {
-    condition     = length(aws_wafv2_web_acl.this.rule) == 7
-    error_message = "Web ACL must hold the 3 managed rules plus every rate limit, IP block and geo rule."
+    condition     = { for rule in aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].rule_action_override : rule.name => length(rule.action_to_use[0].count) } == { NoUserAgent_HEADER = 1, SizeRestrictions_BODY = 1 } && length(aws_wafv2_web_acl_rule.managed["ip_reputation"].statement[0].managed_rule_group_statement[0].rule_action_override) == 0
+    error_message = "AWS must only count large bodies, and only in the set common."
   }
 
   assert {
-    condition = {
-      for r in aws_wafv2_web_acl.this.rule : r.name => r.priority
-      } == {
-      "core-prod-edge-common"           = 10
-      "core-prod-edge-ip_reputation"    = 11
-      "core-prod-edge-known_bad"        = 12
-      "core-prod-edge-per_ip"           = 100
-      "core-prod-edge-per_ip_challenge" = 101
-      "core-prod-edge-blocked_ips"      = 200
-      "core-prod-edge-embargoed"        = 300
-    }
-    error_message = "Rule priorities must be 10+ for managed, 100+ for rate limit, 200+ for IP block and 300+ for geo rules."
+    condition     = one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Name == "large-bodies" && keys(one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Action) == ["Block"] && one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[0].SizeConstraintStatement.Size == 8192 && one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[0].SizeConstraintStatement.FieldToMatch.Body.OversizeHandling == "MATCH"
+    error_message = "The own rule must block bodies above 8 KB, also those that WAF sees only in part."
   }
 
   assert {
-    condition = anytrue([
-      for r in aws_wafv2_web_acl.this.rule :
-      r.name == "core-prod-edge-per_ip" &&
-      r.statement[0].rate_based_statement[0].limit == 2000 &&
-      r.statement[0].rate_based_statement[0].aggregate_key_type == "IP" &&
-      length(r.action[0].block) == 1
-    ])
-    error_message = "Rate limit rule must be an IP rate-based statement with the configured limit and block action."
-  }
-
-  assert {
-    condition = anytrue([
-      for r in aws_wafv2_web_acl.this.rule :
-      r.name == "core-prod-edge-per_ip_challenge" && length(r.action[0].captcha) == 1 && length(r.action[0].block) == 0
-    ])
-    error_message = "Rate limit rule with action captcha must use the CAPTCHA action."
-  }
-
-  assert {
-    condition = anytrue([
-      for r in aws_wafv2_web_acl.this.rule :
-      r.name == "core-prod-edge-blocked_ips" &&
-      r.statement[0].ip_set_reference_statement[0].arn == aws_wafv2_ip_set.this["blocked"].arn &&
-      length(r.action[0].block) == 1
-    ])
-    error_message = "IP block rule must reference the module's IP set and block."
-  }
-
-  assert {
-    condition = anytrue([
-      for r in aws_wafv2_web_acl.this.rule :
-      r.name == "core-prod-edge-embargoed" &&
-      r.statement[0].geo_match_statement[0].country_codes == tolist(["KP", "IR"]) &&
-      length(r.action[0].count) == 1
-    ])
-    error_message = "Geo rule must match the configured countries with the configured action."
-  }
-
-  assert {
-    condition = (
-      aws_wafv2_ip_set.this["blocked"].name == "core-prod-edge-blocked" &&
-      aws_wafv2_ip_set.this["blocked"].scope == "REGIONAL" &&
-      aws_wafv2_ip_set.this["blocked"].ip_address_version == "IPV4" &&
-      aws_wafv2_ip_set.this["blocked"].addresses == toset(["198.51.100.14/32", "203.0.113.0/24"])
-    )
-    error_message = "IP set name, scope, version or addresses did not flow through."
-  }
-
-  assert {
-    condition = (
-      aws_wafv2_regex_pattern_set.this["bad_agents"].name == "core-prod-edge-bad-agents" &&
-      aws_wafv2_regex_pattern_set.this["bad_agents"].scope == "REGIONAL" &&
-      toset([for r in aws_wafv2_regex_pattern_set.this["bad_agents"].regular_expression : r.regex_string]) == toset(["^curl/.*$", "^python-requests/.*$"])
-    )
-    error_message = "Regex pattern set name, scope or expressions did not flow through."
-  }
-
-  assert {
-    condition = (
-      length(aws_wafv2_web_acl_association.this) == 1 &&
-      aws_wafv2_web_acl_association.this[0].resource_arn == "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/core-prod-web/0123456789abcdef" &&
-      aws_wafv2_web_acl_association.this[0].web_acl_arn == aws_wafv2_web_acl.this.arn
-    )
-    error_message = "One association must be created per association ARN, pointing at the module's Web ACL."
+    condition     = [for statement in one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[1].NotStatement.Statement.OrStatement.Statements : statement.ByteMatchStatement.SearchString] == ["/upload", "/api/files"]
+    error_message = "Only the upload paths are left out."
   }
 }
 
-run "verify_invalid_environment_fails" {
+run "one_upload_path_and_only_counting" {
+  command   = apply
+  state_key = "one_upload"
+
+  variables {
+    upload_paths  = ["/upload"]
+    managed_rules = { common = { count_only = true, actions = { SizeRestrictions_BODY = "captcha" } } }
+  }
+
+  assert {
+    condition     = one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Statement.AndStatement.Statements[1].NotStatement.Statement.ByteMatchStatement.SearchString == "/upload" && keys(one(jsondecode(aws_wafv2_rule_group.own[0].rules_json)).Action) == ["Count"] && length(aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].rule_action_override[0].action_to_use[0].captcha) == 1
+    error_message = "One path needs no list, count_only counts here too, and your own action wins."
+  }
+}
+
+run "upload_path_fails" {
   command = plan
 
   variables {
-    environment = "INVALID_UPPERCASE"
+    upload_paths = ["upload"]
+  }
+
+  expect_failures = [var.upload_paths]
+}
+
+run "upload_rule_name_fails" {
+  command = plan
+
+  variables {
+    upload_paths = ["/upload"]
+    rules        = { large-bodies = { priority = 1, conditions = [{ field = "path", values = ["/a"] }] } }
+  }
+
+  expect_failures = [var.upload_paths]
+}
+
+run "block_everything_else" {
+  command = apply
+
+  variables {
+    default_action     = "block"
+    managed_rules      = {}
+    only_countries     = ["DE", "AT"]
+    own_rules_capacity = 100
+    logs               = { create = true, destination = { arn = "arn:aws:s3:::aws-waf-logs-shop" }, hidden_headers = [] }
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl.this.default_action[0].block) == 1 && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[0].Statement.NotStatement.Statement.GeoMatchStatement.CountryCodes == ["AT", "DE"] && aws_wafv2_rule_group.own[0].capacity == 100 && length(module.log_group) == 0 && aws_wafv2_web_acl_logging_configuration.this[0].log_destination_configs == toset(["arn:aws:s3:::aws-waf-logs-shop"])
+    error_message = "A closed app and a bucket for logs must work."
+  }
+}
+
+run "cloudfront" {
+  command = apply
+
+  variables {
+    scope         = "cloudfront"
+    body_limit_kb = 64
+    alarms        = { create = true, thresholds = { blocked_requests = 1 } }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-east-1" }
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl.this.scope == "CLOUDFRONT" && aws_wafv2_web_acl.this.association_config[0].request_body[0].cloudfront[0].default_size_inspection_limit == "KB_64" && !contains(keys(local.alarms["blocked_requests"].dimensions), "Region")
+    error_message = "CloudFront must have its own scope, limit and metric."
+  }
+}
+
+run "cloudfront_in_wrong_region" {
+  command = plan
+
+  variables {
+    scope = "cloudfront"
+  }
+
+  expect_failures = [data.aws_region.current]
+}
+
+run "too_much_capacity" {
+  command = plan
+
+  variables {
+    managed_rules      = { anti_ddos = {}, ip_reputation = {}, anonymous_ip = {}, known_bad_inputs = {}, common = {}, admin_protection = {}, sql_database = {}, linux = {}, posix = {}, windows = {}, php = {}, wordpress = {}, account_creation = { login = { path = "/l", registration_page = "/r" } }, account_takeover = { login = { path = "/l" } }, bot_control = {} }
+    own_rules_capacity = 5000
+    blocked_countries  = ["KP"]
+  }
+
+  expect_failures = [aws_wafv2_web_acl.this]
+}
+
+run "application_fails" {
+  command = plan
+
+  variables {
+    application = "a b"
+  }
+
+  expect_failures = [var.application]
+}
+
+run "environment_fails" {
+  command = plan
+
+  variables {
+    environment = "production"
   }
 
   expect_failures = [var.environment]
+}
+
+run "name_characters_fails" {
+  command = plan
+
+  variables {
+    name = "a b"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_length_fails" {
+  command = plan
+
+  variables {
+    name = join("", [for index in range(100) : "a"])
+  }
+
+  expect_failures = [var.name]
+}
+
+run "tags_count_fails" {
+  command = plan
+
+  variables {
+    tags = { for index in range(47) : "k${index}" => "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "tags_aws_fails" {
+  command = plan
+
+  variables {
+    tags = { "aws:x" = "v" }
+  }
+
+  expect_failures = [var.tags]
+}
+
+run "scope_fails" {
+  command = plan
+
+  variables {
+    scope = "global"
+  }
+
+  expect_failures = [var.scope]
+}
+
+run "association_cloudfront_fails" {
+  command = plan
+
+  variables {
+    scope            = "cloudfront"
+    association_arns = { a = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/a/0" }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-east-1" }
+  }
+
+  expect_failures = [var.association_arns]
+}
+
+run "association_arn_fails" {
+  command = plan
+
+  variables {
+    association_arns = { a = "arn:aws:s3:::a" }
+  }
+
+  expect_failures = [var.association_arns]
+}
+
+run "association_of_other_services" {
+  command = plan
+
+  variables {
+    association_arns = {
+      runner = "arn:aws:apprunner:eu-west-1:111122223333:service/shop/8fe1e10304f84fd2b0df550fe98a71fa"
+      access = "arn:aws:ec2:eu-west-1:111122223333:verified-access-instance/vai-0123456789abcdef0"
+    }
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl_association.this) == 2
+    error_message = "App Runner and Verified Access can have a web ACL too."
+  }
+}
+
+run "association_of_a_server_fails" {
+  command = plan
+
+  variables {
+    association_arns = { server = "arn:aws:ec2:eu-west-1:111122223333:instance/i-0123456789abcdef0" }
+  }
+
+  expect_failures = [var.association_arns]
+}
+
+run "default_action_fails" {
+  command = plan
+
+  variables {
+    default_action = "count"
+  }
+
+  expect_failures = [var.default_action]
+}
+
+run "managed_name_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { core = {} }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "managed_action_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { common = { actions = { a = "drop" } } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "managed_settings_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { common = { bot_control = {} } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "managed_login_missing_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { account_takeover = {} }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "managed_level_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { bot_control = { bot_control = { level = "ALL" } } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "managed_login_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { account_takeover = { login = { path = "login" } } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "allowed_ips_fails" {
+  command = plan
+
+  variables {
+    allowed_ips = ["203.0.113.7"]
+  }
+
+  expect_failures = [var.allowed_ips]
+}
+
+run "blocked_ips_fails" {
+  command = plan
+
+  variables {
+    blocked_ips = ["0.0.0.0/0"]
+  }
+
+  expect_failures = [var.blocked_ips]
+}
+
+run "blocked_countries_fails" {
+  command = plan
+
+  variables {
+    blocked_countries = ["Germany"]
+  }
+
+  expect_failures = [var.blocked_countries]
+}
+
+run "only_countries_fails" {
+  command = plan
+
+  variables {
+    only_countries = ["de"]
+  }
+
+  expect_failures = [var.only_countries]
+}
+
+run "both_countries_fails" {
+  command = plan
+
+  variables {
+    only_countries    = ["DE"]
+    blocked_countries = ["KP"]
+  }
+
+  expect_failures = [var.only_countries]
+}
+
+run "fifty_countries" {
+  command = plan
+
+  variables {
+    only_countries = [for number in range(50) : "${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", floor(number / 26), 1)}${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", number % 26, 1)}"]
+  }
+
+  assert {
+    condition     = length(jsondecode(local.own_rules_json)[0].Statement.NotStatement.Statement.GeoMatchStatement.CountryCodes) == 50
+    error_message = "AWS takes 50 countries in one rule."
+  }
+}
+
+run "too_many_countries_fails" {
+  command = plan
+
+  variables {
+    only_countries = [for number in range(51) : "${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", floor(number / 26), 1)}${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", number % 26, 1)}"]
+  }
+
+  expect_failures = [var.only_countries]
+}
+
+run "too_many_blocked_countries_fails" {
+  command = plan
+
+  variables {
+    blocked_countries = [for number in range(51) : "${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", floor(number / 26), 1)}${substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", number % 26, 1)}"]
+  }
+
+  expect_failures = [var.blocked_countries]
+}
+
+run "rate_limit_fails" {
+  command = plan
+
+  variables {
+    rate_limits = { a = { limit = 9 } }
+  }
+
+  expect_failures = [var.rate_limits]
+}
+
+run "four_rate_limits" {
+  command = plan
+
+  variables {
+    rate_limits = { for name in ["a", "b", "c", "d"] : name => { limit = 100 } }
+  }
+
+  assert {
+    condition     = length(jsondecode(local.own_rules_json)) == 4
+    error_message = "AWS takes four rate limits in one rule group."
+  }
+}
+
+run "five_rate_limits_fail" {
+  command = plan
+
+  variables {
+    rate_limits = { for name in ["a", "b", "c", "d", "e"] : name => { limit = 100 } }
+  }
+
+  expect_failures = [var.rate_limits]
+}
+
+run "rate_path_fails" {
+  command = plan
+
+  variables {
+    rate_limits = { a = { limit = 10, paths = ["login"] } }
+  }
+
+  expect_failures = [var.rate_limits]
+}
+
+run "rule_action_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, action = "drop", conditions = [{ field = "path", values = ["/"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_priority_twice_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "path", values = ["/"] }] }, b = { priority = 1, conditions = [{ field = "path", values = ["/"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_field_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "host", values = ["a"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_values_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "path" }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_compare_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "country", compare = "contains", values = ["DE"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_ip_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "ip", values = ["office"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_number_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "body", compare = "larger_than", values = ["big"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "ip_set_fails" {
+  command = plan
+
+  variables {
+    ip_sets = { office = [] }
+  }
+
+  expect_failures = [var.ip_sets]
+}
+
+run "own_rules_capacity_fails" {
+  command = plan
+
+  variables {
+    own_rules_capacity = 0
+  }
+
+  expect_failures = [var.own_rules_capacity]
+}
+
+run "rule_group_fails" {
+  command = plan
+
+  variables {
+    rule_groups = { a = { arn = "x", priority = 600 } }
+  }
+
+  expect_failures = [var.rule_groups]
+}
+
+run "rule_group_priority_fails" {
+  command = plan
+
+  variables {
+    rule_groups = { a = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/a/0", priority = 600 }, b = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/b/0", priority = 600 } }
+  }
+
+  expect_failures = [var.rule_groups]
+}
+
+run "client_ip_header_fails" {
+  command = plan
+
+  variables {
+    client_ip_header = "a b"
+  }
+
+  expect_failures = [var.client_ip_header]
+}
+
+run "block_page_fails" {
+  command = plan
+
+  variables {
+    block_page = { body = "" }
+  }
+
+  expect_failures = [var.block_page]
+}
+
+run "body_limit_fails" {
+  command = plan
+
+  variables {
+    body_limit_kb = 8
+  }
+
+  expect_failures = [var.body_limit_kb]
+}
+
+run "token_domains_fails" {
+  command = plan
+
+  variables {
+    token_domains = ["Example"]
+  }
+
+  expect_failures = [var.token_domains]
+}
+
+run "captcha_key_domains_fails" {
+  command = plan
+
+  variables {
+    captcha_key_domains = ["x"]
+  }
+
+  expect_failures = [var.captcha_key_domains]
+}
+
+run "logs_retention_fails" {
+  command = plan
+
+  variables {
+    logs = { retention_in_days = 2 }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "logs_destination_fails" {
+  command = plan
+
+  variables {
+    logs = { destination = { arn = "arn:aws:s3:::logs" } }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "logs_actions_fails" {
+  command = plan
+
+  variables {
+    logs = { actions = ["DROP"] }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "encryption_fails" {
+  command = plan
+
+  variables {
+    encryption = "off"
+  }
+
+  expect_failures = [var.encryption]
+}
+
+run "kms_key_alias_fails" {
+  command = plan
+
+  variables {
+    kms_key_arn = "alias/x"
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "kms_key_missing_fails" {
+  command = plan
+
+  variables {
+    logs = { create = true }
+  }
+
+  expect_failures = [var.kms_key_arn]
+}
+
+run "alarms_topic_fails" {
+  command = plan
+
+  variables {
+    alarms = { sns_topic_arn = "x" }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_key_fails" {
+  command = plan
+
+  variables {
+    alarms = { disabled = ["x"] }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "alarms_threshold_fails" {
+  command = plan
+
+  variables {
+    alarms = { thresholds = { blocked_requests = 0 } }
+  }
+
+  expect_failures = [var.alarms]
+}
+
+run "amplify_needs_the_scope_of_cloudfront" {
+  command = plan
+
+  variables {
+    scope            = "regional"
+    association_arns = { site = "arn:aws:amplify:us-east-1:111122223333:apps/d1a2b3c4e5" }
+  }
+
+  expect_failures = [var.association_arns]
+}
+
+run "new_fields_left_out" {
+  command = plan
+
+  variables {
+    managed_rules     = { common = {}, account_takeover = { login = { path = "/login" } } }
+    rule_groups       = { team = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/team/0123", priority = 600 } }
+    rules             = { a = { priority = 1, action = "count", conditions = [{ field = "path", values = ["/"] }] } }
+    blocked_countries = ["KP"]
+    block_page        = { body = "No" }
+    default_action    = "block"
+    encryption        = "aws_key"
+    logs              = { create = true }
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl.this.captcha_config) + length(aws_wafv2_web_acl.this.challenge_config) + length(aws_wafv2_web_acl.this.data_protection_config) + length(aws_wafv2_web_acl.this.custom_response_body) + length(aws_wafv2_web_acl.this.default_action[0].block[0].custom_response) == 0
+    error_message = "The web ACL must keep the values of AWS."
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].scope_down_statement) == 0 && !aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].enable_regex_in_path && length(aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].response_inspection) == 0 && length(aws_wafv2_web_acl_rule.rule_group["team"].statement[0].rule_group_reference_statement[0].rule_action_override) == 0
+    error_message = "A set must look at every request, without changes."
+  }
+
+  assert {
+    condition     = { for rule in jsondecode(local.own_rules_json) : rule.Name => rule.Action }["blocked-countries"] == { Block = { CustomResponse = { ResponseCode = 403, CustomResponseBodyKey = "block-page" } } } && jsondecode(local.own_rules_json)[1].Action == { Count = {} }
+    error_message = "Own rules must have no headers."
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl_logging_configuration.this[0].logging_filter) == 0 && length([for field in aws_wafv2_web_acl_logging_configuration.this[0].redacted_fields : field if length(field.uri_path) > 0]) == 0
+    error_message = "The log must have all requests with their path."
+  }
+}
+
+run "paths_of_a_set" {
+  command = plan
+
+  variables {
+    managed_rules = {
+      bot_control = { paths = ["/Login", "/api/v1.0"] }
+      common      = { except_paths = ["/health"] }
+    }
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl_rule.managed["bot_control"].statement[0].managed_rule_group_statement[0].scope_down_statement[0].regex_match_statement[0].regex_string == "^(/login|/api/v1\\.0)" && one(aws_wafv2_web_acl_rule.managed["bot_control"].statement[0].managed_rule_group_statement[0].scope_down_statement[0].regex_match_statement[0].text_transformation).type == "LOWERCASE" && length(aws_wafv2_web_acl_rule.managed["bot_control"].statement[0].managed_rule_group_statement[0].scope_down_statement[0].regex_match_statement[0].field_to_match[0].uri_path) == 1
+    error_message = "The set must look only at these paths."
+  }
+
+  assert {
+    condition     = length(aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].scope_down_statement) == 1 && aws_wafv2_web_acl_rule.managed["common"].statement[0].managed_rule_group_statement[0].scope_down_statement[0].not_statement[0].statement[0].regex_match_statement[0].regex_string == "^(/health)"
+    error_message = "The set must look at everything except these paths."
+  }
+
+  assert {
+    condition     = local.capacity == 776
+    error_message = "Paths need capacity too."
+  }
+}
+
+run "anti_ddos_challenge" {
+  command = plan
+
+  variables {
+    managed_rules = { anti_ddos = {} }
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl_rule.managed["anti_ddos"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_anti_ddos_rule_set[0].client_side_action_config[0].challenge[0].exempt_uri_regular_expression[0].regex_string == "\\/api(\\/|$)|\\.(aac|avi|css|gif|jpe?g|js|mp[34]|ogg|otf|pdf|png|tiff?|ttf|webm|webp|woff2?)$"
+    error_message = "AWS needs a pattern for requests that cannot take a challenge."
+  }
+}
+
+run "anti_ddos_own_patterns" {
+  command = plan
+
+  variables {
+    managed_rules = { anti_ddos = { anti_ddos = { challenge_exempt = ["/webhook", "/feed"] } } }
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl_rule.managed["anti_ddos"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_anti_ddos_rule_set[0].client_side_action_config[0].challenge[0].exempt_uri_regular_expression[*].regex_string == tolist(["/webhook", "/feed"])
+    error_message = "Your patterns must replace the default."
+  }
+}
+
+run "login_every_field" {
+  command = plan
+
+  variables {
+    scope = "cloudfront"
+    managed_rules = {
+      account_takeover = { login = { path = "^/[a-z]+/login$", regex = true, response = { success_codes = [200], failure_codes = [401, 403] } } }
+      account_creation = { login = { path = "/new", registration_page = "/signup", address_fields = ["/street", "/city"], phone_fields = ["/phone"], response = { success_texts = ["Welcome"], failure_texts = ["Try again"] } } }
+    }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-east-1" }
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].enable_regex_in_path && aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].response_inspection[0].status_code[0].success_codes == toset([200]) && aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].response_inspection[0].status_code[0].failure_codes == toset([401, 403]) && length(aws_wafv2_web_acl_rule.managed["account_takeover"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_atp_rule_set[0].response_inspection[0].body_contains) == 0
+    error_message = "Failed logins must be counted by status code."
+  }
+
+  assert {
+    condition     = tolist(aws_wafv2_web_acl_rule.managed["account_creation"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_acfp_rule_set[0].request_inspection[0].address_fields[0].identifiers) == tolist(["/street", "/city"]) && tolist(aws_wafv2_web_acl_rule.managed["account_creation"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_acfp_rule_set[0].request_inspection[0].phone_number_fields[0].identifiers) == tolist(["/phone"]) && aws_wafv2_web_acl_rule.managed["account_creation"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_acfp_rule_set[0].response_inspection[0].body_contains[0].success_strings == toset(["Welcome"]) && aws_wafv2_web_acl_rule.managed["account_creation"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_acfp_rule_set[0].response_inspection[0].body_contains[0].failure_strings == toset(["Try again"]) && length(aws_wafv2_web_acl_rule.managed["account_creation"].statement[0].managed_rule_group_statement[0].managed_rule_group_configs[0].aws_managed_rules_acfp_rule_set[0].response_inspection[0].status_code) == 0
+    error_message = "The fields and answers of the sign-up must be known."
+  }
+}
+
+run "headers_and_pages" {
+  command = apply
+
+  variables {
+    default_action = "block"
+    block_page     = { body = "{}", status = 429, content_type = "APPLICATION_JSON", headers = { Retry-After = "60" }, for_default_action = true }
+    rules = {
+      partner = { priority = 1, action = "allow", insert_headers = { partner = "yes" }, conditions = [{ field = "country", values = ["DE"] }] }
+      tools   = { priority = 2, conditions = [{ field = "path", values = ["/tools"] }] }
+    }
+    rule_groups         = { team = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/team/0123", priority = 600, actions = { BadBots = "count", Tor = "captcha" } } }
+    token_valid_seconds = { captcha = 60, challenge = 259200 }
+    hidden_data = {
+      login = { field = "header", keys = ["authorization"] }
+      user  = { field = "query_argument", keys = ["user"], hash = true }
+      body  = { field = "body" }
+    }
+    body_limit_kb = 48
+  }
+
+  assert {
+    condition     = jsondecode(aws_wafv2_rule_group.own[0].rules_json)[0].Action == { Allow = { CustomRequestHandling = { InsertHeaders = [{ Name = "partner", Value = "yes" }] } } } && jsondecode(aws_wafv2_rule_group.own[0].rules_json)[1].Action.Block.CustomResponse.ResponseHeaders == [{ Name = "Retry-After", Value = "60" }]
+    error_message = "The app gets the header, and the visitor the headers of the page."
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl.this.default_action[0].block[0].custom_response[0].response_code == 429 && aws_wafv2_web_acl.this.default_action[0].block[0].custom_response[0].custom_response_body_key == "block-page" && one(aws_wafv2_web_acl.this.default_action[0].block[0].custom_response[0].response_header).name == "Retry-After" && one(aws_wafv2_web_acl.this.default_action[0].block[0].custom_response[0].response_header).value == "60" && one(aws_wafv2_web_acl.this.custom_response_body).content_type == "APPLICATION_JSON"
+    error_message = "The page must also be the answer of the default action."
+  }
+
+  assert {
+    condition     = { for rule in aws_wafv2_web_acl_rule.rule_group["team"].statement[0].rule_group_reference_statement[0].rule_action_override : rule.name => [length(rule.action_to_use[0].count), length(rule.action_to_use[0].captcha)] } == { BadBots = [1, 0], Tor = [0, 1] }
+    error_message = "Single rules of a group can change."
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl.this.captcha_config[0].immunity_time_property[0].immunity_time == 60 && aws_wafv2_web_acl.this.challenge_config[0].immunity_time_property[0].immunity_time == 259200 && aws_wafv2_web_acl.this.association_config[0].request_body[0].verified_access_instance[0].default_size_inspection_limit == "KB_48"
+    error_message = "The times and the body limit must reach AWS."
+  }
+
+  assert {
+    condition     = { for entry in aws_wafv2_web_acl.this.data_protection_config[0].data_protection : entry.field[0].field_type => [entry.action, entry.field[0].field_keys == null ? "" : join(",", entry.field[0].field_keys)] } == { SINGLE_HEADER = ["SUBSTITUTION", "authorization"], SINGLE_QUERY_ARGUMENT = ["HASH", "user"], BODY = ["SUBSTITUTION", ""] }
+    error_message = "Secrets must be hidden everywhere."
+  }
+}
+
+run "log_by_label" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    logs       = { create = true, hide_path = true, actions = ["BLOCK"], labels = ["awswaf:managed:aws:bot-control:bot:verified"] }
+  }
+
+  assert {
+    condition     = length(one(aws_wafv2_web_acl_logging_configuration.this[0].logging_filter[0].filter).condition) == 2 && one(flatten([for condition in one(aws_wafv2_web_acl_logging_configuration.this[0].logging_filter[0].filter).condition : condition.label_name_condition[*].label_name])) == "awswaf:managed:aws:bot-control:bot:verified" && length([for field in aws_wafv2_web_acl_logging_configuration.this[0].redacted_fields : field if length(field.uri_path) > 0]) == 1
+    error_message = "The log must keep requests with the label, and hide the path."
+  }
+}
+
+run "log_only_by_label" {
+  command = plan
+
+  variables {
+    encryption = "aws_key"
+    logs       = { create = true, labels = ["awswaf:managed:aws:bot-control:bot:verified"] }
+  }
+
+  assert {
+    condition     = length(one(aws_wafv2_web_acl_logging_configuration.this[0].logging_filter[0].filter).condition) == 1
+    error_message = "A label alone must work."
+  }
+}
+
+run "managed_paths_both_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { common = { paths = ["/a"], except_paths = ["/b"] } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "managed_paths_start_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { common = { paths = ["login"] } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "anti_ddos_no_pattern_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { anti_ddos = { anti_ddos = { challenge_exempt = [] } } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "address_at_login_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { account_takeover = { login = { path = "/login", address_fields = ["/street"] } } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "login_response_regional_fails" {
+  command = plan
+
+  variables {
+    managed_rules = { account_takeover = { login = { path = "/login", response = { success_codes = [200], failure_codes = [401] } } } }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "rule_block_headers_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, insert_headers = { x = "y" }, conditions = [{ field = "path", values = ["/"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_header_name_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, action = "count", insert_headers = { "a b" = "y" }, conditions = [{ field = "path", values = ["/"] }] } }
+  }
+
+  expect_failures = [var.rules]
+}
+
+run "rule_group_actions_fails" {
+  command = plan
+
+  variables {
+    rule_groups = { a = { arn = "arn:aws:wafv2:eu-west-1:111122223333:regional/rulegroup/a/0", priority = 600, actions = { x = "drop" } } }
+  }
+
+  expect_failures = [var.rule_groups]
+}
+
+run "block_page_header_fails" {
+  command = plan
+
+  variables {
+    block_page = { body = "x", headers = { Content-Type = "text/plain" } }
+  }
+
+  expect_failures = [var.block_page]
+}
+
+run "block_page_default_action_fails" {
+  command = plan
+
+  variables {
+    block_page = { body = "x", for_default_action = true }
+  }
+
+  expect_failures = [var.block_page]
+}
+
+run "token_captcha_fails" {
+  command = plan
+
+  variables {
+    token_valid_seconds = { captcha = 59 }
+  }
+
+  expect_failures = [var.token_valid_seconds]
+}
+
+run "token_challenge_fails" {
+  command = plan
+
+  variables {
+    token_valid_seconds = { challenge = 299 }
+  }
+
+  expect_failures = [var.token_valid_seconds]
+}
+
+run "hidden_data_field_fails" {
+  command = plan
+
+  variables {
+    hidden_data = { a = { field = "path" } }
+  }
+
+  expect_failures = [var.hidden_data]
+}
+
+run "hidden_data_keys_fails" {
+  command = plan
+
+  variables {
+    hidden_data = { a = { field = "header" } }
+  }
+
+  expect_failures = [var.hidden_data]
+}
+
+run "hidden_data_body_keys_fails" {
+  command = plan
+
+  variables {
+    hidden_data = { a = { field = "body", keys = ["x"] } }
+  }
+
+  expect_failures = [var.hidden_data]
+}
+
+run "logs_labels_fails" {
+  command = plan
+
+  variables {
+    logs = { labels = ["bot"] }
+  }
+
+  expect_failures = [var.logs]
+}
+
+run "login_response_one_side_fails" {
+  command = plan
+
+  variables {
+    scope         = "cloudfront"
+    managed_rules = { account_takeover = { login = { path = "/login", response = { success_codes = [200] } } } }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-east-1" }
+  }
+
+  expect_failures = [var.managed_rules]
+}
+
+run "query_argument_and_fingerprint" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "query:User", values = ["Admin"] }, { field = "ja4", values = ["t13d1516h2_8daaf6152771_02713d6af862"] }] } }
+  }
+
+  assert {
+    condition     = jsondecode(local.own_rules_json)[0].Statement.AndStatement.Statements[0].ByteMatchStatement.FieldToMatch == { SingleQueryArgument = { Name = "user" } } && jsondecode(local.own_rules_json)[0].Statement.AndStatement.Statements[1].ByteMatchStatement.FieldToMatch == { JA4Fingerprint = { FallbackBehavior = "NO_MATCH" } } && jsondecode(local.own_rules_json)[0].Statement.AndStatement.Statements[1].ByteMatchStatement.TextTransformations[0].Type == "NONE" && jsondecode(local.own_rules_json)[0].Statement.AndStatement.Statements[1].ByteMatchStatement.PositionalConstraint == "EXACTLY"
+    error_message = "One argument and one kind of client must be found."
+  }
+}
+
+run "fingerprint_compare_fails" {
+  command = plan
+
+  variables {
+    rules = { a = { priority = 1, conditions = [{ field = "ja4", compare = "sql_injection" }] } }
+  }
+
+  expect_failures = [var.rules]
 }

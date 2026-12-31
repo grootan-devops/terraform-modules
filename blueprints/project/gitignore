@@ -1,0 +1,10 @@
+.terraform/
+.terragrunt-cache/
+*.tfstate
+*.tfstate.*
+*.tfplan
+password.json
+settings.json
+report.json
+needs.json
+plan.json

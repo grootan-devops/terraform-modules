@@ -1,7 +1,7 @@
-// Inputs are normalized by the parent module: the types, defaults and
-// validations for status_page_defaults, status_page_configs and
-// status_page_announcements live in modules/oneuptime/variables-status-pages.tf,
-// so what arrives here is already complete. See ./README.md for the schema.
+# Inputs are normalized by the parent module: the types, defaults and
+# validations for status_page_defaults, status_page_configs and
+# status_page_announcements live in modules/oneuptime/variables-status-pages.tf,
+# so what arrives here is already complete. See ./README.md for the schema.
 
 variable "application" {
   type        = string

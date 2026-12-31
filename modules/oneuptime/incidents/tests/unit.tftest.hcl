@@ -45,7 +45,7 @@ variables {
   }
 }
 
-run "one_rule_of_each_kind_per_component" {
+run "all_settings_in_one_plan" {
   command = plan
 
   assert {
@@ -62,10 +62,6 @@ run "one_rule_of_each_kind_per_component" {
     condition     = toset(keys(oneuptime_incident_grouping_rule.this)) == toset(["platform", "application"])
     error_message = "Expected one incident grouping rule per component."
   }
-}
-
-run "rules_are_named_after_the_component" {
-  command = plan
 
   assert {
     condition     = alltrue([for key, rule in oneuptime_incident_owner_rule.this : rule.name == key])
@@ -112,10 +108,6 @@ run "rules_are_named_after_the_component" {
     )
     error_message = "Episode description should name the component it was triggered for."
   }
-}
-
-run "a_component_with_two_owning_groups_gets_one_rule_naming_both_teams" {
-  command = plan
 
   assert {
     condition     = oneuptime_incident_owner_rule.this["application"].owner_teams == toset(["e455cbec-96a1-547e-a842-07dfbf4e94fb", "4f90349a-2b4f-5e9f-8959-78dd2ae57c65"])
@@ -139,10 +131,6 @@ run "a_component_with_two_owning_groups_gets_one_rule_naming_both_teams" {
     ])
     error_message = "Owner rules should be enabled, notify owners and inherit owners from monitors."
   }
-}
-
-run "rules_match_the_component_label_and_add_the_group_labels" {
-  command = plan
 
   assert {
     condition = alltrue(flatten([
@@ -175,10 +163,6 @@ run "rules_match_the_component_label_and_add_the_group_labels" {
     condition     = alltrue([for rule in oneuptime_incident_label_rule.this : rule.is_enabled && rule.inherit_labels_from_monitors])
     error_message = "Label rules should be enabled and inherit labels from monitors."
   }
-}
-
-run "default_grouping_config_flows_into_every_grouping_rule" {
-  command = plan
 
   assert {
     condition = alltrue([
@@ -210,6 +194,11 @@ run "default_grouping_config_flows_into_every_grouping_rule" {
   assert {
     condition     = alltrue([for rule in oneuptime_incident_grouping_rule.this : length(rule.on_call_duty_policies) == 0])
     error_message = "Grouping rules should not page an on-call policy until one is wired in."
+  }
+
+  assert {
+    condition     = length(oneuptime_incident_on_call_rule.this) == 0
+    error_message = "Without route_to_on_call, no incident on-call rule should be created."
   }
 }
 
@@ -264,15 +253,6 @@ run "no_components_creates_no_rules" {
       && length(oneuptime_incident_grouping_rule.this) == 0
     )
     error_message = "With no components there should be no incident rules at all."
-  }
-}
-
-run "no_on_call_rules_unless_routed" {
-  command = plan
-
-  assert {
-    condition     = length(oneuptime_incident_on_call_rule.this) == 0
-    error_message = "Without route_to_on_call, no incident on-call rule should be created."
   }
 }
 

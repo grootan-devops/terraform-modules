@@ -1,64 +1,86 @@
-# ECS Task Execution Role (used by Fargate/ECS agent to pull images and push logs)
-resource "aws_iam_role" "ecs_execution_role" {
-  name = "${local.rendered_name}-ecs-execution-role"
+resource "terraform_data" "region" {
+  input = local.region
 
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action = "sts:AssumeRole"
-        Effect = "Allow"
-        Principal = {
-          Service = "ecs-tasks.amazonaws.com"
-        }
-      }
-    ]
-  })
+  lifecycle {
+    ignore_changes = [input]
+  }
+}
 
+module "execution_role" {
+  source = "../../security/iam/role"
+  count  = length(local.ecs_jobs) > 0 && var.execution_role == null ? 1 : 0
+
+  application              = var.application
+  environment              = var.environment
+  name                     = "${var.name}-batch-execution-${terraform_data.region.output}"
+  description              = "Starts the containers of the jobs ${local.rendered_name}."
+  tags                     = var.tags
+  trusted_services         = ["ecs-tasks.amazonaws.com"]
+  trust_conditions         = local.task_trust
+  managed_policy_arns      = var.execution_policy_arns
+  permissions_boundary_arn = var.permissions_boundary_arn
+
+  inline_policies = merge(
+    { for name, policy in var.execution_inline_policies : name => { json = policy } },
+    { start-containers = { json = jsonencode({ Version = "2012-10-17", Statement = local.execution_statements }) } },
+  )
+}
+
+module "job_role" {
+  source   = "../../security/iam/role"
+  for_each = { for label, job in local.ecs_jobs : label => job if job.role == null }
+
+  application              = var.application
+  environment              = var.environment
+  name                     = "${var.name}-batch-job-${each.key}-${terraform_data.region.output}"
+  description              = "Rights of the code in the job ${local.rendered_name}-${each.key}."
+  tags                     = var.tags
+  trusted_services         = ["ecs-tasks.amazonaws.com"]
+  trust_conditions         = local.task_trust
+  managed_policy_arns      = each.value.managed_policy_arns
+  permissions_boundary_arn = var.permissions_boundary_arn
+
+  inline_policies = merge(
+    { for name, policy in each.value.inline_policies : name => { json = policy } },
+    { for name, statements in { job = local.job_statements[each.key] } : name => { json = jsonencode({ Version = "2012-10-17", Statement = statements }) } if length(statements) > 0 },
+  )
+}
+
+module "server_role" {
+  source = "../../security/iam/role"
+  count  = local.own_server_role ? 1 : 0
+
+  application              = var.application
+  environment              = var.environment
+  name                     = "${var.name}-batch-servers-${terraform_data.region.output}"
+  description              = "Lets the servers of ${local.rendered_name} join the cluster of Batch."
+  tags                     = var.tags
+  trusted_services         = ["ec2.amazonaws.com"]
+  managed_policy_arns      = concat(local.server_policy_arns, var.server_policy_arns)
+  permissions_boundary_arn = var.permissions_boundary_arn
+}
+
+resource "aws_iam_instance_profile" "this" {
+  for_each = local.server_role_names
+
+  name = "${local.short_name}-batch-${each.key}-${terraform_data.region.output}"
+  role = each.value
   tags = local.tags
 }
 
-resource "aws_iam_role_policy_attachment" "ecs_execution" {
-  role       = aws_iam_role.ecs_execution_role.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-}
+module "start_role" {
+  source = "../../security/iam/role"
+  count  = length(var.schedules) + length(var.events) > 0 ? 1 : 0
 
-resource "aws_iam_role_policy_attachment" "ecs_execution_custom" {
-  for_each = {
-    for index, policy_arn in var.custom_ecs_execution_policies :
-    tostring(index) => policy_arn
-  }
+  application              = var.application
+  environment              = var.environment
+  name                     = "${var.name}-batch-start-${terraform_data.region.output}"
+  description              = "Lets schedules and events start the jobs of ${local.rendered_name}."
+  tags                     = var.tags
+  trusted_services         = keys(local.start_trust)
+  trust_conditions         = local.start_trust
+  managed_policy_arns      = var.start_policy_arns
+  permissions_boundary_arn = var.permissions_boundary_arn
 
-  role       = aws_iam_role.ecs_execution_role.name
-  policy_arn = each.value
-}
-
-# ECS Task Job Role (used by container code itself to query S3, DynamoDB, SSM, etc.)
-resource "aws_iam_role" "ecs_job_role" {
-  name = "${local.rendered_name}-ecs-job-role"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action = "sts:AssumeRole"
-        Effect = "Allow"
-        Principal = {
-          Service = "ecs-tasks.amazonaws.com"
-        }
-      }
-    ]
-  })
-
-  tags = local.tags
-}
-
-# Attach custom policies to the ECS Job Role
-resource "aws_iam_role_policy_attachment" "ecs_job_custom" {
-  for_each = {
-    for index, policy_arn in var.custom_ecs_job_role_policies :
-    tostring(index) => policy_arn
-  }
-
-  role       = aws_iam_role.ecs_job_role.name
-  policy_arn = each.value
+  inline_policies = { start-jobs = { json = jsonencode({ Version = "2012-10-17", Statement = local.start_statements }) } }
 }

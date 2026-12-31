@@ -1,4 +1,4 @@
-// Inputs consumed by ./workflows.
+# Inputs consumed by ./workflows.
 
 variable "workflow_configs" {
   type = map(object({
@@ -6,36 +6,36 @@ variable "workflow_configs" {
     description = optional(string)
     is_enabled  = optional(bool, true)
 
-    // The canvas, described as nodes. The module generates the ids, the edges
-    // and the layout, so a workflow is only what it does. Listed in flow order:
-    // a node with no `next` hands over to the node after it on success.
+    # The canvas, described as nodes. The module generates the ids, the edges
+    # and the layout, so a workflow is only what it does. Listed in flow order:
+    # a node with no `next` hands over to the node after it on success.
     nodes = optional(list(object({
-      // Names the node. Later nodes refer to it as
-      // {{local.components.<key>.returnValues...}}.
+      # Names the node. Later nodes refer to it as
+      # {{local.components.<key>.returnValues...}}.
       key = string
-      // The OneUptime component, e.g. alert-on-create or
-      // microsoft-teams-send-message-to-channel.
+      # The OneUptime component, e.g. alert-on-create or
+      # microsoft-teams-send-message-to-channel.
       type = string
-      // The node the workflow starts from. Exactly one per workflow.
+      # The node the workflow starts from. Exactly one per workflow.
       trigger = optional(bool, false)
-      // Component arguments, all strings. Structured ones, like a trigger's
-      // `select`, are passed through jsonencode(). @@project_id@@ and
-      // @@monitor_status.<operational|degraded|offline>@@ are replaced by the
-      // project's real ids.
+      # Component arguments, all strings. Structured ones, like a trigger's
+      # `select`, are passed through jsonencode(). @@project_id@@ and
+      # @@monitor_status.<operational|degraded|offline>@@ are replaced by the
+      # project's real ids.
       arguments = optional(map(string), {})
-      // output handle -> node key, e.g. { success = "notify", error = "log" }.
-      // Replaces the default hand-over to the next node.
+      # output handle -> node key, e.g. { success = "notify", error = "log" }.
+      # Replaces the default hand-over to the next node.
       next = optional(map(string))
-      // Canvas position. Defaults to one node per row, in list order.
+      # Canvas position. Defaults to one node per row, in list order.
       x = optional(number)
       y = optional(number)
     })), [])
 
-    // Escape hatch: the canvas as raw JSON, instead of nodes. Pass file().
+    # Escape hatch: the canvas as raw JSON, instead of nodes. Pass file().
     graph = optional(string)
 
-    // Workflow variables, keyed by variable name. Nodes read them as
-    // {{local.variables.<name>}}.
+    # Workflow variables, keyed by variable name. Nodes read them as
+    # {{local.variables.<name>}}.
     variables = optional(map(object({
       description = optional(string)
       is_secret   = optional(bool, true)
@@ -109,9 +109,9 @@ variable "workflow_variable_contents" {
       for ref in keys(var.workflow_variable_contents) :
       contains(flatten([for key, wf in var.workflow_configs : [for name in keys(wf.variables) : "${key}.${name}"]]), ref)
     ])
-    // The keys are "<workflow>.<variable>" references, never the secret
-    // values, and Terraform refuses to print a message built from a sensitive
-    // value, so they are unwrapped to name the offenders.
+    # The keys are "<workflow>.<variable>" references, never the secret
+    # values, and Terraform refuses to print a message built from a sensitive
+    # value, so they are unwrapped to name the offenders.
     error_message = "workflow_variable_contents names variables that are not declared in workflow_configs: ${join(", ", sort([for ref in nonsensitive(keys(var.workflow_variable_contents)) : ref if !contains(flatten([for key, wf in var.workflow_configs : [for name in keys(wf.variables) : "${key}.${name}"]]), ref)]))}."
   }
 }

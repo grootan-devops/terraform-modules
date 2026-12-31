@@ -3,7 +3,7 @@ resource "oneuptime_team" "this" {
   name     = each.key
 }
 
-// THIS BELOW REQUIRES PERMISSION BEYOND PROJECT SCOPED API KEYS
+# THIS BELOW REQUIRES PERMISSION BEYOND PROJECT SCOPED API KEYS
 
 # resource "oneuptime_team_member" "this" {
 #   for_each = {

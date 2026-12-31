@@ -1,0 +1,350 @@
+# AWS IAM Role Module
+
+Creates one IAM role with everything that belongs to it: who may assume it, its inline policies, new
+standalone policies, attached existing policies, and an instance profile for EC2.
+
+With only `application`, `environment`, `name` and one trust input set, you get a role with no
+permissions and one-hour sessions.
+
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `any` |
+| Create it | One for each app, function or person that needs its own rights. Most compute modules make their role themselves: look there first |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `trusted_oidc[*].provider_arn` | `security/iam/identity-provider` `oidc_provider_arns` | Pipelines of GitHub or GitLab, without keys |
+| `trusted_saml[*].provider_arn` | `security/iam/identity-provider` `saml_provider_arns` | People from your login provider |
+| `trusted_principals[*].arns` | `security/iam/role` `arn` | A role of another account that may take this one |
+| `inline_policies[*].json` | `database/dynamodb` `writer_policy_json`, `integration/sqs` `producer_policy_json`, `integration/sns` `publisher_policy_json`, `security/secrets-manager` `reader_policy_json`, `storage/s3/standard` `writer_policy_json` | What it may do. Any output that ends with `_policy_json` fits |
+
+## Used by
+
+| Output | Goes to |
+| --- | --- |
+| `arn` | 44 inputs of other modules, such as `account-settings/cloudwatch` `log_policies[*].document`, `account-settings/data-catalog` `lake_formation.admins`, `ai/agentcore/gateway` `role.arn`, `analytics/athena` `identity_center.role.arn`, `analytics/kinesis` `allow[*].principal_arns`, `analytics/kinesis` `consumers[*].principal_arns`, `analytics/lake-formation` `grants[*].to[*]`, `analytics/lake-formation` `locations[*].creators[*]`. All are in `catalog.json` |
+
+## Values by environment
+
+The rights are the same in every environment, so that a missing one shows up in dev. Only the ARNs in them differ. Never one role for two environments.
+
+## Architecture & Managed Resources
+
+```mermaid
+flowchart LR
+  subgraph who[Who may assume the role]
+    services[trusted_services, trust_conditions]
+    principals[trusted_principals]
+    oidc[trusted_oidc]
+    saml[trusted_saml]
+  end
+
+  subgraph what[What the role may do]
+    inlinein[inline_policies]
+    managedin[managed_policies]
+    arnsin[managed_policy_arns]
+  end
+
+  role[aws_iam_role.this]
+  inline["aws_iam_role_policy.this[name]"]
+  policy["aws_iam_policy.this[key]"]
+  created["aws_iam_role_policy_attachment.created[key]"]
+  attached["aws_iam_role_policy_attachment.this[number]"]
+  profile["aws_iam_instance_profile.this[0]"]
+
+  services --> role
+  principals --> role
+  oidc --> role
+  saml --> role
+  inlinein --> inline --> role
+  managedin --> policy --> created --> role
+  arnsin --> attached --> role
+  role --> profile
+  role -->|arn| consumer[Lambda, ECS, EKS and other services]
+  profile -->|instance_profile_name| ec2[EC2 instance]
+```
+
+| Resource | Created | Controlled by |
+| --- | --- | --- |
+| `aws_iam_role.this` | Always | The trust inputs and role settings |
+| `aws_iam_role_policy.this["<name>"]` | One per `inline_policies` entry | `inline_policies` |
+| `aws_iam_policy.this["<key>"]` | One per `managed_policies` entry | `managed_policies` |
+| `aws_iam_role_policy_attachment.created["<key>"]` | One per `managed_policies` entry | Attaches the policy above |
+| `aws_iam_role_policy_attachment.this[<number>]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
+| `aws_iam_instance_profile.this[0]` | When asked | `create_instance_profile` |
+
+The role is named `<application>-<environment>-<name>`. Above 64 characters it is cut to 58 and ends in
+`-` and a 5-character hash; the `Name` tag keeps the full name. `role_name` replaces the whole name, for AWS services that
+accept only a fixed one.
+
+Not covered: service-linked roles, guest roles of a Cognito identity pool, users, groups, and the OIDC and SAML
+providers themselves, which
+`security/iam/identity-provider` creates.
+
+### Choosing inputs
+
+Follow these rules when you write a call to this module, by hand or with an AI assistant.
+
+Who may assume the role:
+
+| Who | Use |
+| --- | --- |
+| An AWS service such as Lambda, ECS tasks or EC2 | `trusted_services` |
+| A service, but only for your account or one resource | `trusted_services` with `trust_conditions` |
+| An EKS pod through Pod Identity | `trusted_services = ["pods.eks.amazonaws.com"]` |
+| Another account, a role or a user | `trusted_principals` |
+| Every account in your organization | `trusted_principals` with `organization_id` |
+| A company outside your organization | `trusted_principals` with `third_party = true` and `external_id` |
+| GitHub Actions, GitLab, or an EKS service account (IRSA) | `trusted_oidc` |
+| People who sign in through a SAML provider such as Okta | `trusted_saml` |
+
+What the role may do:
+
+| You need | Use |
+| --- | --- |
+| Permissions for this role only | `inline_policies` |
+| A policy that other roles use too, or one too long for inline | `managed_policies` |
+| A policy that already exists, AWS managed or your own | `managed_policy_arns` |
+| A cap on what the role can ever do | `permissions_boundary_arn` |
+| To use the role on an EC2 instance | `create_instance_profile = true`. EC2 is trusted for you. |
+
+1. Write policies with `statements`. Use `json` only for a document that another module gives you, or for
+   something `statements` cannot express, such as `NotAction`.
+2. Give each policy the exact actions and resource ARNs it needs.
+3. Use map keys that stay the same. A changed key destroys the old policy or attachment and creates a new
+   one.
+4. Pass `module.<label>.arn` to the service that uses the role. EC2 takes `instance_profile_name` instead.
+
+### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | `trusted_principals`. The other account must also allow its own role or user to call `sts:AssumeRole` on this role |
+| Create it in another Region | Global: one role works in every Region. **When you call the module once for each Region, put the Region in `name`**, such as `orders-eu-west-1`, or the second call finds the name taken. The modules that make a role themselves do this already |
+| Copy it to other Regions | Not needed: IAM is global |
+
+### Argument coverage
+
+Every argument of the five resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_iam_role` | `name` | Built from `application`, `environment` and `name`, or `role_name` |
+| | `assume_role_policy` | Built from the trust inputs |
+| | `description`, `path`, `max_session_duration`, `force_detach_policies` | Same name |
+| | `permissions_boundary` | `permissions_boundary_arn` |
+| | `tags` | `tags` plus the governance tags |
+| | `inline_policy`, `managed_policy_arns` | Not used: deprecated in the provider |
+| `aws_iam_role_policy` | `name`, `policy` | The `inline_policies` key and entry |
+| `aws_iam_policy` | `name` | The role's full name plus the `managed_policies` key |
+| | `policy`, `description`, `path` | `managed_policies[*]` |
+| | `tags` | Same as the role, with its own `Name` |
+| | `delay_after_policy_creation_in_ms` | Not an input: it only slows down policy updates |
+| `aws_iam_role_policy_attachment` | `policy_arn` | `managed_policies` and `managed_policy_arns` |
+| `aws_iam_instance_profile` | `name`, `path`, `role`, `tags` | Same as the role |
+| All | `name_prefix` | Not an input: names follow the module standard, file 12 |
+
+`role` and `role_name` are always set by the module.
+
+## Security & Compliance Guardrails
+
+### Trust policy
+
+| From | Action | Conditions |
+| --- | --- | --- |
+| `trusted_services` | `sts:AssumeRole` | `aws:SourceAccount`, `aws:SourceOrgID` and `aws:SourceArn` from `trust_conditions` |
+| `trusted_services` with `pods.eks.amazonaws.com` | `sts:AssumeRole`, `sts:TagSession` | The same |
+| `trusted_services` with `lakeformation.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity`, `sts:SetContext` | The same |
+| `trusted_services` with `access-grants.s3.amazonaws.com` | `sts:AssumeRole`, `sts:SetSourceIdentity`, and `sts:SetContext` for people of the company directory | The same |
+| `trusted_principals` | `sts:AssumeRole` | `aws:PrincipalOrgID`, `sts:ExternalId`, `aws:MultiFactorAuthPresent`, when set |
+| `trusted_oidc` | `sts:AssumeRoleWithWebIdentity` | `aud` equals one of `audiences`, and `sub` is like one of `subjects` |
+| `trusted_saml` | `sts:AssumeRoleWithSAML` | `SAML:aud` equals one of `audiences` |
+
+- **Services that send these keys**, as AWS documents: EventBridge rules (`aws:SourceArn` = the rule), EventBridge Scheduler (= the schedule group), Step Functions, RDS monitoring, Config and Systems Manager.
+- Set `trust_conditions` for each service that sends these keys: it stops the service from using your role
+  for another customer. Services that do not send them, such as EC2, cannot assume the role with the
+  condition in place.
+- Trusting an account means that its administrators decide which of its users get in. Name roles in `arns`
+  to be stricter.
+- The only `*` principal the module writes is for `organization_id` alone, limited to that organization by
+  its condition.
+
+### Checks at plan
+
+- At least one trust input is set, so there is never a role that nobody can use.
+- An OIDC subject must name its owner. `*`, `repo:*` and `repo:my-org*/app:*` are refused, because
+  strangers could match them.
+- `third_party = true` needs an `external_id`.
+- In `statements`, an `Allow` takes exact action names; only a `Deny` may use wildcards. **`json` and
+  `managed_policy_arns` are not checked for wildcards**, so review those yourself.
+- Inline policies fit 10,240 characters together and each managed policy fits 6,144, not counting white
+  space.
+- Every ARN is in the partition of the provider.
+
+### Changes made outside Terraform
+
+A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
+
+### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Encryption | Not supported by IAM. There is no KMS input. |
+| Deletion protection | IAM has no such switch. With `force_detach_policies = false`, a role with policies from outside is not destroyed. |
+| Backup | Not supported by IAM. Applying again recreates the role with a new `unique_id`. |
+| High availability | IAM is global. |
+| Logging | The module creates no log group. CloudTrail records IAM and STS calls. |
+| Alarms | None. A role has no metric. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `inline_policies`, `managed_policies`, `managed_policy_arns` and a boundary. |
+| Public access | Trusts nobody that you do not name. |
+| Secrets | None. |
+| Cost | Free. |
+
+Never put secrets in policies, tags or `external_id`: they are plain text in state and CloudTrail.
+
+## Requirements & Providers
+
+| Name | Version |
+| --- | --- |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
+
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-22 none of
+the five resources was deprecated in the provider, the module used none of their deprecated arguments, and IAM was on
+none of the AWS maintenance, sunset or shutdown lists.
+
+## Usage Example
+
+The code: [`examples/main.tf`](examples/main.tf).
+
+`role` shows every input but `role_name`. `fixed_name_role` has a name that an AWS service prescribes, here the one of Security Lake (`security/security-lake` makes this role itself). The partner account, external ID, GitHub repository, bucket and policy names are placeholders;
+the OIDC and SAML providers and the boundary policy must exist.
+
+### Use the instance profile
+
+```hcl
+resource "aws_instance" "worker" {
+  ami                  = var.ami_id
+  instance_type        = "t3.micro"
+  iam_instance_profile = module.role.instance_profile_name
+}
+```
+
+### Use a policy from another module
+
+```hcl
+module "consumer_role" {
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/security/iam/role?ref=<version>"
+
+  application      = "orders"
+  environment      = "prod"
+  name             = "consumer"
+  trusted_services = ["lambda.amazonaws.com"]
+  inline_policies  = { consume = { json = module.queue.consumer_policy_json } }
+}
+```
+
+### Share a created policy with a second role
+
+```hcl
+managed_policy_arns = [module.role.policy_arns["read-files"]]
+```
+
+## Inputs Specification
+
+| Name | Description | Type | Default | Required |
+| --- | --- | --- | --- | --- |
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
+| `role_name` | Own full name of the role, 1 to 64 characters, for services that accept only a fixed name, such as Security Lake. | `string` | `null` | No |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `description` | Role description, at most 1,000 characters. | `string` | `null` | No |
+| `path` | IAM path of the role, its instance profile and its new policies. Replaces them. | `string` | `"/"` | No |
+| `max_session_duration` | Longest CLI or API session, 3600 to 43200 seconds. Does not limit AWS services. | `number` | `3600` | No |
+| `permissions_boundary_arn` | Policy that caps what the role can do. | `string` | `null` | No |
+| `force_detach_policies` | Detach policies from outside when the role is destroyed, instead of failing. | `bool` | `false` | No |
+| `trusted_services` | AWS services that may assume the role. | `set(string)` | `[]` | No |
+| `trust_conditions` | Service to `{ source_accounts = [], source_organization_ids = [], source_arns = [] }`. At least one; all that are set must match. | `map(object({...}))` | `{}` | No |
+| `trusted_principals` | Label to `{ account_ids = [], arns = [], organization_id = null, external_id = null, third_party = false, require_mfa = false }`. At least one of the first three. | `map(object({...}))` | `{}` | No |
+| `trusted_oidc` | Label to `{ provider_arn, audiences = ["sts.amazonaws.com"], subjects }`. | `map(object({...}))` | `{}` | No |
+| `trusted_saml` | Label to `{ provider_arn, audiences = [] }`. Empty uses the global sign-in URL; China needs its own. | `map(object({...}))` | `{}` | No |
+| `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
+| `managed_policies` | Name suffix to the same, plus `description = null` and `path = null` (the role's). Changing either replaces the policy. | `map(object({...}))` | `{}` | No |
+| `managed_policy_arns` | ARNs of existing policies to attach, also one created in the same apply. | `list(string)` | `[]` | No |
+| `create_instance_profile` | Create an instance profile and let EC2 use the role. | `bool` | `false` | No |
+
+At least one of `trusted_services`, `trusted_principals`, `trusted_oidc`, `trusted_saml` and
+`create_instance_profile` is needed.
+
+## Outputs Specification
+
+| Name | Description | Sensitive |
+| --- | --- | --- |
+| `id` | Role ID, which is the role name. | No |
+| `arn` | Role ARN. Pass it to the service that uses the role. | No |
+| `name` | Role name as created. | No |
+| `unique_id` | `AROA...` ID. Changes when the role is replaced. | No |
+| `policy_arns` | ARN of each `managed_policies` entry, by key. | No |
+| `instance_profile_name` | For `iam_instance_profile` of an EC2 instance. Null without an instance profile. | No |
+
+## Lifecycle and Recreation
+
+| Change | Effect |
+| --- | --- |
+| `application`, `environment`, `name`, `path` | **Replaces the role**, its policies and its instance profile. Whatever uses the old ARN stops working until it gets the new one. |
+| `description` or `path` of a `managed_policies` entry | Replaces that policy |
+| A key in `inline_policies` or `managed_policies` | Replaces that policy |
+| Anything else | In place |
+
+- Removing an entry from the middle of `managed_policy_arns` detaches the policies after it and attaches them
+  again in the same apply, so access stops for a moment. Add new ones at the end.
+
+### What can fail
+
+| You see | Cause | Do |
+| --- | --- | --- |
+| A service "cannot assume" a role made in the same apply | IAM needs a few seconds to spread a new role | Apply again |
+| Apply fails with an invalid principal in the trust policy | A role in `trusted_principals[*].arns` does not exist | Create that role first |
+| `DeleteConflict` on destroy | A policy was attached outside Terraform | Detach it, or set `force_detach_policies = true` and apply, then destroy again |
+| `EntityAlreadyExists` | The name is taken; IAM ignores upper and lower case | Change `name` |
+| `LimitExceeded` | An IAM quota | See below |
+
+### Quotas
+
+IAM is free. The quotas that matter
+([source](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)):
+
+| Quota | Value | Checked at plan |
+| --- | --- | --- |
+| Inline policies of a role, together | 10,240 characters | Yes |
+| One managed policy | 6,144 characters | Yes |
+| Trust policy | 2,048 characters, up to 8,192 on request | No |
+| Managed policies on a role | 20, up to 25 on request | No |
+| Roles in an account | 1,000, more on request | No |
+
+### Sandbox test
+
+`tests/sandbox` creates real IAM roles, a policy and an instance profile in the account you are logged in
+to. They cost nothing. How to run it:
+[module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- It works in any Region, in the standard partition only.
+- Nothing stays behind.
+- It does not test SAML, or signing in through GitHub: both need a real provider.
+
+## AWS References
+
+- Trust policies: <https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html>
+- Confused deputy: <https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html>
+- GitHub Actions: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html>
+- Inline or managed policies: <https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html>
+- Permissions boundaries: <https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html>
+- Instance profiles: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2_instance-profiles.html>

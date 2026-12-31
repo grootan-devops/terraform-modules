@@ -9,9 +9,9 @@ terraform {
   }
 }
 
-// One rule per component. component_definitions gives a component a list of
-// owning groups, and owner_teams takes a set, so the list collapses into the
-// team set of a single rule rather than fanning out into one rule per group.
+# One rule per component. component_definitions gives a component a list of
+# owning groups, and owner_teams takes a set, so the list collapses into the
+# team set of a single rule rather than fanning out into one rule per group.
 resource "oneuptime_alert_owner_rule" "this" {
   for_each       = var.component_definitions
   name           = each.key
@@ -34,7 +34,7 @@ resource "oneuptime_alert_label_rule" "this" {
   monitor_labels = toset([var.label_ids[each.key]])
   description    = "alert label rule for component ${each.key}"
 
-  // The component label plus the label of every group that owns it.
+  # The component label plus the label of every group that owns it.
   labels_to_add = toset([
     for label_name in each.value.label_names : var.label_ids[label_name]
   ])
@@ -69,9 +69,9 @@ resource "oneuptime_alert_grouping_rule" "this" {
     for group in each.value.groups : var.team_ids[group]
   ])
 
-  // Wire on_call_policy_ids from the oncall submodule in here to page the
-  // on-call rota when an episode opens.
-  on_call_duty_policies = [] // TO-DO
+  # Wire on_call_policy_ids from the oncall submodule in here to page the
+  # on-call rota when an episode opens.
+  on_call_duty_policies = [] # TO-DO
 }
 
 resource "oneuptime_alert_on_call_rule" "this" {

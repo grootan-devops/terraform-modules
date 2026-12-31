@@ -1,0 +1,17 @@
+locals {
+  project = read_terragrunt_config(find_in_parent_folders("project.hcl")).locals
+  env     = read_terragrunt_config(find_in_parent_folders("env.hcl")).locals
+}
+
+terraform {
+  source = "${dirname(find_in_parent_folders("root.hcl"))}/stacks//network"
+}
+
+inputs = {
+  cidr_block            = local.env.network.cidr_block
+  zones                 = local.env.network.zones
+  alarm_email           = local.env.alarm_email
+  alarms                = local.env.alarms
+  log_retention_in_days = local.env.log_retention_in_days
+  protect               = local.env.protect
+}

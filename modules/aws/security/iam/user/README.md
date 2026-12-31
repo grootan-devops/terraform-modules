@@ -1,0 +1,267 @@
+# AWS IAM User Module
+
+Creates one IAM user with its groups, policies and optional credentials. **Use it only for a tool that cannot use
+a role.** People sign in through `security/iam/identity-center`; workloads use `security/iam/role`.
+
+With only `application`, `environment` and `name` set, you get a user with no permissions and no way to sign in.
+
+## At a glance
+
+| Fact | Value |
+| --- | --- |
+| Layer | `account` |
+| Create it | Only for a tool that cannot use a role |
+| Price while idle | None |
+
+## Connects to
+
+| Input | From | What for |
+| --- | --- | --- |
+| `groups` | `security/iam/group` `id` | Rights that several users share |
+| `inline_policies[*].json` | `storage/s3/standard` `reader_policy_json`, `integration/ses/sending` `sender_policy_json` | What it may do. Any output that ends with `_policy_json` fits |
+
+## Used by
+
+No other module takes an output of this one yet.
+
+## Values by environment
+
+The same in every environment, with an own user for each.
+
+## Architecture & Managed Resources
+
+```mermaid
+flowchart LR
+  subgraph what[What the user may do]
+    groupsin[groups]
+    inlinein[inline_policies]
+    arnsin[managed_policy_arns]
+  end
+
+  subgraph signin[How the user signs in]
+    loginin[login_profile]
+    sshin[ssh_public_keys]
+    certin[signing_certificates]
+  end
+
+  user[aws_iam_user.this]
+  inline["aws_iam_user_policy.this[name]"]
+  attached["aws_iam_user_policy_attachment.this[number]"]
+
+  groupsin --> membership["aws_iam_user_group_membership.this[0]"] --> user
+  inlinein --> inline --> user
+  arnsin --> attached --> user
+  loginin --> login["aws_iam_user_login_profile.this[0]"] --> user
+  sshin --> ssh["aws_iam_user_ssh_key.this[label]"] --> user
+  certin --> cert["aws_iam_signing_certificate.this[label]"] --> user
+```
+
+| Resource | Created | Controlled by |
+| --- | --- | --- |
+| `aws_iam_user.this` | Always | The user settings |
+| `aws_iam_user_group_membership.this[0]` | With `groups` | `groups` |
+| `aws_iam_user_policy.this["<name>"]` | One per `inline_policies` entry | `inline_policies` |
+| `aws_iam_user_policy_attachment.this[<number>]` | One per `managed_policy_arns` entry | `managed_policy_arns` |
+| `aws_iam_user_login_profile.this[0]` | When asked | `login_profile` |
+| `aws_iam_user_ssh_key.this["<label>"]` | One per `ssh_public_keys` entry | `ssh_public_keys` |
+| `aws_iam_signing_certificate.this["<label>"]` | One per `signing_certificates` entry | `signing_certificates` |
+
+The user is named `<application>-<environment>-<name>`. Above 64 characters it is cut to 58 and ends in `-` and a
+5-character hash; the `Name` tag keeps the full name.
+
+Not covered: access keys (`aws_iam_access_key`) and service credentials such as Bedrock API keys
+(`aws_iam_service_specific_credential`). AWS makes these secrets itself, and Terraform would keep them in its state as plain text. Create
+them in the console or with the AWS CLI, and store them with `security/secrets-manager`. Also not covered: MFA devices, and creating a standalone policy, which `managed_policies` in `security/iam/role` does.
+
+### Choosing inputs
+
+| You need | Use |
+| --- | --- |
+| Permissions shared by several users | `groups`, with `security/iam/group` |
+| Permissions for this user only | `inline_policies` or `managed_policy_arns` |
+| An API key for Bedrock, or a password for CodeCommit or Keyspaces | Not here: `aws iam create-service-specific-credential`, then `security/secrets-manager` |
+| CodeCommit over SSH | `ssh_public_keys` |
+| Console sign-in for a user that cannot use `identity-center` | `login_profile` |
+| To replace a credential without downtime | Add a second entry, move the tool to it, then remove the first |
+| To block a credential now | `active = false` on its entry |
+
+### Accounts and Regions
+
+| Need | How |
+| --- | --- |
+| Create it in another account | One call for each account: `providers = { aws = aws.<alias> }` |
+| Use it from another account | No input: the user takes a role in the other account. Create that role with `trusted_principals` of `security/iam/role`, and allow `sts:AssumeRole` in the user's policy |
+| Create it in another Region | Global: one call covers every Region |
+| Copy it to other Regions | Not needed: IAM is global |
+
+For people who need many accounts, use `security/iam/identity-center` instead.
+
+### Argument coverage
+
+Every argument of the seven resources in `hashicorp/aws` v6.75.0, and the input that sets it.
+
+| Resource | Argument | Input |
+| --- | --- | --- |
+| `aws_iam_user` | `name` | Built from `application`, `environment` and `name` |
+| | `path`, `force_destroy` | Same name |
+| | `permissions_boundary` | `permissions_boundary_arn` |
+| | `tags` | `tags` plus the governance tags |
+| `aws_iam_user_group_membership` | `groups` | `groups` |
+| `aws_iam_user_policy` | `name`, `policy` | The `inline_policies` key and entry |
+| | `name_prefix` | Not an input: names follow the module standard, file 12 |
+| `aws_iam_user_policy_attachment` | `policy_arn` | `managed_policy_arns` |
+| `aws_iam_user_login_profile` | `pgp_key`, `password_length`, `password_reset_required` | Same name in `login_profile` |
+| `aws_iam_user_ssh_key` | `public_key`, `status` | `ssh_public_keys[*].public_key`, `.active` |
+| | `encoding` | Set from the format of the key |
+| `aws_iam_signing_certificate` | `certificate_body`, `status` | `signing_certificates[*].certificate_body`, `.active` |
+
+`user`, `user_name` and `username` are always set by the module.
+
+## Security & Compliance Guardrails
+
+### What ends up in the Terraform state
+
+| Credential | In the state |
+| --- | --- |
+| Console password | Encrypted. `pgp_key` is required, and only the holder of the private key can read it. |
+| SSH keys and signing certificates | Public part only. The module refuses a private key. |
+
+**No secret is in the state in plain text.**
+
+### Checks at plan
+
+- A console password has at least 14 characters.
+- In `statements`, an `Allow` takes exact action names; only a `Deny` may use wildcards. **`json` and
+  `managed_policy_arns` are not checked for wildcards**, so review those yourself.
+- The IAM quotas for groups, policies, keys and certificates.
+- Every ARN is in the partition of the provider.
+
+Scanner rule skipped: `AWS-0143` on `aws_iam_user.this`, which refuses policies directly on a user. A single tool
+with its own permissions needs no group. Prefer `groups` when several users share the same permissions.
+
+The module cannot require MFA. For a user with a console password, add a policy that denies actions without it;
+the complete example of `security/iam/group` has one.
+
+### Changes made outside Terraform
+
+A policy that someone adds by hand, for example in the console, stays, and `terraform plan` does not show it.
+
+### Baseline features
+
+| Feature | Behaviour |
+| --- | --- |
+| Encryption | Not supported by IAM. There is no KMS input. |
+| Deletion protection | IAM has no such switch. With `force_destroy = false`, a user with credentials from outside is not destroyed. |
+| Backup | Not supported by IAM. Applying again recreates everything, with new IDs. |
+| High availability | IAM is global. |
+| Logging | The module creates no log group. CloudTrail records IAM calls. |
+| Alarms | None. IAM publishes no metric for this. |
+| Encryption in transit | All calls to AWS use HTTPS. |
+| IAM | `inline_policies`, `managed_policy_arns`, `groups` and a boundary. |
+| Public access | Not public. |
+| Secrets | The console password is encrypted in the state. Access keys and API keys are left out. |
+| Cost | Free. |
+
+## Requirements & Providers
+
+| Name | Version |
+| --- | --- |
+| terraform | `>= 1.17.0` |
+| aws (`hashicorp/aws`) | `>= 6.75.0` |
+
+Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 none of
+the resources or arguments was deprecated in the provider, and IAM was on none of the AWS maintenance, sunset or
+shutdown lists.
+
+## Usage Example
+
+The code: [`examples/main.tf`](examples/main.tf).
+
+Every input. Bucket, group and policy names are placeholders; the group and the boundary policy must exist.
+
+To read the console password, its owner runs:
+
+```sh
+terraform output -raw encrypted_password | base64 --decode | gpg --decrypt
+```
+
+## Inputs Specification
+
+| Name | Description | Type | Default | Required |
+| --- | --- | --- | --- | --- |
+| `application` | First part of the name. | `string` | `**Required**` | Yes |
+| `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
+| `name` | Last part of the name. Letters, digits and `_ + = . @ -`. | `string` | `**Required**` | Yes |
+| `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win. | `map(string)` | `{}` | No |
+| `path` | IAM path. Changes the ARN. | `string` | `"/"` | No |
+| `permissions_boundary_arn` | Policy that caps what the user can do. | `string` | `null` | No |
+| `force_destroy` | Destroy the user with credentials from outside, instead of failing. | `bool` | `false` | No |
+| `groups` | Names of the user's groups, at most 10. Groups added elsewhere are left alone. | `set(string)` | `[]` | No |
+| `inline_policies` | Policy name to `{ json }` or `{ statements }`. `statements` is Sid to `{ effect = "Allow", actions, resources, conditions = [] }`; a condition is `{ test, variable, values }`. | `map(object({...}))` | `{}` | No |
+| `managed_policy_arns` | ARNs of existing policies to attach, at most 20, also one created in the same apply. | `list(string)` | `[]` | No |
+| `login_profile` | `{ pgp_key, password_length = 20, password_reset_required = true }`. `pgp_key` is `keybase:<username>` or a base64 public key. The user needs the right to [change the password](#what-can-fail). | `object({...})` | `null` | No |
+| `ssh_public_keys` | Label to `{ public_key, active = true }`. RSA, at most five. | `map(object({...}))` | `{}` | No |
+| `signing_certificates` | Label to `{ certificate_body, active = true }`. PEM, at most two. | `map(object({...}))` | `{}` | No |
+
+## Outputs Specification
+
+| Name | Description | Sensitive |
+| --- | --- | --- |
+| `id` | User ID, which is the user name. | No |
+| `arn` | User ARN. Used by `trusted_principals` of `security/iam/role`. | No |
+| `encrypted_password` | Console password, encrypted with `pgp_key`. For its owner. | No |
+| `ssh_key_ids` | Label to key ID. It is the SSH user name for CodeCommit. | No |
+
+## Lifecycle and Recreation
+
+| Change | Effect |
+| --- | --- |
+| `application`, `environment`, `name` | Renames the user in place, and **replaces its policies and every credential** |
+| `path` | In place. The ARN changes. |
+| Any field of `login_profile` | Creates a new password |
+| `active` | In place |
+| `public_key`, `certificate_body`, or any map key | Replaces that object |
+
+- Removing an entry from the middle of `managed_policy_arns` detaches the policies after it and attaches them
+  again in the same apply, so access stops for a moment. Add new ones at the end.
+- An imported login profile has no password in the state: AWS shows it only once.
+
+### What can fail
+
+| You see | Cause | Do |
+| --- | --- | --- |
+| `DeleteConflict` on destroy | The user has an access key, MFA device or password from outside | Set `force_destroy = true`, apply, then destroy |
+| `EntityAlreadyExists` | The name is taken; IAM ignores upper and lower case | Change `name` |
+| `NoSuchEntity` for a group | A name in `groups` does not exist | Create it first, or pass `module.<group>.id` |
+| `not authorized to perform: iam:ChangePassword` at the first sign-in | IAM users may not change their own password by default, and `password_reset_required` demands it | Call `account-settings/iam` once in the account: it allows it for all users. Or add `arn:aws:iam::aws:policy/IAMUserChangePassword` to `managed_policy_arns`. A boundary must allow it too |
+| `PasswordPolicyViolation` | The account's password policy is longer than `password_length` | Raise `password_length` |
+| `DuplicateCertificate` | Another user in the account has the same certificate | Give each user its own |
+
+### Quotas
+
+[Source](https://docs.aws.amazon.com/general/latest/gr/iam-service.html). All are checked at plan except the last.
+
+| Quota | Value |
+| --- | --- |
+| Inline policies of a user, together | 2,048 characters, not counting white space |
+| Managed policies on a user | 10, up to 20 on request. The module accepts 20. |
+| Groups of a user | 10 |
+| Credentials for one service | 2 |
+| SSH public keys / signing certificates | 5 / 2 |
+| Users in an account | 5,000 |
+
+### Sandbox test
+
+`tests/sandbox` creates a real user and a group. How to run it:
+[module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+
+- It costs nothing and leaves nothing behind.
+- It works in any Region, in the standard partition only.
+- It does not test the console password, SSH keys or certificates: they need a real key from you.
+
+## AWS References
+
+- When to use an IAM user: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users.html>
+- API keys: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_api_keys_for_aws_services.html>
+- Service-specific credentials: <https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateServiceSpecificCredential.html>
+- Security best practices: <https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html>

@@ -259,7 +259,7 @@ variables {
   }
 }
 
-run "one_monitor_per_mapped_slug_and_one_rule_set_per_component" {
+run "all_settings_in_one_plan" {
   command = plan
 
   assert {
@@ -274,10 +274,6 @@ run "one_monitor_per_mapped_slug_and_one_rule_set_per_component" {
     ])
     error_message = "Expected one monitor group, owner rule and label rule per component, not one per owning group."
   }
-}
-
-run "monitors_groups_and_rules_are_named_predictably" {
-  command = plan
 
   assert {
     condition     = oneuptime_monitor.this["api"].name == "Core API"
@@ -312,6 +308,224 @@ run "monitors_groups_and_rules_are_named_predictably" {
       && oneuptime_monitor_label_rule.this["platform"].description == "monitor label rule for component platform"
     )
     error_message = "Monitor group and rule descriptions should be \"monitor <kind> for component <component>\"."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["api"].monitoring_interval == "* * * * *"
+      && oneuptime_monitor.this["api"].disable_active_monitoring == false
+      && oneuptime_monitor.this["api"].minimum_probe_agreement == 1
+    )
+    error_message = "A monitor that sets nothing should take the monitor_defaults envelope."
+  }
+
+  assert {
+    condition     = oneuptime_monitor.this["tls"].monitoring_interval == "0 0 * * *"
+    error_message = "A monitor's own monitoring_interval should win over the default."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["docs"].monitor_steps[0].monitor_destination_type == "URL"
+      && oneuptime_monitor.this["docs"].monitor_steps[0].request_type == null
+      && oneuptime_monitor.this["docs"].monitor_steps[0].request_headers == null
+    )
+    error_message = "A Website step should be a URL destination with no request verb and, with no headers anywhere, no request_headers."
+  }
+
+  assert {
+    condition     = oneuptime_monitor.this["docs"].monitor_steps[0].criteria[1].filters[1].value == "2000"
+    error_message = "The monitor's thresholds.response_time_ms should win over the default."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["docs"].monitor_steps[0].criteria[0].incidents[0].incident_severity_id == "incident-severity-critical"
+      && oneuptime_monitor.this["docs"].monitor_steps[0].criteria[1].alerts[0].alert_severity_id == "alert-severity-low"
+      && oneuptime_monitor.this["docs"].monitor_steps[0].criteria[0].incidents[0].title == "docs is offline"
+    )
+    error_message = "Without overrides the offline incident should be critical, the degraded alert low, and the slug the subject."
+  }
+
+  assert {
+    condition     = length(oneuptime_monitor.this["docs"].monitor_steps[0].criteria[0].filters) == 3
+    error_message = "Without body_contains there should be no Response Body filter."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["edge"].monitor_steps[0].monitor_destination == "10.0.0.1"
+      && oneuptime_monitor.this["edge"].monitor_steps[0].monitor_destination_type == "IP"
+      && oneuptime_monitor.this["edge"].monitor_steps[0].request_type == null
+      && oneuptime_monitor.this["edge"].monitor_steps[0].request_headers == null
+    )
+    error_message = "A Ping step should probe its target, take target_type over the Hostname default, and send no HTTP fields."
+  }
+
+  assert {
+    condition = [for f in oneuptime_monitor.this["edge"].monitor_steps[0].criteria[0].filters : [f.check_on, f.filter_type]] == [
+      ["Is Online", "False"],
+      ["Is Request Timeout", "True"],
+    ]
+    error_message = "Ping offline should fail on offline or timeout."
+  }
+
+  assert {
+    condition = [for f in oneuptime_monitor.this["edge"].monitor_steps[0].criteria[1].filters : [f.check_on, f.filter_type, f.value]] == [
+      ["Packet Loss (in %)", "Greater Than", "5"],
+      ["Jitter (in ms)", "Greater Than", "50"],
+      ["Response Time (in ms)", "Greater Than", "5000"],
+    ]
+    error_message = "Ping degraded should use the monitor's packet loss and the default jitter and response time."
+  }
+
+  assert {
+    condition     = [for f in oneuptime_monitor.this["edge"].monitor_steps[0].criteria[2].filters : [f.check_on, f.filter_type]] == [["Is Online", "True"]]
+    error_message = "Ping operational should require the target online."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["postgres"].monitor_steps[0].monitor_destination == "db.example.com"
+      && oneuptime_monitor.this["postgres"].monitor_steps[0].monitor_destination_type == "Hostname"
+      && oneuptime_monitor.this["postgres"].monitor_steps[0].port == 5432
+    )
+    error_message = "A Port step should probe its hostname on its port."
+  }
+
+  assert {
+    condition     = [for c in oneuptime_monitor.this["postgres"].monitor_steps[0].criteria : c.name] == ["Offline", "Operational"]
+    error_message = "criteria_presets should narrow the set, and order should follow the preset, not the listing."
+  }
+
+  assert {
+    condition = [for f in oneuptime_monitor.this["postgres"].monitor_steps[0].criteria[0].filters : [f.check_on, f.filter_type]] == [
+      ["Is Online", "False"],
+      ["Is Request Timeout", "True"],
+    ]
+    error_message = "Port offline should fail on offline or timeout."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["tls"].monitor_steps[0].monitor_destination == "https://www.example.com"
+      && oneuptime_monitor.this["tls"].monitor_steps[0].monitor_destination_type == "URL"
+    )
+    error_message = "An SSL Certificate step should probe its URL."
+  }
+
+  assert {
+    condition = [for f in oneuptime_monitor.this["tls"].monitor_steps[0].criteria[0].filters : f.check_on] == [
+      "Is Expired Certificate",
+      "Is Not A Valid Certificate",
+      "Is Self Signed Certificate",
+    ]
+    error_message = "SSL offline should fail on an expired, invalid or self-signed certificate."
+  }
+
+  assert {
+    condition = [for f in oneuptime_monitor.this["tls"].monitor_steps[0].criteria[1].filters : [f.check_on, f.filter_type, f.value]] == [
+      ["Expires In Days", "Less Than", "30"],
+    ]
+    error_message = "SSL degraded should use the monitor's certificate_expiry_days."
+  }
+
+  assert {
+    condition     = [for f in oneuptime_monitor.this["tls"].monitor_steps[0].criteria[2].filters : f.check_on] == ["Is Valid Certificate"]
+    error_message = "SSL operational should require a valid certificate."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["runner"].monitor_steps[0].monitor_destination == null
+      && oneuptime_monitor.this["runner"].monitor_steps[0].monitor_destination_type == null
+      && oneuptime_monitor.this["runner"].monitor_steps[0].retry_count == 3
+    )
+    error_message = "A Server step should have no destination but still take the step defaults."
+  }
+
+  assert {
+    condition = [for f in oneuptime_monitor.this["runner"].monitor_steps[0].criteria[1].filters : [f.check_on, f.value, coalesce(f.disk_path, "-")]] == [
+      ["CPU Usage (in %)", "90", "-"],
+      ["Memory Usage (in %)", "90", "-"],
+      ["Swap Usage (in %)", "50", "-"],
+      ["Disk Usage (in %)", "80", "/var"],
+    ]
+    error_message = "Server degraded should use the default CPU/memory/swap thresholds and the monitor's disk threshold and path."
+  }
+
+  assert {
+    condition     = [for c in oneuptime_monitor.this["backup"].monitor_steps[0].criteria : c.name] == ["Offline", "Operational"]
+    error_message = "A heartbeat monitor has no degraded preset."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].filters[0].filter_type == "Not Recieved In Minutes"
+      && oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].filters[0].value == "1500"
+      && oneuptime_monitor.this["backup"].monitor_steps[0].criteria[1].filters[0].filter_type == "Recieved In Minutes"
+      && oneuptime_monitor.this["backup"].monitor_steps[0].criteria[1].filters[0].value == "1500"
+    )
+    error_message = "Both heartbeat criteria should read the monitor-wide window, with the upstream spelling."
+  }
+
+  assert {
+    condition     = oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].incidents[0].incident_severity_id == "incident-severity-minor"
+    error_message = "A criterion's incident_severity should resolve to that severity's id."
+  }
+
+  assert {
+    condition     = oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].incident_grouping == "{\"groupByJSONPath\":\"$.cluster\"}"
+    error_message = "criteria.<preset>.overrides should be merged over the finished criterion."
+  }
+
+  assert {
+    condition     = local.monitor_steps["maintenance"] == []
+    error_message = "A Manual monitor should generate no steps."
+  }
+
+  assert {
+    condition     = length(local.monitor_criteria["maintenance"]) == 0
+    error_message = "A Manual monitor should generate no criteria."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["maintenance"].name == "Datacenter migration"
+      && oneuptime_monitor.this["maintenance"].monitor_type == "Manual"
+      && oneuptime_monitor.this["maintenance"].description == "Tracked by hand during the migration window"
+    )
+    error_message = "A Manual monitor should still be created with its name, type and description."
+  }
+
+  assert {
+    condition = [for step in oneuptime_monitor.this["multi-region"].monitor_steps : step.monitor_destination] == [
+      "https://eu.api.example.com/health",
+      "https://us.api.example.com/health",
+    ]
+    error_message = "Hand-written steps should be sent as written, ignoring `target`."
+  }
+
+  assert {
+    condition = (
+      oneuptime_monitor.this["multi-region"].monitor_steps[0].retry_count == 3
+      && oneuptime_monitor.this["multi-region"].monitor_steps[1].retry_count == 1
+    )
+    error_message = "Step defaults should sit underneath a hand-written step's own values."
+  }
+
+  assert {
+    condition     = [for c in oneuptime_monitor.this["multi-region"].monitor_steps[0].criteria : c.name] == ["Offline", "Degraded", "Operational"]
+    error_message = "A hand-written step without criteria should pick up the generated ones."
+  }
+
+  assert {
+    condition = (
+      [for c in oneuptime_monitor.this["multi-region"].monitor_steps[1].criteria : c.name] == ["Down"]
+      && oneuptime_monitor.this["multi-region"].monitor_steps[1].criteria[0].filter_condition == "All"
+      && oneuptime_monitor.this["multi-region"].monitor_steps[1].criteria[0].is_enabled == true
+    )
+    error_message = "A hand-written step's criteria should be kept, with the criteria defaults underneath."
   }
 }
 
@@ -359,24 +573,6 @@ run "monitors_carry_component_group_and_application_labels" {
       rule.monitor_labels == toset([var.label_ids[key]]) && rule.is_enabled
     ])
     error_message = "Label rules should be enabled and match on the component label."
-  }
-}
-
-run "envelope_takes_the_defaults_unless_the_monitor_overrides_them" {
-  command = plan
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["api"].monitoring_interval == "* * * * *"
-      && oneuptime_monitor.this["api"].disable_active_monitoring == false
-      && oneuptime_monitor.this["api"].minimum_probe_agreement == 1
-    )
-    error_message = "A monitor that sets nothing should take the monitor_defaults envelope."
-  }
-
-  assert {
-    condition     = oneuptime_monitor.this["tls"].monitoring_interval == "0 0 * * *"
-    error_message = "A monitor's own monitoring_interval should win over the default."
   }
 }
 
@@ -598,243 +794,8 @@ run "criteria_flags_override_what_the_preset_creates" {
   }
 }
 
-run "website_monitor_takes_monitor_thresholds_and_default_severities" {
-  command = plan
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["docs"].monitor_steps[0].monitor_destination_type == "URL"
-      && oneuptime_monitor.this["docs"].monitor_steps[0].request_type == null
-      && oneuptime_monitor.this["docs"].monitor_steps[0].request_headers == null
-    )
-    error_message = "A Website step should be a URL destination with no request verb and, with no headers anywhere, no request_headers."
-  }
-
-  assert {
-    condition     = oneuptime_monitor.this["docs"].monitor_steps[0].criteria[1].filters[1].value == "2000"
-    error_message = "The monitor's thresholds.response_time_ms should win over the default."
-  }
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["docs"].monitor_steps[0].criteria[0].incidents[0].incident_severity_id == "incident-severity-critical"
-      && oneuptime_monitor.this["docs"].monitor_steps[0].criteria[1].alerts[0].alert_severity_id == "alert-severity-low"
-      && oneuptime_monitor.this["docs"].monitor_steps[0].criteria[0].incidents[0].title == "docs is offline"
-    )
-    error_message = "Without overrides the offline incident should be critical, the degraded alert low, and the slug the subject."
-  }
-
-  assert {
-    condition     = length(oneuptime_monitor.this["docs"].monitor_steps[0].criteria[0].filters) == 3
-    error_message = "Without body_contains there should be no Response Body filter."
-  }
-}
-
-run "ping_monitor_criteria" {
-  command = plan
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["edge"].monitor_steps[0].monitor_destination == "10.0.0.1"
-      && oneuptime_monitor.this["edge"].monitor_steps[0].monitor_destination_type == "IP"
-      && oneuptime_monitor.this["edge"].monitor_steps[0].request_type == null
-      && oneuptime_monitor.this["edge"].monitor_steps[0].request_headers == null
-    )
-    error_message = "A Ping step should probe its target, take target_type over the Hostname default, and send no HTTP fields."
-  }
-
-  assert {
-    condition = [for f in oneuptime_monitor.this["edge"].monitor_steps[0].criteria[0].filters : [f.check_on, f.filter_type]] == [
-      ["Is Online", "False"],
-      ["Is Request Timeout", "True"],
-    ]
-    error_message = "Ping offline should fail on offline or timeout."
-  }
-
-  assert {
-    condition = [for f in oneuptime_monitor.this["edge"].monitor_steps[0].criteria[1].filters : [f.check_on, f.filter_type, f.value]] == [
-      ["Packet Loss (in %)", "Greater Than", "5"],
-      ["Jitter (in ms)", "Greater Than", "50"],
-      ["Response Time (in ms)", "Greater Than", "5000"],
-    ]
-    error_message = "Ping degraded should use the monitor's packet loss and the default jitter and response time."
-  }
-
-  assert {
-    condition     = [for f in oneuptime_monitor.this["edge"].monitor_steps[0].criteria[2].filters : [f.check_on, f.filter_type]] == [["Is Online", "True"]]
-    error_message = "Ping operational should require the target online."
-  }
-}
-
-run "port_monitor_with_narrowed_presets" {
-  command = plan
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["postgres"].monitor_steps[0].monitor_destination == "db.example.com"
-      && oneuptime_monitor.this["postgres"].monitor_steps[0].monitor_destination_type == "Hostname"
-      && oneuptime_monitor.this["postgres"].monitor_steps[0].port == 5432
-    )
-    error_message = "A Port step should probe its hostname on its port."
-  }
-
-  assert {
-    condition     = [for c in oneuptime_monitor.this["postgres"].monitor_steps[0].criteria : c.name] == ["Offline", "Operational"]
-    error_message = "criteria_presets should narrow the set, and order should follow the preset, not the listing."
-  }
-
-  assert {
-    condition = [for f in oneuptime_monitor.this["postgres"].monitor_steps[0].criteria[0].filters : [f.check_on, f.filter_type]] == [
-      ["Is Online", "False"],
-      ["Is Request Timeout", "True"],
-    ]
-    error_message = "Port offline should fail on offline or timeout."
-  }
-}
-
-run "ssl_certificate_monitor_criteria" {
-  command = plan
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["tls"].monitor_steps[0].monitor_destination == "https://www.example.com"
-      && oneuptime_monitor.this["tls"].monitor_steps[0].monitor_destination_type == "URL"
-    )
-    error_message = "An SSL Certificate step should probe its URL."
-  }
-
-  assert {
-    condition = [for f in oneuptime_monitor.this["tls"].monitor_steps[0].criteria[0].filters : f.check_on] == [
-      "Is Expired Certificate",
-      "Is Not A Valid Certificate",
-      "Is Self Signed Certificate",
-    ]
-    error_message = "SSL offline should fail on an expired, invalid or self-signed certificate."
-  }
-
-  assert {
-    condition = [for f in oneuptime_monitor.this["tls"].monitor_steps[0].criteria[1].filters : [f.check_on, f.filter_type, f.value]] == [
-      ["Expires In Days", "Less Than", "30"],
-    ]
-    error_message = "SSL degraded should use the monitor's certificate_expiry_days."
-  }
-
-  assert {
-    condition     = [for f in oneuptime_monitor.this["tls"].monitor_steps[0].criteria[2].filters : f.check_on] == ["Is Valid Certificate"]
-    error_message = "SSL operational should require a valid certificate."
-  }
-}
-
-run "server_monitor_criteria" {
-  command = plan
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["runner"].monitor_steps[0].monitor_destination == null
-      && oneuptime_monitor.this["runner"].monitor_steps[0].monitor_destination_type == null
-      && oneuptime_monitor.this["runner"].monitor_steps[0].retry_count == 3
-    )
-    error_message = "A Server step should have no destination but still take the step defaults."
-  }
-
-  assert {
-    condition = [for f in oneuptime_monitor.this["runner"].monitor_steps[0].criteria[1].filters : [f.check_on, f.value, coalesce(f.disk_path, "-")]] == [
-      ["CPU Usage (in %)", "90", "-"],
-      ["Memory Usage (in %)", "90", "-"],
-      ["Swap Usage (in %)", "50", "-"],
-      ["Disk Usage (in %)", "80", "/var"],
-    ]
-    error_message = "Server degraded should use the default CPU/memory/swap thresholds and the monitor's disk threshold and path."
-  }
-}
-
-run "incoming_request_heartbeat_criteria" {
-  command = plan
-
-  assert {
-    condition     = [for c in oneuptime_monitor.this["backup"].monitor_steps[0].criteria : c.name] == ["Offline", "Operational"]
-    error_message = "A heartbeat monitor has no degraded preset."
-  }
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].filters[0].filter_type == "Not Recieved In Minutes"
-      && oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].filters[0].value == "1500"
-      && oneuptime_monitor.this["backup"].monitor_steps[0].criteria[1].filters[0].filter_type == "Recieved In Minutes"
-      && oneuptime_monitor.this["backup"].monitor_steps[0].criteria[1].filters[0].value == "1500"
-    )
-    error_message = "Both heartbeat criteria should read the monitor-wide window, with the upstream spelling."
-  }
-
-  assert {
-    condition     = oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].incidents[0].incident_severity_id == "incident-severity-minor"
-    error_message = "A criterion's incident_severity should resolve to that severity's id."
-  }
-
-  assert {
-    condition     = oneuptime_monitor.this["backup"].monitor_steps[0].criteria[0].incident_grouping == "{\"groupByJSONPath\":\"$.cluster\"}"
-    error_message = "criteria.<preset>.overrides should be merged over the finished criterion."
-  }
-}
-
 // A null monitor_steps is unknown in a mock plan (the attribute is computed),
 // so this checks the steps the conditional in main.tf reads.
-run "manual_monitor_has_no_steps" {
-  command = plan
-
-  assert {
-    condition     = local.monitor_steps["maintenance"] == []
-    error_message = "A Manual monitor should generate no steps."
-  }
-
-  assert {
-    condition     = length(local.monitor_criteria["maintenance"]) == 0
-    error_message = "A Manual monitor should generate no criteria."
-  }
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["maintenance"].name == "Datacenter migration"
-      && oneuptime_monitor.this["maintenance"].monitor_type == "Manual"
-      && oneuptime_monitor.this["maintenance"].description == "Tracked by hand during the migration window"
-    )
-    error_message = "A Manual monitor should still be created with its name, type and description."
-  }
-}
-
-run "explicit_monitor_steps_replace_generation" {
-  command = plan
-
-  assert {
-    condition = [for step in oneuptime_monitor.this["multi-region"].monitor_steps : step.monitor_destination] == [
-      "https://eu.api.example.com/health",
-      "https://us.api.example.com/health",
-    ]
-    error_message = "Hand-written steps should be sent as written, ignoring `target`."
-  }
-
-  assert {
-    condition = (
-      oneuptime_monitor.this["multi-region"].monitor_steps[0].retry_count == 3
-      && oneuptime_monitor.this["multi-region"].monitor_steps[1].retry_count == 1
-    )
-    error_message = "Step defaults should sit underneath a hand-written step's own values."
-  }
-
-  assert {
-    condition     = [for c in oneuptime_monitor.this["multi-region"].monitor_steps[0].criteria : c.name] == ["Offline", "Degraded", "Operational"]
-    error_message = "A hand-written step without criteria should pick up the generated ones."
-  }
-
-  assert {
-    condition = (
-      [for c in oneuptime_monitor.this["multi-region"].monitor_steps[1].criteria : c.name] == ["Down"]
-      && oneuptime_monitor.this["multi-region"].monitor_steps[1].criteria[0].filter_condition == "All"
-      && oneuptime_monitor.this["multi-region"].monitor_steps[1].criteria[0].is_enabled == true
-    )
-    error_message = "A hand-written step's criteria should be kept, with the criteria defaults underneath."
-  }
-}
 
 run "stack_defaults_sit_under_monitor_and_criterion_values" {
   command = plan

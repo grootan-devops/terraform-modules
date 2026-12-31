@@ -7,7 +7,7 @@ confirm each against `terraform providers schema -json` before relying on it.
 ## Naming bounds
 
 Truncate to `limit - (hash + 1)` characters and append a hyphen and a stable hash of the full
-name ([length limits](naming-and-tagging.md#length-limits-and-deterministic-truncation)), against the provider's bounds:
+name ([length limits](module-standard/12-naming-and-tagging.md#length-limits-and-deterministic-truncation)), against the provider's bounds:
 
 | Provider | Resource | Limit | Valid characters | Mitigation |
 | --- | --- | :---: | --- | --- |
@@ -17,7 +17,7 @@ name ([length limits](naming-and-tagging.md#length-limits-and-deterministic-trun
 
 ## Capability statuses
 
-Classify each control from the schema with the procedure in [Security baselines](security-baselines.md#capability-aware-controls).
+Classify each control from the schema using the capability statuses above.
 
 ### Azure (`azurerm`)
 

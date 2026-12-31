@@ -15,13 +15,13 @@ resource "oneuptime_status_page" "this" {
   name        = coalesce(var.status_page_configs[each.key].name, each.key)
   description = var.status_page_configs[each.key].description
 
-  // A page with no label_names of its own carries the project label, which is
-  // what the status page owner and label rules below match on.
+  # A page with no label_names of its own carries the project label, which is
+  # what the status page owner and label rules below match on.
   labels = toset([
     for label_name in local.status_page_label_names[each.key] : var.label_ids[label_name]
   ])
 
-  // Copy and SEO - passed straight through, omitted when not set.
+  # Copy and SEO - passed straight through, omitted when not set.
   page_title                = var.status_page_configs[each.key].page_title
   page_description          = var.status_page_configs[each.key].page_description
   overview_page_description = var.status_page_configs[each.key].overview_page_description
@@ -30,7 +30,7 @@ resource "oneuptime_status_page" "this" {
   enabled_languages         = var.status_page_configs[each.key].enabled_languages
   custom_fields             = var.status_page_configs[each.key].custom_fields
 
-  // Access
+  # Access
   is_public_status_page               = each.value.is_public_status_page
   enable_search_engine_indexing       = each.value.enable_search_engine_indexing
   hide_powered_by_one_uptime_branding = each.value.hide_powered_by_one_uptime_branding
@@ -40,7 +40,7 @@ resource "oneuptime_status_page" "this" {
   require_sso_for_login               = each.value.require_sso_for_login
   ip_whitelist                        = var.status_page_configs[each.key].ip_whitelist
 
-  // What the page shows
+  # What the page shows
   show_incidents_on_status_page                    = each.value.show_incidents_on_status_page
   show_incident_labels_on_status_page              = each.value.show_incident_labels_on_status_page
   show_incident_history_in_days                    = each.value.show_incident_history_in_days
@@ -56,7 +56,7 @@ resource "oneuptime_status_page" "this" {
   show_overall_uptime_percent_on_status_page       = each.value.show_overall_uptime_percent_on_status_page
   overall_uptime_percent_precision                 = each.value.overall_uptime_percent_precision
 
-  // Subscribers
+  # Subscribers
   show_subscriber_page_on_status_page                     = each.value.show_subscriber_page_on_status_page
   enable_email_subscribers                                = each.value.enable_email_subscribers
   enable_sms_subscribers                                  = each.value.enable_sms_subscribers
@@ -69,7 +69,7 @@ resource "oneuptime_status_page" "this" {
   subscriber_email_notification_footer_text               = var.status_page_configs[each.key].subscriber_email_notification_footer_text
   enable_custom_subscriber_email_notification_footer_text = var.status_page_configs[each.key].enable_custom_subscriber_email_notification_footer_text
 
-  // Embedded badge and scheduled reports
+  # Embedded badge and scheduled reports
   enable_embedded_overall_status = var.status_page_configs[each.key].enable_embedded_overall_status
   embedded_overall_status_token  = var.status_page_configs[each.key].embedded_overall_status_token
   is_report_enabled              = each.value.is_report_enabled
@@ -79,7 +79,7 @@ resource "oneuptime_status_page" "this" {
   report_start_date_time         = var.status_page_configs[each.key].report_start_date_time
   report_timezone                = var.status_page_configs[each.key].report_timezone
 
-  // Branding
+  # Branding
   logo_file_id         = var.status_page_configs[each.key].logo_file_id
   logo_alt_text        = var.status_page_configs[each.key].logo_alt_text
   favicon_file_id      = var.status_page_configs[each.key].favicon_file_id
@@ -91,7 +91,7 @@ resource "oneuptime_status_page" "this" {
   header_html          = var.status_page_configs[each.key].header_html
   footer_html          = var.status_page_configs[each.key].footer_html
 
-  // Delivery
+  # Delivery
   smtp_config_id     = var.status_page_configs[each.key].smtp_config_id
   call_sms_config_id = var.status_page_configs[each.key].call_sms_config_id
 
@@ -119,8 +119,8 @@ resource "oneuptime_status_page_resource" "this" {
   status_page_id       = oneuptime_status_page.this[each.value.status_page_key].id
   status_page_group_id = each.value.group_key == null ? null : oneuptime_status_page_group.this["${each.value.status_page_key}.${each.value.group_key}"].id
 
-  // monitor_key and monitor_group_key resolve against what this module already
-  // creates; the *_id forms are the escape hatch for anything outside it.
+  # monitor_key and monitor_group_key resolve against what this module already
+  # creates; the *_id forms are the escape hatch for anything outside it.
   monitor_id       = each.value.monitor_key == null ? each.value.monitor_id : var.monitor_ids[each.value.monitor_key]
   monitor_group_id = each.value.monitor_group_key == null ? each.value.monitor_group_id : var.monitor_group_ids[each.value.monitor_group_key]
 
@@ -226,7 +226,7 @@ resource "oneuptime_status_page_announcement" "this" {
     for page_key in each.value.status_page_keys : oneuptime_status_page.this[page_key].id
   ])
 
-  // An announcement that names no monitors is about the whole page.
+  # An announcement that names no monitors is about the whole page.
   monitors = length(each.value.monitor_keys) == 0 ? null : toset([
     for monitor_key in each.value.monitor_keys : var.monitor_ids[monitor_key]
   ])
@@ -236,26 +236,26 @@ resource "oneuptime_status_page_announcement" "this" {
   should_status_page_subscribers_be_notified = each.value.should_status_page_subscribers_be_notified
 }
 
-// Ownership. Teams come from rbac_team_mapping, so a page is owned the same way
-// monitors, alerts and incidents are.
+# Ownership. Teams come from rbac_team_mapping, so a page is owned the same way
+# monitors, alerts and incidents are.
 resource "oneuptime_status_page_team_owner" "this" {
   for_each       = local.status_page_owner_teams
   status_page_id = oneuptime_status_page.this[each.value.status_page_key].id
   team_id        = var.team_ids[each.value.group]
 }
 
-// User ownership takes raw user ids: looking users up by name needs an API key
-// wider than project scope, the same reason team membership is commented out in
-// teams.tf.
+# User ownership takes raw user ids: looking users up by name needs an API key
+# wider than project scope, the same reason team membership is commented out in
+# teams.tf.
 resource "oneuptime_status_page_user_owner" "this" {
   for_each       = local.status_page_owner_users
   status_page_id = oneuptime_status_page.this[each.value.status_page_key].id
   user_id        = each.value.user_id
 }
 
-// Label-driven ownership, mirroring the alert/incident/monitor owner rules: any
-// status page carrying a component's label is owned by the groups that own that
-// component. Only created once there is at least one status page to match.
+# Label-driven ownership, mirroring the alert/incident/monitor owner rules: any
+# status page carrying a component's label is owned by the groups that own that
+# component. Only created once there is at least one status page to match.
 resource "oneuptime_status_page_owner_rule" "this" {
   for_each = length(var.status_page_configs) == 0 ? {} : var.component_definitions
 
@@ -278,7 +278,7 @@ resource "oneuptime_status_page_label_rule" "this" {
   description        = "status page label rule for component ${each.key}"
   status_page_labels = toset([var.label_ids[each.key]])
 
-  // The component label matches; the rule adds the labels of the owning groups.
+  # The component label matches; the rule adds the labels of the owning groups.
   labels_to_add = toset([
     for group in each.value.groups : var.label_ids[group]
   ])

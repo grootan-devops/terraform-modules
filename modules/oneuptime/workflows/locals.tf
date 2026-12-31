@@ -1,10 +1,10 @@
 locals {
-  // A new variable needs some content; the real value is set in the console
-  // (or supplied through workflow_variable_contents).
+  # A new variable needs some content; the real value is set in the console
+  # (or supplied through workflow_variable_contents).
   placeholder_content = "PLACEHOLDER - set the real value in the OneUptime console"
 
-  // Ids a node argument can name instead of hard-coding them, so the same
-  // workflow works in every project.
+  # Ids a node argument can name instead of hard-coding them, so the same
+  # workflow works in every project.
   argument_tokens = {
     "@@project_id@@"                 = var.project_id
     "@@monitor_status.operational@@" = var.monitor_status_ids["operational"]
@@ -12,11 +12,11 @@ locals {
     "@@monitor_status.offline@@"     = var.monitor_status_ids["offline"]
   }
 
-  // Nodes are laid out one per row. Positions are a convenience for the canvas;
-  // the workflow runs the same wherever a node sits.
+  # Nodes are laid out one per row. Positions are a convenience for the canvas;
+  # the workflow runs the same wherever a node sits.
   node_row_height = 250
 
-  // "<workflow>.<node>" -> the node as the canvas stores it.
+  # "<workflow>.<node>" -> the node as the canvas stores it.
   workflow_nodes = merge([
     for key, wf in var.workflow_configs : {
       for index, node in wf.nodes : "${key}.${node.key}" => {
@@ -56,8 +56,8 @@ locals {
     }
   ]...)
 
-  // "<workflow>.<source>.<handle>" -> one edge. A node with no `next` hands
-  // over to the node listed after it, on success.
+  # "<workflow>.<source>.<handle>" -> one edge. A node with no `next` hands
+  # over to the node listed after it, on success.
   workflow_edges = merge([
     for key, wf in var.workflow_configs : merge([
       for index, node in wf.nodes : {
@@ -83,7 +83,7 @@ locals {
       name        = wf.name
       description = wf.description
       is_enabled  = wf.is_enabled
-      // Re-encoded so formatting in a raw graph never shows up as a change.
+      # Re-encoded so formatting in a raw graph never shows up as a change.
       graph = wf.graph != null ? jsonencode(jsondecode(wf.graph)) : jsonencode({
         nodes = [for node in local.workflow_nodes : node.node if node.workflow_key == key]
         edges = [
@@ -95,7 +95,7 @@ locals {
     }
   }
 
-  // Flattened to "<workflow>.<variable>".
+  # Flattened to "<workflow>.<variable>".
   workflow_variables = merge([
     for key, wf in var.workflow_configs : {
       for name, variable in wf.variables : "${key}.${name}" => {

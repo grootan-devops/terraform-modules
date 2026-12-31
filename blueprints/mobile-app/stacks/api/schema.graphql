@@ -1,0 +1,47 @@
+# An example: put your own types here. A new field of Query or Mutation also goes into fields in main.tf.
+
+type Order {
+  id: ID!
+  status: OrderStatus!
+  items: [OrderItem!]!
+  createdAt: AWSDateTime!
+}
+
+type OrderItem {
+  product: ID!
+  quantity: Int!
+}
+
+input OrderItemInput {
+  product: ID!
+  quantity: Int!
+}
+
+enum OrderStatus {
+  PLACED
+  SENT
+  CANCELLED
+}
+
+type OrderPage {
+  orders: [Order!]!
+  nextToken: String
+}
+
+type Query {
+  # Everybody who signed in. The code returns only the orders of this user.
+  myOrders(nextToken: String): OrderPage!
+
+  # AppSync itself refuses everybody who is not in the group staff.
+  allOrders(status: OrderStatus, nextToken: String): OrderPage! @aws_cognito_user_pools(cognito_groups: ["staff"])
+}
+
+type Mutation {
+  placeOrder(items: [OrderItemInput!]!): Order!
+  setOrderStatus(id: ID!, status: OrderStatus!): Order! @aws_cognito_user_pools(cognito_groups: ["staff"])
+}
+
+schema {
+  query: Query
+  mutation: Mutation
+}

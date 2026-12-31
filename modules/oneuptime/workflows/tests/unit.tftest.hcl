@@ -129,7 +129,7 @@ variables {
   }
 }
 
-run "one_workflow_per_config_with_its_attributes" {
+run "all_settings_in_one_plan" {
   command = plan
 
   assert {
@@ -146,10 +146,6 @@ run "one_workflow_per_config_with_its_attributes" {
     )
     error_message = "name, description and is_enabled should pass straight through."
   }
-}
-
-run "nodes_are_rendered_onto_the_canvas" {
-  command = plan
 
   assert {
     condition     = length(jsondecode(oneuptime_workflow.this["alert-created"].graph).nodes) == 2
@@ -197,10 +193,6 @@ run "nodes_are_rendered_onto_the_canvas" {
     ]))) == 7
     error_message = "Node ids should be unique across workflows."
   }
-}
-
-run "a_node_without_next_hands_over_on_success" {
-  command = plan
 
   assert {
     condition = jsondecode(oneuptime_workflow.this["alert-created"].graph).edges == [
@@ -215,10 +207,6 @@ run "a_node_without_next_hands_over_on_success" {
     ]
     error_message = "A linear workflow should get one success edge from each node to the next, and none from the last."
   }
-}
-
-run "next_replaces_the_default_hand_over" {
-  command = plan
 
   assert {
     condition = [
@@ -238,10 +226,6 @@ run "next_replaces_the_default_hand_over" {
     )
     error_message = "Edge ids should be stable uuidv5s of source, handle and target, entering on the `in` handle."
   }
-}
-
-run "project_and_monitor_status_tokens_are_substituted" {
-  command = plan
 
   assert {
     condition     = { for node in jsondecode(oneuptime_workflow.this["alert-created"].graph).nodes : node.data.id => node.data.arguments }["teams-1"].text == "ALERT: {{local.components.alert-on-create-1.returnValues.model.title}} https://oneuptime.example.com/dashboard/project-1234/alerts"
@@ -257,19 +241,11 @@ run "project_and_monitor_status_tokens_are_substituted" {
     condition     = { for node in jsondecode(oneuptime_workflow.this["monitor-status"].graph).nodes : node.data.id => node.data.arguments }["notify"].code == "var s={'status-operational':'up','status-degraded':'slow','status-offline':'down'};"
     error_message = "Every monitor status token in one argument should be replaced."
   }
-}
-
-run "a_raw_graph_is_passed_through_re_encoded" {
-  command = plan
 
   assert {
     condition     = oneuptime_workflow.this["imported"].graph == "{\"edges\":[],\"nodes\":[{\"id\":\"a\"}]}"
     error_message = "A raw graph should be sent as its canonical JSON, so formatting never shows as a change."
   }
-}
-
-run "variables_take_their_content_or_a_placeholder" {
-  command = plan
 
   assert {
     condition     = toset(keys(oneuptime_workflow_variable.this)) == toset(["alert-created.teamsWebhookUrl", "alert-created.channelName"])

@@ -1,0 +1,16 @@
+import { util } from '@aws-appsync/utils';
+import { converse } from '@aws-appsync/utils/ai';
+
+export function request(ctx) {
+  return converse({
+    modelId: '${model_id}',
+    messages: [{ role: 'user', content: [{ text: 'Explain the status of order ' + ctx.args.id }] }],
+  });
+}
+
+export function response(ctx) {
+  if (ctx.error) {
+    util.error(ctx.error.message, ctx.error.type);
+  }
+  return ctx.result.output.message.content[0].text;
+}

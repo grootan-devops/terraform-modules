@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   init:
-    uses: grootan-devops/github-ci-library/.github/workflows/init.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/init.yml@2.1.0
     permissions:
       contents: read
       actions: read
@@ -25,33 +25,102 @@ jobs:
       ignore-chart: "true"
 
   lint:
-    uses: grootan-devops/github-ci-library/.github/workflows/lint.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/lint.yml@2.1.0
     permissions:
       contents: read
     secrets: inherit
     with:
-      lint-md-files: "**/*.md"
+      lint-md-files: "**/*.md !LICENSE.md !.claude/skills/terraform-*/** !.claude/skills/terrashark/**"
 
   check:
     needs: init
-    uses: grootan-devops/github-ci-library/.github/workflows/check.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/check.yml@2.1.0
     permissions:
       contents: read
     secrets: inherit
     with:
       tag: ${{ needs.init.outputs.tag }}
   secret-scan:
-    uses: grootan-devops/github-ci-library/.github/workflows/secret-scanning.yml@1.9.1
+    uses: grootan-devops/github-ci-library/.github/workflows/secret-scanning.yml@2.1.0
     permissions:
       contents: read
     secrets: inherit
     with:
       full-history: false
 
-  verify:
-    name: Repository Verification
+  verify-modules:
+    name: Modules ${{ matrix.part }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 60
+    permissions:
+      contents: read
+    container:
+      image: grootantech/toolkit:2.6.0
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # to see what differs from the target branch
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Verify Terraform Modules
+        # tflint downloads its rules from GitHub, which allows few requests without a token.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Only what differs, and what uses it. A change in tests/ checks everything.
+          CHANGED: origin/${{ github.base_ref }}
+        run: make validate PART=${{ matrix.part }}
+
+  verify-blueprints:
+    name: Blueprints
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    container:
+      image: grootantech/toolkit:2.6.0
+    env:
+      TERRAGRUNT_VERSION: 1.2.4
+      TERRAGRUNT_SHA256: 333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # to see what differs from the target branch
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The toolkit image has no terragrunt yet.
+      - name: Install Terragrunt
+        run: |
+          curl -fsSL "https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64" -o /tmp/terragrunt
+          echo "${TERRAGRUNT_SHA256}  /tmp/terragrunt" | sha256sum -c -
+          install -m 0755 /tmp/terragrunt /usr/local/bin/terragrunt
+
+      - name: Verify Blueprints
+        # tflint downloads its rules from GitHub, which allows few requests without a token.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Only what differs, and what uses it. A change in tests/ checks everything.
+          CHANGED: origin/${{ github.base_ref }}
+        run: make blueprints
+
+  verify:
+    name: Repository Verification
+    needs: [verify-modules, verify-blueprints]
+    # A skipped job counts as passed for branch protection, so this one always runs and fails itself.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 10
     permissions:
       contents: read
     container:
@@ -62,5 +131,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify Terraform Modules
-        run: make verify
+      - name: Every part passed
+        if: ${{ needs.verify-modules.result != 'success' || needs.verify-blueprints.result != 'success' }}
+        run: exit 1
+
+      - name: Verify Contracts
+        run: make contracts

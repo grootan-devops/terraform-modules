@@ -1,12 +1,12 @@
-// Inputs consumed by ./monitors. See ./monitors/README.md
-// for the monitor_configs schema and one worked example per monitor type.
+# Inputs consumed by ./monitors. See ./monitors/README.md
+# for the monitor_configs schema and one worked example per monitor type.
 
 variable "monitors_component_mapping" {
   type        = map(list(string))
   description = "component -> monitor keys. The keys must exist in monitor_configs; this is what attaches the component, group and project labels to each monitor"
 
-  // Without this, a slug listed here but missing from monitor_configs fails
-  // deep inside the monitors submodule with a bare "Invalid index".
+  # Without this, a slug listed here but missing from monitor_configs fails
+  # deep inside the monitors submodule with a bare "Invalid index".
   validation {
     condition = length(setsubtract(
       toset(flatten(values(var.monitors_component_mapping))),
@@ -28,9 +28,9 @@ variable "monitor_configs" {
   description = "One entry per monitor, keyed by the slug used in monitors_component_mapping"
   default     = {}
 
-  // The module derives the whole step and every criterion from monitor_type,
-  // so a wrong type produces a monitor with no steps rather than an obvious
-  // error. Catch it here instead.
+  # The module derives the whole step and every criterion from monitor_type,
+  # so a wrong type produces a monitor with no steps rather than an obvious
+  # error. Catch it here instead.
   validation {
     condition = alltrue([
       for key, config in var.monitor_configs : contains([
@@ -58,8 +58,8 @@ variable "monitor_configs" {
     )
   }
 
-  // Only the types with a preset catalogue can be written in the short form.
-  // Anything else has to spell its monitor_steps out.
+  # Only the types with a preset catalogue can be written in the short form.
+  # Anything else has to spell its monitor_steps out.
   validation {
     condition = alltrue([
       for key, config in var.monitor_configs :
@@ -83,8 +83,8 @@ variable "monitor_configs" {
     )
   }
 
-  // A probe monitor with no destination is accepted by the API and then never
-  // checks anything.
+  # A probe monitor with no destination is accepted by the API and then never
+  # checks anything.
   validation {
     condition = alltrue([
       for key, config in var.monitor_configs :
@@ -119,8 +119,8 @@ variable "monitor_configs" {
     )
   }
 
-  // criteria carries values for a preset; a typo would otherwise be ignored in
-  // silence, leaving the monitor on the shipped thresholds.
+  # criteria carries values for a preset; a typo would otherwise be ignored in
+  # silence, leaving the monitor on the shipped thresholds.
   validation {
     condition = alltrue(flatten([
       for key, config in var.monitor_configs : [
@@ -149,59 +149,59 @@ variable "monitor_defaults" {
   description = "Baseline configuration applied to every monitor, overridable per project and per monitor"
 
   type = object({
-    // Envelope - applies to every monitor type.
+    # Envelope - applies to every monitor type.
     monitoring_interval       = optional(string, "* * * * *")
     disable_active_monitoring = optional(bool, false)
     minimum_probe_agreement   = optional(number, 1)
 
-    // monitor_steps[*] - applies to every step of every monitor.
+    # monitor_steps[*] - applies to every step of every monitor.
     monitor_step = optional(object({
       request_timeout_in_ms          = optional(number, 5000)
       retry_count                    = optional(number, 3)
       do_not_follow_redirects        = optional(bool, false)
       allow_self_signed_certificates = optional(bool, false)
 
-      // Deep-merged with the step's own request_headers, so a monitor can add
-      // a header without dropping the project-wide ones. Empty by default so
-      // non-HTTP monitor types are left untouched.
+      # Deep-merged with the step's own request_headers, so a monitor can add
+      # a header without dropping the project-wide ones. Empty by default so
+      # non-HTTP monitor types are left untouched.
       request_headers = optional(map(string), {})
     }), {})
 
-    // monitor_steps[*].criteria[*] - applies to every criterion of every step.
+    # monitor_steps[*].criteria[*] - applies to every criterion of every step.
     criteria = optional(object({
       filter_condition = optional(string, "All")
       is_enabled       = optional(bool, true)
     }), {})
 
-    // Values the generated criteria compare against. A monitor overrides any
-    // of them for one criterion (criteria.<preset>.<key>); setting one here
-    // moves it for the whole project. See monitors/README.md.
+    # Values the generated criteria compare against. A monitor overrides any
+    # of them for one criterion (criteria.<preset>.<key>); setting one here
+    # moves it for the whole project. See monitors/README.md.
     thresholds = optional(object({
-      // API / Website
+      # API / Website
       expected_status_code              = optional(number, 200)
       response_time_ms                  = optional(number, 5000)
       evaluate_over_time_minutes        = optional(number, 15)
       evaluate_over_time_type           = optional(string, "Average")
       evaluate_over_time_no_data_policy = optional(string, "Ignore")
 
-      // Ping / IP
+      # Ping / IP
       packet_loss_percent = optional(number, 10)
       jitter_ms           = optional(number, 50)
 
-      // Certificates, domains, DNSSEC signatures
+      # Certificates, domains, DNSSEC signatures
       certificate_expiry_days = optional(number, 21)
       domain_expiry_days      = optional(number, 30)
       dnssec_expiry_days      = optional(number, 7)
 
-      // Heartbeats: Incoming Request / Incoming Email
+      # Heartbeats: Incoming Request / Incoming Email
       heartbeat_timeout_minutes = optional(number, 60)
 
-      // Scripted checks and queries
+      # Scripted checks and queries
       execution_time_ms    = optional(number, 10000)
       query_time_ms        = optional(number, 5000)
       dns_response_time_ms = optional(number, 500)
 
-      // Server
+      # Server
       cpu_percent    = optional(number, 90)
       memory_percent = optional(number, 90)
       disk_percent   = optional(number, 85)
@@ -209,8 +209,8 @@ variable "monitor_defaults" {
       disk_path      = optional(string, "/")
     }), {})
 
-    // Severity of the incident the offline preset opens and of the alert the
-    // degraded preset raises, by name. Overridable per criterion.
+    # Severity of the incident the offline preset opens and of the alert the
+    # degraded preset raises, by name. Overridable per criterion.
     severities = optional(object({
       incident = optional(string, "critical")
       alert    = optional(string, "low")

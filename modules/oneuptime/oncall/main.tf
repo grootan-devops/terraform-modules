@@ -14,7 +14,7 @@ resource "oneuptime_on_call_policy" "this" {
   name        = "${each.key}-oncall-policy"
   description = "oncall policy for component ${each.key}"
 
-  // The component label plus the label of every group that owns it.
+  # The component label plus the label of every group that owns it.
   labels = toset([
     for label_name in each.value.label_names : var.label_ids[label_name]
   ])
@@ -32,7 +32,7 @@ resource "oneuptime_on_call_policy_owner_rule" "this" {
     for label_name in each.value.label_names : var.label_ids[label_name]
   ])
 
-  // Owner teams resolve through team ids, not label ids.
+  # Owner teams resolve through team ids, not label ids.
   owner_teams = toset([
     for group in each.value.groups : var.team_ids[group]
   ])
@@ -64,16 +64,16 @@ resource "oneuptime_team_on_call_duty_escalation_rule" "this" {
   team_id                                = var.team_ids[each.value.group]
 }
 
-// Without a schedule the escalation rule still pages the owning teams above.
+# Without a schedule the escalation rule still pages the owning teams above.
 resource "oneuptime_on_call_policy_schedule" "this" {
   for_each    = local.schedule_components
   name        = "${each.key}-oncall-schedule"
   description = "On-call schedule for ${each.key}"
 }
 
-// Binds the schedule to the escalation rule, so the rule pages whoever the
-// schedule has on call. The schedule id is optional in the provider schema but
-// the API rejects the create without it.
+# Binds the schedule to the escalation rule, so the rule pages whoever the
+# schedule has on call. The schedule id is optional in the provider schema but
+# the API rejects the create without it.
 resource "oneuptime_schedules_on_call_duty_escalation_rule" "this" {
   for_each                               = local.schedule_components
   on_call_duty_policy_id                 = oneuptime_on_call_policy.this[each.key].id

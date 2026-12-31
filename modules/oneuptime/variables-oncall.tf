@@ -1,4 +1,4 @@
-// Inputs consumed by ./oncall.
+# Inputs consumed by ./oncall.
 
 variable "on_call_policy_config" {
   description = "How often a component's on-call policy runs again while nobody acknowledges: on by default, up to 10 times."
@@ -44,14 +44,15 @@ variable "on_call_routing" {
 }
 
 
-// Shape of the single schedule layer created per component. OneUptime requires
-// a layer before a schedule can put anyone on call, and it wants a rotation and
-// a restriction window on every one of them.
+# Shape of the single schedule layer created per component. OneUptime requires
+# a layer before a schedule can put anyone on call, and it wants a rotation and
+# a restriction window on every one of them.
 variable "on_call_schedule_layer_config" {
+  description = "The layer of each component that has a schedule. By default a weekly rotation that covers the whole clock."
   type = object({
-    // ISO 8601 instants. OneUptime types both of these as date-times, so a bare
-    // number is rejected. Kept as fixed literals rather than timestamp() so a
-    // plan does not diff on every run.
+    # ISO 8601 instants. OneUptime types both of these as date-times, so a bare
+    # number is rejected. Kept as fixed literals rather than timestamp() so a
+    # plan does not diff on every run.
     starts_at     = optional(string, "2026-01-01T00:00:00.000Z")
     hand_off_time = optional(string, "2026-01-01T09:00:00.000Z")
     order         = optional(number, 1)
@@ -61,8 +62,8 @@ variable "on_call_schedule_layer_config" {
       interval_count = optional(number, 1)
     }), {})
 
-    // "None" means the layer covers the clock. Business-hours cover is opt-in,
-    // because a restricted layer leaves the rest of the day uncovered.
+    # "None" means the layer covers the clock. Business-hours cover is opt-in,
+    # because a restricted layer leaves the rest of the day uncovered.
     restriction = optional(object({
       type = optional(string, "None")
 

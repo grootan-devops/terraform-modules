@@ -11,12 +11,12 @@ Reference modules using semantic version tags in Git (recommended for remote rep
 ```hcl
 # Remote Git reference (Semantic Tagging)
 module "s3" {
-  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3?ref=<version>"
+  source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/storage/s3/standard?ref=<version>"
 
   application = "core"
   environment = "prod"
   name        = "assets"
-  kms_key_arn = module.kms.key_arn
+  kms_key_arn = module.kms.arn
 }
 
 ```
@@ -35,19 +35,16 @@ module "s3" {
 
 ## Composition
 
-- A new project uses the [Terragrunt layout](terragrunt.md): a shared `root.hcl`, one `resources/`
-  composition root, and one `<environment>/terragrunt.hcl` per environment that includes
-  `root.hcl`, sources `resources/` and supplies the inputs. A project already on native
+- A new project starts from a blueprint in [`blueprints/`](../blueprints/README.md) and uses the [Terragrunt layout](terragrunt.md): one
+  `stacks/` folder for each layer, `layers/` with the wiring, and one `env.hcl` for each environment. A project already on native
   Terraform keeps its layout unless a migration is asked for.
-- Keep one composition stack and one state per environment. If independently operated
-  components would make one state too broad, raise that trade-off; never split an existing
-  state silently.
-- `resources/` holds the module calls, the provider requirements and a single provider
-  configuration, variables, outputs, locals and supporting data sources. Connect modules
-  through their documented outputs; keep non-secret environment values in the environment's
-  `terragrunt.hcl`.
-- New work adds module calls, not `resource` blocks. Existing direct resources (such as the
-  IAM and DNS files in the [Terragrunt layout](terragrunt.md)) stay as they are, and a capability no module provides is reported as
+- Each layer of each environment has its own state. Never split or join an existing state silently: raise the trade-off first.
+- A stack holds module calls, variables, outputs, locals and supporting data sources. Connect modules through their documented
+  outputs ("Connects to" in each README, or `modules/aws/catalog.json`). Values that differ between environments live in `env.hcl`.
+- More zones, copies, standbys and bigger sizes only when somebody asks for them: [fixed prices](change-a-project.md#fixed-prices).
+- Take the values for an environment from "Values by environment" in the README of the module. Security is not among them: it is the
+  same everywhere.
+- New work adds module calls, not `resource` blocks. Existing direct resources stay as they are, and a capability no module provides is reported as
   a module gap.
 
 ## State, providers and secrets
@@ -67,6 +64,9 @@ module "s3" {
   `.terraform.lock.hcl` of every root so provider selections are reproducible.
 
 ## Validation
+
+A project made with `blueprints/new.py`: `python3 tests/verify_blueprints.py --project <folder>` in a checkout of this repository applies every
+layer of every environment with mock answers. It never calls AWS.
 
 Format and check the changed Terraform and Terragrunt files. Where dependencies are available,
 `terraform init -backend=false` and `terraform validate` the composition root, and validate

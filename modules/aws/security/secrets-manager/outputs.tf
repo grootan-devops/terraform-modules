@@ -1,24 +1,29 @@
-output "arn" {
-  description = "ARN of the secret."
-  value       = aws_secretsmanager_secret.this.arn
-}
-
 output "id" {
-  description = "ID of the secret."
+  description = "ID of the secret, which is its ARN."
+  type        = string
   value       = aws_secretsmanager_secret.this.id
 }
 
-output "name" {
-  description = "Name of the secret."
-  value       = aws_secretsmanager_secret.this.name
+output "arn" {
+  description = "ARN of the secret, with the six characters that AWS adds. Pass it to the module that uses the secret. It exists before the secret has a value."
+  type        = string
+  value       = aws_secretsmanager_secret.this.arn
 }
 
-output "version_id" {
-  description = "Unique identifier of the version of the secret."
-  value       = try(aws_secretsmanager_secret_version.this[0].version_id, null)
+output "replica_arns" {
+  description = "Region to ARN of the copy there, for apps in that Region. Empty without replicas."
+  type        = map(string)
+  value       = local.replica_arns
 }
 
-output "policy_id" {
-  description = "ID of the secret policy."
-  value       = try(aws_secretsmanager_secret_policy.this[0].id, null)
+output "reader_policy_json" {
+  description = "IAM policy that reads the value here and in the replicas, with kms:Decrypt on your keys. For inline_policies of security/iam/role."
+  type        = string
+  value       = local.access_policy_json["reader"]
+}
+
+output "writer_policy_json" {
+  description = "IAM policy that stores a new value, but cannot read it, with the rights on your key. For inline_policies of security/iam/role."
+  type        = string
+  value       = local.access_policy_json["writer"]
 }
