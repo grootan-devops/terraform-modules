@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.0.0] - 2026-12-26
+## [4.0.0] - 2026-12-31
 
 All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has
 changed, and AWS builds many resources again.** Read the README of a module before you move to this version. The
@@ -220,6 +220,18 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - `compute/auto-scaling`. Each module has its own scaling now: `compute/ecs`, `compute/ec2`, `compute/lambda` and the databases.
 - Changelogs of single modules. This file is the only one.
 - Diagram images in the modules, and their template in `docs/assets`.
+
+## [3.3.0] - 2026-12-26
+
+### Changed
+
+- Updated [`grootantech/toolkit`](https://github.com/grootan-devops/toolkit) from `2.5.0` to `2.6.0`
+
+## [3.2.0] - 2026-12-15
+
+### Changed
+
+- Updated [`grootantech/toolkit`](https://github.com/grootan-devops/toolkit) from `2.4.0` to `2.5.0`
 
 ## [3.1.0] - 2026-12-08
 

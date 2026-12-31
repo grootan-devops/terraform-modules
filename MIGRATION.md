@@ -61,6 +61,14 @@ AWS makes many resources again.** So changing `?ref=` is not enough. OneUptime h
 - Move `dev` first, and `prod` last.
 - A second plan shows no changes.
 
+## 3.3.0
+
+No migration is required. This release only updates dependencies.
+
+## 3.2.0
+
+No migration is required. This release only updates dependencies.
+
 ## 3.1.0
 
 No migration is required. This release only updates dependencies.
