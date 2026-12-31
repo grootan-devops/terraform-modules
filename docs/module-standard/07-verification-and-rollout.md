@@ -26,6 +26,11 @@ not tested.
 
 - It needs `terraform`, `tflint`, `trivy` and `terraform-docs`, and fails if one is missing.
 - Terraform runs in a scratch copy with mock providers. The gate never calls AWS.
+- **A run that only expects a refused input is cheap.** The gate takes it out of the scratch copy of the module and runs it with nothing but the variables, because
+  Terraform refuses the input before it looks at a resource. So write such a run with `command = plan`, its `variables` and `expect_failures = [var.<name>]`, and nothing
+  else. All other runs plan the whole module: put several asserts about the same inputs into one run.
+- All gates on one computer share the places for `terraform test`, also those of other terminals, and wait for each other. A test without an end after 20 minutes is stopped.
+- The providers stay in `~/.cache/terraform-modules-gate` for the next time.
 - The real sandbox test is not part of the gate, because it creates real resources. The rehearsal runs a copy of it in the scratch folder, with a mock in place
   of each provider and without the asserts. It shows mistakes before somebody pays for a run. It does not show what AWS refuses.
 
@@ -112,6 +117,9 @@ sandbox test by accident. The examples need no test file: the gate validates the
 | Partition | A run with `aws-cn`, when the module builds an ARN |
 
 The rows about plans, another account and another Region apply only to a module that has such an input.
+
+**One rule, one run.** Test a `validation` once, not again for each type or size of the module, unless its condition asks for that type. Do not test what Terraform or the
+provider does by itself.
 
 Then prove that the tests work: in a scratch copy, disable a validation or remove an argument, and check
 that a test fails. If none does, a test is missing.

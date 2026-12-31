@@ -1,10 +1,13 @@
 """Regression tests for the native module documentation contract."""
 
-from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import verify_modules
 
@@ -614,8 +617,8 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         def validate(alias):
             message = f'Error: missing provider provider["registry.terraform.io/hashicorp/aws"].{alias}'
             self.patch(
-                verify_modules.subprocess, "run",
-                lambda command, **_: subprocess.CompletedProcess(command, 1, stdout="", stderr=message),
+                verify_modules, "execute",
+                lambda command, cwd: subprocess.CompletedProcess(command, 1, stdout="", stderr=message),
             )
             return verify_modules.run(
                 ["terraform", "validate"], self.module, allowed_errors=verify_modules.VALIDATE_SKIPS
@@ -624,6 +627,66 @@ class RebuiltModuleStandardTests(unittest.TestCase):
         self.assertFalse(validate("us_east_1"))
         with self.assertRaises(AssertionError):
             validate("other")
+
+    def split(self, code, tests):
+        """The runs that stay in the module, and the ones that need only its inputs."""
+        with tempfile.TemporaryDirectory() as folder:
+            scratch = Path(folder)
+            target = scratch / "modules/aws/queue"
+            (target / "tests").mkdir(parents=True)
+            (target / "main.tf").write_text(code)
+            path = target / "tests/unit.tftest.hcl"
+            path.write_text(tests)
+            copy = verify_modules.inputs_only(target, scratch)
+            runs = lambda place: re.findall(r'(?m)^run "(\w+)"', place.read_text())
+            return runs(path), runs(copy / "tests/unit.tftest.hcl") if copy else [], (copy / "inputs.tf").read_text() if copy else ""
+
+    RULE = 'variable "%s" {\n  type = string\n\n  validation {\n    condition     = %s\n    error_message = "Wrong, see module.x and local.text."\n  }\n}\n'
+    REFUSED = 'run "%s" {\n  command = plan\n\n  variables {\n    size = "x"\n  }\n\n  expect_failures = [%s]\n}\n'
+
+    def test_a_refused_input_is_tested_without_the_resources(self):
+        code = self.RULE % ("size", "contains(local.sizes, var.size)") + (
+            'locals {\n  sizes = ["s"]\n  text  = "sizes"\n  other = aws_sqs_queue.this.arn\n}\n\nresource "aws_sqs_queue" "this" {\n  name = var.size\n}\n'
+        )
+        stay, moved, inputs = self.split(
+            code, self.REFUSED % ("input", "var.size") + 'run "works" {\n  command = plan\n}\n' + self.REFUSED % ("rule_of_a_resource", "aws_sqs_queue.this")
+        )
+        self.assertEqual((stay, moved), (["works", "rule_of_a_resource"], ["input"]))
+        self.assertIn("sizes", inputs)
+        self.assertNotIn("aws_sqs_queue", inputs)
+
+    def test_a_rule_that_needs_a_resource_stays_in_the_module(self):
+        code = self.RULE % ("size", "var.size == local.known") + self.RULE % ("name", 'var.name != ""') + (
+            "locals {\n  known = data.aws_region.current.region\n}\n"
+        )
+        stay, moved, _ = self.split(code, self.REFUSED % ("needs_region", "var.size") + self.REFUSED % ("needs_nothing", "var.name"))
+        self.assertEqual((stay, moved), (["needs_region"], ["needs_nothing"]))
+
+    def test_a_run_that_uses_another_run_stays_in_the_module(self):
+        after = self.REFUSED.replace('"x"', "run.first.name") % ("after", "var.size")
+        self.assertEqual(self.split(self.RULE % ("size", 'var.size != "x"'), after)[:2], (["after"], []))
+
+    def test_a_test_that_hangs_is_ended(self):
+        self.patch(verify_modules, "PATIENCE", 0.2)
+        with self.assertRaisesRegex(AssertionError, "hangs"):
+            verify_modules.run(["sleep", "30"], self.module)
+
+    def test_every_gate_on_this_computer_shares_the_places(self):
+        self.patch(verify_modules.tempfile, "gettempdir", lambda folder=self.scratch(): str(folder))
+        self.patch(verify_modules.os, "cpu_count", lambda: 2)
+        self.patch(verify_modules.os, "environ", {})
+        running, most = [], []
+
+        def test(_):
+            with verify_modules.turn(["terraform", "test"]):
+                running.append(1)
+                most.append(len(running))
+                time.sleep(0.05)
+                running.pop()
+
+        with ThreadPoolExecutor(5) as pool:
+            list(pool.map(test, range(5)))
+        self.assertEqual((len(most), max(most)), (5, 2))
 
     def test_failure_names_the_module_and_not_the_scratch_copy(self):
         with self.assertRaisesRegex(AssertionError, "failed in modules/aws/messaging/queue\n"):

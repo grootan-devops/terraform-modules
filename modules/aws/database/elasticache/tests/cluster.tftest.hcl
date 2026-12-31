@@ -457,8 +457,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_elasticache_replication_group.this[0].cluster_mode == "disabled" && aws_elasticache_replication_group.this[0].num_cache_clusters == 2 && aws_elasticache_replication_group.this[0].automatic_failover_enabled && aws_elasticache_replication_group.this[0].multi_az_enabled
-    error_message = "One primary and one replica in two zones by default."
+    condition     = aws_elasticache_replication_group.this[0].cluster_mode == "disabled" && aws_elasticache_replication_group.this[0].num_cache_clusters == 1 && !aws_elasticache_replication_group.this[0].automatic_failover_enabled && !aws_elasticache_replication_group.this[0].multi_az_enabled
+    error_message = "One primary and no replica by default."
   }
 
   assert {
@@ -550,6 +550,7 @@ run "global_sharded" {
   state_key = "global-shards"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     global       = { create = true }
     shards       = 2
@@ -677,7 +678,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_elasticache_replication_group.this[0].num_cache_clusters == 2 && aws_elasticache_replication_group.this[0].snapshot_retention_limit == 1 && startswith(aws_elasticache_replication_group.this[0].final_snapshot_identifier, "shop-prod-orders-final-") && aws_elasticache_replication_group.this[0].port == 6379 && length(output.alarm_arns) == 0 && length(module.log_group) == 0
+    condition     = aws_elasticache_replication_group.this[0].num_cache_clusters == 1 && aws_elasticache_replication_group.this[0].snapshot_retention_limit == 1 && startswith(aws_elasticache_replication_group.this[0].final_snapshot_identifier, "shop-prod-orders-final-") && aws_elasticache_replication_group.this[0].port == 6379 && length(output.alarm_arns) == 0 && length(module.log_group) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -714,7 +715,7 @@ run "null_fields_memcached" {
   }
 
   assert {
-    condition     = aws_elasticache_cluster.this[0].num_cache_nodes == 2 && aws_elasticache_cluster.this[0].transit_encryption_enabled
+    condition     = aws_elasticache_cluster.this[0].num_cache_nodes == 1 && aws_elasticache_cluster.this[0].transit_encryption_enabled
     error_message = "null fields must use the defaults."
   }
 }
@@ -762,6 +763,33 @@ run "redis" {
   assert {
     condition     = aws_elasticache_user.default[0].user_name == "default" && aws_elasticache_user.default[0].user_id == "a2345678901234567890123456789012-default" && aws_elasticache_user.default[0].access_string == "off ~keys* -@all +get" && aws_elasticache_user.default[0].no_password_required && aws_elasticache_user_group.this[0].user_ids == toset(["a2345678901234567890123456789012-app", "a2345678901234567890123456789012-default"])
     error_message = "The group must have a default user that is off."
+  }
+}
+
+run "replica_and_nodes" {
+  command = plan
+
+  variables {
+    replicas = 1
+    alarms   = { create = true }
+  }
+
+  assert {
+    condition     = aws_elasticache_replication_group.this[0].num_cache_clusters == 2 && aws_elasticache_replication_group.this[0].automatic_failover_enabled && aws_elasticache_replication_group.this[0].multi_az_enabled && contains(keys(local.alarms), "replica_lag_002")
+    error_message = "replicas = 1 must add a second zone, the failover and the lag alarm."
+  }
+}
+
+run "no_lag_alarm_without_replica" {
+  command = plan
+
+  variables {
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = contains(keys(local.alarms), "cpu_001") && !contains(keys(local.alarms), "replica_lag_001")
+    error_message = "Without a replica there is no lag to watch."
   }
 }
 
@@ -860,6 +888,7 @@ run "compatible" {
   state_key = "compatible"
 
   variables {
+    replicas     = 1
     cluster_mode = "compatible"
   }
 
@@ -890,6 +919,7 @@ run "durability_sync" {
   state_key = "durability_sync"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     durability   = "sync"
     alarms       = { create = true }
@@ -906,6 +936,7 @@ run "durability_async" {
   state_key = "durability_async"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     durability   = "async"
     alarms       = { create = true }
@@ -1083,8 +1114,8 @@ run "memcached" {
   }
 
   assert {
-    condition     = aws_elasticache_cluster.this[0].cluster_id == "shop-prod-orders" && aws_elasticache_cluster.this[0].engine == "memcached" && aws_elasticache_cluster.this[0].engine_version == "1.6.22" && aws_elasticache_cluster.this[0].num_cache_nodes == 2 && aws_elasticache_cluster.this[0].az_mode == "cross-az" && aws_elasticache_cluster.this[0].transit_encryption_enabled && aws_elasticache_cluster.this[0].port == 11211 && aws_elasticache_cluster.this[0].node_type == "cache.r7g.large"
-    error_message = "Two nodes in two zones with TLS."
+    condition     = aws_elasticache_cluster.this[0].cluster_id == "shop-prod-orders" && aws_elasticache_cluster.this[0].engine == "memcached" && aws_elasticache_cluster.this[0].engine_version == "1.6.22" && aws_elasticache_cluster.this[0].num_cache_nodes == 1 && aws_elasticache_cluster.this[0].az_mode == "single-az" && aws_elasticache_cluster.this[0].transit_encryption_enabled && aws_elasticache_cluster.this[0].port == 11211 && aws_elasticache_cluster.this[0].node_type == "cache.r7g.large"
+    error_message = "One node with TLS."
   }
 
   assert {
@@ -1165,6 +1196,7 @@ run "global_second" {
   state_key = "global_second"
 
   variables {
+    replicas       = 1
     engine_version = null
     node_type      = null
     global         = { id = "ldgnf-shop-prod-orders" }
@@ -1236,6 +1268,7 @@ run "options_on" {
   state_key = "options"
 
   variables {
+    replicas               = 1
     tags                   = { Team = "orders" }
     backup_retention_days  = 35
     backup_window          = "23:30-00:30"
@@ -1306,6 +1339,7 @@ run "alarms_by_default" {
   state_key = "alarms_by_default"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     node_type    = "cache.m7g.xlarge"
     shards       = 2
@@ -1390,6 +1424,7 @@ run "keep_refuses_durability" {
   state_key = "keep"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     durability   = "sync"
   }
@@ -1467,6 +1502,7 @@ run "keep_durability_first" {
   state_key = "keep-durability"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     durability   = "sync"
   }
@@ -1482,6 +1518,7 @@ run "keep_durability_refuses_none" {
   state_key = "keep-durability"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
   }
 
@@ -1517,7 +1554,7 @@ run "keep_memcached_first" {
   }
 
   assert {
-    condition     = aws_elasticache_cluster.this[0].num_cache_nodes == 2
+    condition     = aws_elasticache_cluster.this[0].num_cache_nodes == 1
     error_message = "Start with Memcached."
   }
 }
@@ -1653,6 +1690,7 @@ run "global_more_shards" {
   state_key = "global-shards"
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     global       = { create = true }
     shards       = 4
@@ -1823,117 +1861,6 @@ run "wrong_topic_account_memcached" {
   }
 
   expect_failures = [aws_elasticache_cluster.this]
-}
-
-run "wrong_application_letters" {
-  command = plan
-
-  variables {
-    application = "Shop"
-  }
-
-  expect_failures = [var.application]
-}
-
-run "wrong_environment" {
-  command = plan
-
-  variables {
-    environment = "production"
-  }
-
-  expect_failures = [var.environment]
-}
-
-run "wrong_name_letters" {
-  command = plan
-
-  variables {
-    name = "orders-"
-  }
-
-  expect_failures = [var.name]
-}
-
-run "wrong_name_long" {
-  command = plan
-
-  variables {
-    name         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    cluster_name = "shop-prod-orders"
-  }
-
-  expect_failures = [var.name]
-}
-
-run "wrong_cluster_name_long" {
-  command = plan
-
-  variables {
-    name = "orders-of-all-shops-in-every-country"
-  }
-
-  expect_failures = [var.cluster_name]
-}
-
-run "wrong_cluster_name_letters" {
-  command = plan
-
-  variables {
-    cluster_name = "shop--orders"
-  }
-
-  expect_failures = [var.cluster_name]
-}
-
-run "wrong_tags_many" {
-  command = plan
-
-  variables {
-    tags = { for number in range(47) : "tag${number}" => "x" }
-  }
-
-  expect_failures = [var.tags]
-}
-
-run "wrong_tags_aws" {
-  command = plan
-
-  variables {
-    tags = { "aws:team" = "x" }
-  }
-
-  expect_failures = [var.tags]
-}
-
-run "wrong_description_empty" {
-  command = plan
-
-  variables {
-    description = ""
-  }
-
-  expect_failures = [var.description]
-}
-
-run "wrong_description_long" {
-  command = plan
-
-  variables {
-    description = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  }
-
-  expect_failures = [var.description]
-}
-
-run "wrong_engine" {
-  command = plan
-
-  variables {
-    engine = "mysql"
-  }
-
-  expect_failures = [var.engine]
 }
 
 run "wrong_version_missing" {
@@ -2176,6 +2103,7 @@ run "wrong_shards_join" {
   command = plan
 
   variables {
+    replicas       = 1
     engine_version = null
     node_type      = null
     global         = { id = "ldgnf-shop-prod-orders" }
@@ -2275,6 +2203,49 @@ run "wrong_memcached_tls" {
   expect_failures = [var.memcached]
 }
 
+run "wrong_scaling_replicas_without_replicas" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    auto_scaling = { replicas = { min = 1, max = 2 } }
+  }
+
+  expect_failures = [var.auto_scaling]
+}
+
+run "wrong_durability_with_default_replicas" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    durability   = "sync"
+  }
+
+  expect_failures = [var.durability]
+}
+
+run "wrong_compatible_with_default_replicas" {
+  command = plan
+
+  variables {
+    cluster_mode = "compatible"
+  }
+
+  expect_failures = [var.cluster_mode]
+}
+
+run "wrong_global_sharded_without_replicas" {
+  command = plan
+
+  variables {
+    cluster_mode = "enabled"
+    global       = { create = true }
+  }
+
+  expect_failures = [var.global]
+}
+
 run "wrong_compatible_one_node" {
   command = plan
 
@@ -2290,6 +2261,7 @@ run "wrong_subnet_one_memcached" {
   command = plan
 
   variables {
+    memcached      = { nodes = 2 }
     engine         = "memcached"
     engine_version = "1.6.22"
     encryption     = "off"
@@ -2315,6 +2287,7 @@ run "wrong_subnet_one" {
   command = plan
 
   variables {
+    replicas   = 1
     subnet_ids = ["subnet-0a1b2c3d"]
   }
 
@@ -2350,46 +2323,6 @@ run "wrong_subnet_twice" {
   }
 
   expect_failures = [var.subnet_ids]
-}
-
-run "wrong_group" {
-  command = plan
-
-  variables {
-    security_group_ids = ["default"]
-  }
-
-  expect_failures = [var.security_group_ids]
-}
-
-run "wrong_group_missing" {
-  command = plan
-
-  variables {
-    security_group_ids = []
-  }
-
-  expect_failures = [var.security_group_ids]
-}
-
-run "wrong_group_twice" {
-  command = plan
-
-  variables {
-    security_group_ids = ["sg-0a1b2c3d", "sg-0a1b2c3d"]
-  }
-
-  expect_failures = [var.security_group_ids]
-}
-
-run "wrong_network_type" {
-  command = plan
-
-  variables {
-    network_type = "ipv5"
-  }
-
-  expect_failures = [var.network_type]
 }
 
 run "wrong_network_type_global" {
@@ -2456,66 +2389,6 @@ run "wrong_encryption_memcached" {
   expect_failures = [var.encryption]
 }
 
-run "wrong_key_alias" {
-  command = plan
-
-  variables {
-    kms_key_arn = "arn:aws:kms:us-east-1:111122223333:alias/orders"
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "wrong_key_id" {
-  command = plan
-
-  variables {
-    kms_key_arn = "11111111-1111-4111-8111-111111111111"
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "wrong_key_missing" {
-  command = plan
-
-  variables {
-    kms_key_arn = null
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "wrong_key_with_aws_key" {
-  command = plan
-
-  variables {
-    encryption = "aws_key"
-  }
-
-  expect_failures = [var.kms_key_arn]
-}
-
-run "wrong_users_missing" {
-  command = plan
-
-  variables {
-    users = {}
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_users_and_group" {
-  command = plan
-
-  variables {
-    user_group_id = "company-readers"
-  }
-
-  expect_failures = [var.users]
-}
-
 run "wrong_users_memcached" {
   command = plan
 
@@ -2544,46 +2417,6 @@ run "wrong_group_memcached" {
   expect_failures = [var.users]
 }
 
-run "wrong_users_many" {
-  command = plan
-
-  variables {
-    users = { for number in range(100) : "u${number}" => { access_string = "on ~* +@all" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_label" {
-  command = plan
-
-  variables {
-    users = { App = { access_string = "on ~* +@all" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_default" {
-  command = plan
-
-  variables {
-    users = { default = { access_string = "on ~* +@all" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_long" {
-  command = plan
-
-  variables {
-    users = { a-label-with-26-characters = { access_string = "on ~* +@all" } }
-  }
-
-  expect_failures = [var.users]
-}
-
 run "wrong_user_redis_name_long" {
   command = plan
 
@@ -2594,77 +2427,6 @@ run "wrong_user_redis_name_long" {
   }
 
   expect_failures = [var.users]
-}
-
-run "wrong_user_not_on" {
-  command = plan
-
-  variables {
-    users = { app = { access_string = "~* +@all" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_without_all" {
-  command = plan
-
-  variables {
-    users = { app = { access_string = "on ~* +@read" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_nopass" {
-  command = plan
-
-  variables {
-    users = { app = { access_string = "on ~* +@all nopass" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_plain_password" {
-  command = plan
-
-  variables {
-    users = { app = { access_string = "on ~* +@all >secret" } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_secret" {
-  command = plan
-
-  variables {
-    users = { app = { access_string = "on ~* +@all", password = { secret_arn = "shop-prod-reports" } } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_password_version" {
-  command = plan
-
-  variables {
-    users = { app = { access_string = "on ~* +@all", password = { secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shop-prod-reports-AbCdEf", password_version = 0 } } }
-  }
-
-  expect_failures = [var.users]
-}
-
-run "wrong_user_group" {
-  command = plan
-
-  variables {
-    users         = {}
-    user_group_id = "company readers"
-  }
-
-  expect_failures = [var.user_group_id]
 }
 
 run "wrong_parameter_cluster" {
@@ -2751,6 +2513,7 @@ run "wrong_durability_without_mode" {
   command = plan
 
   variables {
+    replicas   = 1
     durability = "sync"
   }
 
@@ -2773,6 +2536,7 @@ run "wrong_durability_node" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     node_type    = "cache.t4g.medium"
     durability   = "sync"
@@ -2785,6 +2549,7 @@ run "wrong_durability_disk" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     node_type    = "cache.r7gd.xlarge"
     durability   = "sync"
@@ -2797,6 +2562,7 @@ run "wrong_durability_global" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     global       = { create = true }
     durability   = "sync"
@@ -2843,6 +2609,7 @@ run "wrong_scaling_global" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     global       = { create = true }
     auto_scaling = { replicas = { min = 1, max = 2 } }
@@ -2911,6 +2678,7 @@ run "wrong_scaling_replicas_min" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     auto_scaling = { replicas = { min = 0, max = 2 } }
   }
@@ -2922,6 +2690,7 @@ run "wrong_scaling_replicas_max" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     auto_scaling = { replicas = { min = 1, max = 6 } }
   }
@@ -2967,6 +2736,7 @@ run "wrong_scaling_target_replicas" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     auto_scaling = { replicas = { min = 1, max = 2, target_percent = 71 } }
   }
@@ -3414,6 +3184,7 @@ run "wrong_schedule_replicas" {
   command = plan
 
   variables {
+    replicas     = 1
     cluster_mode = "enabled"
     auto_scaling = { replicas = { min = 1, max = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 6 } } } }
   }

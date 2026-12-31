@@ -2,15 +2,19 @@
 """Offline contract and Terraform validation for every reusable module."""
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -92,8 +96,50 @@ def example_directories(module):
     return [base, *variants] if (base / "main.tf").is_file() else variants
 
 
+@contextlib.contextmanager
+def turn(command):
+    """Wait until this computer has room for one more `terraform test`. Every gate on it shares the places, also of other terminals."""
+    if command[:2] != ["terraform", "test"]:
+        yield
+        return
+    cores = os.cpu_count() or 2
+    places = cores if os.environ.get("CI") else max(2, cores * 6 // 10)
+    folder = Path(tempfile.gettempdir()) / f"terraform-modules-gate-{os.getuid()}"
+    folder.mkdir(exist_ok=True)
+    while True:
+        for number in range(places):
+            with open(folder / str(number), "w") as place:
+                try:
+                    fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                yield
+                return
+        time.sleep(0.5)
+
+
+# Terraform and a provider can wait for each other for ever. The longest test needs a few minutes.
+PATIENCE = 20 * 60
+
+
+def execute(command, cwd):
+    """Run a command in its turn, and end it with its providers when it hangs."""
+    with turn(command):
+        process = subprocess.Popen(command, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            output, errors = process.communicate(timeout=PATIENCE)
+        except BaseException as reason:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            if isinstance(reason, subprocess.TimeoutExpired):
+                raise AssertionError(f"{' '.join(command)} hangs in {cwd}: no end after {PATIENCE // 60} minutes. Run it again") from None
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, output, errors)
+
+
 def run(command, cwd, allowed_errors=()):
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True)
+    result = execute(command, cwd)
     if result.returncode:
         output = result.stdout + result.stderr
         # cwd is in the scratch copy; report the path a developer knows.
@@ -424,8 +470,8 @@ def localise_sources(text, scratch, directory):
     )
 
 
-def scratch_copy(scratch):
-    """Copy modules/ so that no command writes to the working tree."""
+def scratch_copy(scratch, checked=()):
+    """Copy modules/ so that no command writes to the working tree. The checked modules get a test for the values of each level."""
     shutil.copytree(
         MODULES,
         scratch / "modules",
@@ -434,7 +480,7 @@ def scratch_copy(scratch):
     for tf in (scratch / "modules").rglob("*.tf"):
         if "examples" in tf.parts:
             tf.write_text(localise_sources(tf.read_text(), scratch, tf.parent))
-    for module in modules():
+    for module in checked:
         if catalog.has_contract(module):
             level_test(module, scratch)
 
@@ -813,6 +859,83 @@ VALIDATE_SKIPS = (
 )
 
 
+# A block at the top of a file that `terraform fmt` has formatted.
+BLOCK = re.compile(r'(?ms)^(\w+)((?: "[^"]*")*) \{(?:[^\n]*\}|\n.*?^\})\n')
+
+
+# What an input can only know when Terraform has looked at more than the inputs.
+BEYOND_INPUTS = re.compile(r"(?<![\w.])(?:data\.aws_\w+|module\.\w+|aws_\w+\.\w+)\b")
+
+
+def inputs_only(target, scratch):
+    """Move the runs that only expect a refused input to a copy of the module that has nothing but its inputs, and return the copy.
+
+    Terraform refuses such an input before it looks at a resource, so the answer is the same. But each run would plan the whole
+    module, and most runs are of this kind. An input whose rule needs a resource keeps its runs in the module.
+    """
+    inputs, values = {}, {}
+    for path in sorted(target.glob("*.tf")):
+        for block in BLOCK.finditer(uncommented(path.read_text()) + "\n"):
+            if block.group(1) == "variable":
+                inputs[block.group(2).strip(' "')] = block.group(0)
+            elif block.group(1) == "locals":
+                values.update(re.findall(r"(?ms)^  (\w+)(\s*=.*?)(?=^  \w+\s*=|^\})", block.group(0)))
+
+    def locals_of(text):
+        found, todo = {}, [text]
+        while todo:
+            code = re.sub(r"(?m)^\s*(?:description|error_message)\s*=.*$", "", todo.pop())
+            for name in set(re.findall(r"\blocal\.(\w+)", code)) & values.keys() - found.keys():
+                found[name] = values[name]
+                todo.append(values[name])
+        return found
+
+    needed = {}
+    for name, text in inputs.items():
+        found = locals_of(text)
+        if BEYOND_INPUTS.search("\n".join(found.values())):
+            inputs[name] = re.sub(r"(?ms)^  validation \{\n.*?^  \}\n", "", text)
+        else:
+            needed |= found
+    # An error message may name a local that no rule uses.
+    for name in set(re.findall(r"\blocal\.(\w+)", "\n".join(inputs.values()))) & values.keys() - needed.keys():
+        needed |= {name: values[name]} | locals_of(values[name])
+    if BEYOND_INPUTS.search("\n".join(needed.values())):
+        return None
+    asked = {name for name, text in inputs.items() if "\n  validation {\n" in text}
+    copy = scratch / "inputs" / target.relative_to(scratch)
+    for path in sorted((target / "tests").glob("*.tftest.hcl")):
+        stay = path.read_text()
+        kept, runs = [], []
+        for block in BLOCK.finditer(stay):
+            kind, body = block.group(1), block.group(0)
+            expected = re.search(r"(?ms)^  expect_failures\s*=\s*\[(.*?)\]", body)
+            expected = {item.strip() for item in expected.group(1).split(",") if item.strip()} if expected else set()
+            if kind in ("variables", "variable"):
+                kept.append(body)
+            elif (
+                kind == "run" and expected and expected <= {f"var.{name}" for name in asked}
+                and not re.search(r"(?m)\brun\.|^  (?:module|providers|assert|plan_options)\b", body)
+            ):
+                runs.append(body)
+        if runs:
+            (copy / "tests").mkdir(parents=True, exist_ok=True)
+            (copy / "tests" / path.name).write_text("\n".join(kept + runs))
+            for body in runs:
+                stay = stay.replace(body, "", 1)
+            path.write_text(stay)
+    if not copy.is_dir():
+        return None
+    (copy / "inputs.tf").write_text("\n".join([*inputs.values(), "locals {", *(f"  {name}{value}" for name, value in needed.items()), "}\n"]))
+    # A list of values may be in a file of the module.
+    for path in target.iterdir():
+        if path.is_file() and path.suffix not in (".tf", ".md") and not path.name.startswith("."):
+            shutil.copy(path, copy)
+        elif path.is_dir() and path.name not in ("tests", "examples", ".terraform") and not any(path.rglob("*.tf")):
+            shutil.copytree(path, copy / path.name)
+    return copy
+
+
 NEW_PROJECT_HINT = (
     "The example does not work when its IDs and ARNs are made in the same apply, as in a new project. A count or for_each must not ask for them: "
     "ask if an object is null, such as role = { arn }, and not if its ARN is. try() and can() do not help: they are unknown as soon as one value inside is."
@@ -838,6 +961,10 @@ def tool_steps(module, scratch):
 
     def unit():
         terraform(target)
+        inputs = inputs_only(target, scratch)
+        if inputs:
+            terraform(inputs)
+            run(["terraform", "test"], inputs)
         if any((target / "tests").glob("*.tftest.hcl")):
             run(["terraform", "test"], target)
 
@@ -913,18 +1040,23 @@ def prepare_tools(scratch):
     empty = scratch / "empty"
     empty.mkdir()
     run(["trivy", "config", "--quiet", "."], empty)
-    if "TF_CLI_CONFIG_FILE" in os.environ:
+    # A file that is gone would make each folder download the providers again.
+    if os.path.isfile(os.environ.get("TF_CLI_CONFIG_FILE", "")):
         return
-    providers = scratch / "providers"
-    providers.mkdir()
+    # They are large, so a computer keeps them for the next time.
+    providers = scratch / "providers" if os.environ.get("CI") else Path.home() / ".cache/terraform-modules-gate"
+    providers.mkdir(parents=True, exist_ok=True)
     sources = sorted(provider for provider, _, _ in FAMILIES.values())
     required = "\n".join(
         f'    p{i} = {{\n      source  = "{name}"\n      version = "{provider_versions(name)}"\n    }}' for i, name in enumerate(sources)
     )
-    (providers / "versions.tf").write_text(
-        f"terraform {{\n  required_providers {{\n{required}\n  }}\n}}\n"
-    )
-    run(["terraform", "init", "-backend=false", "-input=false"], providers)
+    os.environ.pop("TF_CLI_CONFIG_FILE", None)
+    with open(providers / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        (providers / "versions.tf").write_text(
+            f"terraform {{\n  required_providers {{\n{required}\n  }}\n}}\n"
+        )
+        run(["terraform", "init", "-upgrade", "-backend=false", "-input=false"], providers)
     mirror = (providers / ".terraform/providers").as_posix()
     names = json.dumps([f"registry.terraform.io/{name}" for name in sources])
     config = scratch / "terraform.rc"
@@ -999,7 +1131,7 @@ def main():
             with tempfile.TemporaryDirectory() as directory:
                 scratch = Path(directory).resolve()
                 try:
-                    scratch_copy(scratch)
+                    scratch_copy(scratch, discovered)
                     prepare_tools(scratch)
                     with ThreadPoolExecutor(args.jobs) as pool:
                         for found in pool.map(lambda m: tool_checks(m, scratch), discovered):

@@ -314,7 +314,7 @@ def hard_case(blueprint):
 
 def test_states(directory):
     """Run the tests, and return the state after each run by its name."""
-    result = subprocess.run(["terraform", "test", "-json", "-verbose"], cwd=directory, text=True, capture_output=True)
+    result = verify.execute(["terraform", "test", "-json", "-verbose"], directory)
     if result.returncode:
         # The same again, for a message that people can read.
         verify.run(["terraform", "test"], directory)
