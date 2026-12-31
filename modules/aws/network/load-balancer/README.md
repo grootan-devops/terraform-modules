@@ -11,7 +11,7 @@ You give a type, subnets, a security group, target groups and listeners. The loa
 | --- | --- |
 | Layer | `app` |
 | Create it | One for several apps of an environment, with a rule for each name or path |
-| Price while idle | Each load balancer by the hour |
+| Price while idle | Each load balancer by the hour, also its public IPv4 addresses, `reserved_capacity_units` and `trust_stores` |
 
 ## Connects to
 

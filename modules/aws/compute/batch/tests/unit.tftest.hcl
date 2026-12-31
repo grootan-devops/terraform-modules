@@ -506,8 +506,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = jsondecode(aws_batch_job_definition.this["daily"].container_properties).readonlyRootFilesystem && jsondecode(aws_batch_job_definition.this["daily"].container_properties).networkConfiguration.assignPublicIp == "DISABLED" && jsondecode(aws_batch_job_definition.this["daily"].container_properties).runtimePlatform.cpuArchitecture == "X86_64" && jsonencode(jsondecode(aws_batch_job_definition.this["daily"].container_properties).resourceRequirements) == jsonencode([{ type = "VCPU", value = "1" }, { type = "MEMORY", value = "2048" }])
-    error_message = "The container is read-only and private."
+    condition     = jsondecode(aws_batch_job_definition.this["daily"].container_properties).readonlyRootFilesystem && jsondecode(aws_batch_job_definition.this["daily"].container_properties).networkConfiguration.assignPublicIp == "DISABLED" && jsondecode(aws_batch_job_definition.this["daily"].container_properties).runtimePlatform.cpuArchitecture == "ARM64" && jsonencode(jsondecode(aws_batch_job_definition.this["daily"].container_properties).resourceRequirements) == jsonencode([{ type = "VCPU", value = "0.25" }, { type = "MEMORY", value = "512" }])
+    error_message = "The container is read-only, private, on ARM and of the smallest size."
   }
 
   assert {
@@ -706,7 +706,7 @@ run "kubernetes" {
   }
 
   assert {
-    condition     = aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].resources[0].limits == tomap({ cpu = "0.5", memory = "2048Mi", "nvidia.com/gpu" = "1" }) && aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].args == tolist(["run"]) && aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].volumes[0].empty_dir[0].size_limit == "5Gi" && aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].volume_mounts[0].mount_path == "/tmp" && one(aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].env).value == "1"
+    condition     = aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].resources[0].limits == tomap({ cpu = "0.5", memory = "512Mi", "nvidia.com/gpu" = "1" }) && aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].args == tolist(["run"]) && aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].volumes[0].empty_dir[0].size_limit == "5Gi" && aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].volume_mounts[0].mount_path == "/tmp" && one(aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].env).value == "1"
     error_message = "The container gets its settings."
   }
 
@@ -741,6 +741,16 @@ run "kubernetes_access_by_others" {
     condition     = length(aws_eks_access_policy_association.this) == 0
     error_message = "No access policy."
   }
+
+  assert {
+    condition     = aws_batch_compute_environment.this["cluster"].compute_resources[0].instance_type == toset(["default_arm64"]) && aws_launch_template.this["cluster"].block_device_mappings[0].ebs[0].volume_size == 20
+    error_message = "Servers for EKS are ARM by default, with a disk of the size of the image."
+  }
+
+  assert {
+    condition     = aws_batch_job_definition.this["daily"].eks_properties[0].pod_properties[0].containers[0].resources[0].limits == tomap({ cpu = "0.25", memory = "512Mi" })
+    error_message = "A job on EKS has the smallest size by default."
+  }
 }
 
 run "job_with_everything" {
@@ -758,7 +768,7 @@ run "job_with_everything" {
   }
 
   variables {
-    job_definitions           = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", vcpus = 2, memory_mib = 4096, architecture = "arm64", command = ["go", "Ref::day"], parameters = { day = "today" }, environment = { B = "2" }, secrets = { TOKEN = "arn:aws:secretsmanager:us-east-1:111122223333:secret:token-AbCdEf:key::", OTHER = "arn:aws:ssm:us-east-1:111122223333:parameter/other" }, volumes = { scratch = { path = "/tmp" }, my-files = { path = "/files", efs = { file_system_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:file-system/fs-0123456789abcdef0", access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0" } }, see = { path = "/see", read_only = true, efs = { file_system_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:file-system/fs-0123456789abcdef1", access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef1" } } }, ephemeral_storage_gib = 50, public_ip = true, execute_command = true, readonly_root_filesystem = false, timeout_seconds = 0, attempts = 3, retry_rules = [{ action = "retry", status_reason = "Host EC2*" }, { action = "exit", exit_code = "1", reason = "x*" }], scheduling_priority = 5, keep_old_revisions = true, managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], inline_policies = { own = "{}" } } }
+    job_definitions           = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", vcpus = 2, memory_mib = 4096, architecture = "x86_64", command = ["go", "Ref::day"], parameters = { day = "today" }, environment = { B = "2" }, secrets = { TOKEN = "arn:aws:secretsmanager:us-east-1:111122223333:secret:token-AbCdEf:key::", OTHER = "arn:aws:ssm:us-east-1:111122223333:parameter/other" }, volumes = { scratch = { path = "/tmp" }, my-files = { path = "/files", efs = { file_system_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:file-system/fs-0123456789abcdef0", access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef0" } }, see = { path = "/see", read_only = true, efs = { file_system_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:file-system/fs-0123456789abcdef1", access_point_arn = "arn:aws:elasticfilesystem:us-east-1:111122223333:access-point/fsap-0123456789abcdef1" } } }, ephemeral_storage_gib = 50, public_ip = true, execute_command = true, readonly_root_filesystem = false, timeout_seconds = 0, attempts = 3, retry_rules = [{ action = "retry", status_reason = "Host EC2*" }, { action = "exit", exit_code = "1", reason = "x*" }], scheduling_priority = 5, keep_old_revisions = true, managed_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"], inline_policies = { own = "{}" } } }
     secrets_kms_key_arns      = ["arn:aws:kms:us-east-1:111122223333:key/22222222-2222-4222-8222-222222222222"]
     execution_policy_arns     = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
     execution_inline_policies = { own = "{}" }
@@ -767,7 +777,7 @@ run "job_with_everything" {
   }
 
   assert {
-    condition     = jsondecode(aws_batch_job_definition.this["daily"].container_properties).ephemeralStorage.sizeInGiB == 50 && jsondecode(aws_batch_job_definition.this["daily"].container_properties).networkConfiguration.assignPublicIp == "ENABLED" && jsondecode(aws_batch_job_definition.this["daily"].container_properties).runtimePlatform.cpuArchitecture == "ARM64" && jsondecode(aws_batch_job_definition.this["daily"].container_properties).enableExecuteCommand && !jsondecode(aws_batch_job_definition.this["daily"].container_properties).readonlyRootFilesystem && jsonencode(jsondecode(aws_batch_job_definition.this["daily"].container_properties).command) == jsonencode(["go", "Ref::day"])
+    condition     = jsondecode(aws_batch_job_definition.this["daily"].container_properties).ephemeralStorage.sizeInGiB == 50 && jsondecode(aws_batch_job_definition.this["daily"].container_properties).networkConfiguration.assignPublicIp == "ENABLED" && jsondecode(aws_batch_job_definition.this["daily"].container_properties).runtimePlatform.cpuArchitecture == "X86_64" && jsondecode(aws_batch_job_definition.this["daily"].container_properties).enableExecuteCommand && !jsondecode(aws_batch_job_definition.this["daily"].container_properties).readonlyRootFilesystem && jsonencode(jsondecode(aws_batch_job_definition.this["daily"].container_properties).command) == jsonencode(["go", "Ref::day"])
     error_message = "Each field must reach the container."
   }
 
@@ -1137,7 +1147,7 @@ run "aws_key" {
 
 run "null_inputs" {
   state_key = "null_inputs"
-  command   = plan
+  command   = apply
 
   override_data {
     target = data.aws_subnet.this["main:0"]
@@ -1171,11 +1181,11 @@ run "null_inputs" {
     encryption                = null
     compute_environments      = { main = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = null, max_vcpus = null, spot = null, enabled = null, instance_types = null, min_vcpus = null, image_id = null, user_data = null, root_disk = null, update = null, one_zone = null, public_ips = null, gpu = null, detailed_monitoring = null } }
     job_queues                = { main = { compute_environments = ["main"], priority = null, scheduling_policy = null, cancel_stuck_after = null, enabled = null } }
-    job_definitions           = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = null, command = null, vcpus = null, memory_mib = null, volumes = null, sidecars = null, nodes = null, timeout_seconds = null, attempts = null, retry_rules = null, role = null, user = null, run_as_non_root = null } }
+    job_definitions           = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = null, command = null, vcpus = null, memory_mib = null, volumes = null, sidecars = null, nodes = null, timeout_seconds = null, attempts = null, retry_rules = null, role = null, user = null, run_as_non_root = null, architecture = null } }
   }
 
   assert {
-    condition     = aws_batch_compute_environment.this["main"].compute_resources[0].type == "FARGATE" && aws_batch_job_definition.this["daily"].timeout[0].attempt_duration_seconds == 3600
+    condition     = aws_batch_compute_environment.this["main"].compute_resources[0].type == "FARGATE" && aws_batch_job_definition.this["daily"].timeout[0].attempt_duration_seconds == 3600 && jsondecode(aws_batch_job_definition.this["daily"].container_properties).runtimePlatform.cpuArchitecture == "ARM64" && local.job_sizes["daily"].vcpus == 0.25 && local.job_sizes["daily"].memory_mib == 512
     error_message = "Null must behave like leaving the input out."
   }
 }
@@ -3354,7 +3364,7 @@ run "kubernetes_user_group_and_memory_disk" {
     eks_cluster          = { arn = "arn:aws:eks:us-east-1:111122223333:cluster/shop-prod-main", namespace = "batch-jobs", node_role_arn = "arn:aws:iam::111122223333:role/nodes" }
     job_queues           = { main = { compute_environments = ["cluster"] } }
     job_definitions = {
-      locked = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", user = "1000:2000", run_as_non_root = true, volumes = { shm = { path = "/dev/shm", size_gib = 2, in_memory = true } } }
+      locked = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", user = "1000:2000", run_as_non_root = true, memory_mib = 4096, volumes = { shm = { path = "/dev/shm", size_gib = 2, in_memory = true } } }
       plain  = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "eks", user = "1000", volumes = { scratch = { path = "/tmp" } } }
     }
   }
@@ -3495,4 +3505,206 @@ run "refuses_group_name_on_eks" {
   }
 
   expect_failures = [var.job_definitions]
+}
+
+run "servers_defaults" {
+  state_key = "servers_defaults"
+  command   = apply
+
+  override_data {
+    target = data.aws_subnet.this["servers:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["servers:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { servers = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2" } }
+    job_queues           = { main = { compute_environments = ["servers"] } }
+    job_definitions      = { daily = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2" } }
+  }
+
+  assert {
+    condition     = aws_batch_compute_environment.this["servers"].compute_resources[0].instance_type == toset(["default_arm64"]) && aws_batch_compute_environment.this["servers"].compute_resources[0].type == "EC2" && aws_batch_compute_environment.this["servers"].compute_resources[0].min_vcpus == 0 && aws_launch_template.this["servers"].block_device_mappings[0].ebs[0].volume_size == 30
+    error_message = "Servers are ARM, not Spot, none runs without jobs, and the disk has the size of the image."
+  }
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_batch_job_definition.this["daily"].container_properties).resourceRequirements) == jsonencode([{ type = "VCPU", value = "1" }, { type = "MEMORY", value = "512" }])
+    error_message = "A job on ec2 has one vCPU, the smallest that AWS takes there."
+  }
+}
+
+run "servers_intel_and_arm" {
+  state_key = "servers_intel_and_arm"
+  command   = apply
+
+  override_data {
+    target = data.aws_subnet.this["intel:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["intel:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["arm:0"]
+    values = { availability_zone = "us-east-1a", map_public_ip_on_launch = false }
+  }
+
+  override_data {
+    target = data.aws_subnet.this["arm:1"]
+    values = { availability_zone = "us-east-1b", map_public_ip_on_launch = false }
+  }
+
+  variables {
+    compute_environments = { intel = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["m7i", "g4dn.xlarge"] }, arm = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["c7gd", "t4g.small"] } }
+    job_queues           = { intel = { compute_environments = ["intel"] }, arm = { compute_environments = ["arm"] } }
+    job_definitions      = { old = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2", architecture = "x86_64" }, new = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2", architecture = "arm64" }, any = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2" } }
+    schedules            = { old = { expression = "rate(1 day)", job_queue = "intel", job_definition = "old" }, any = { expression = "rate(1 day)", job_queue = "intel", job_definition = "any" } }
+    events               = { new = { pattern = "{\"source\":[\"x\"]}", job_queue = "arm", job_definition = "new" } }
+  }
+
+  assert {
+    condition     = local.server_processors["intel"] == "x86_64" && local.server_processors["arm"] == "arm64" && length(aws_scheduler_schedule.this) == 2
+    error_message = "Intel and ARM servers work side by side, each with its own queue."
+  }
+}
+
+run "refuses_environment_mixed_families" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { x = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["m7i", "m7g"] } }
+    job_queues           = {}
+    job_definitions      = {}
+  }
+
+  expect_failures = [var.compute_environments]
+}
+
+run "refuses_environment_gpu_on_arm" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { x = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", gpu = true } }
+    job_queues           = {}
+    job_definitions      = {}
+  }
+
+  expect_failures = [var.compute_environments]
+}
+
+run "refuses_environment_small_disk_on_ec2" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { x = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", root_disk = { size = 20 } } }
+    job_queues           = {}
+    job_definitions      = {}
+  }
+
+  expect_failures = [var.compute_environments]
+}
+
+run "refuses_environment_small_disk_on_eks" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { x = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "eks", root_disk = { size = 19 } } }
+    job_queues           = {}
+    job_definitions      = {}
+    eks_cluster          = { arn = "arn:aws:eks:us-east-1:111122223333:cluster/shop-prod-main", namespace = "batch-jobs", node_role_arn = "arn:aws:iam::111122223333:role/nodes" }
+  }
+
+  expect_failures = [var.compute_environments]
+}
+
+run "refuses_queue_processors" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { a = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2" }, b = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["m7i"] } }
+    job_queues           = { x = { compute_environments = ["a", "b"] } }
+    job_definitions      = {}
+  }
+
+  expect_failures = [var.job_queues]
+}
+
+run "refuses_job_intel_on_arm_servers" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { a = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2" } }
+    job_queues           = { x = { compute_environments = ["a"] } }
+    job_definitions      = { x = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2", architecture = "x86_64" } }
+  }
+
+  expect_failures = [var.job_definitions]
+}
+
+run "refuses_job_arm_on_intel_servers" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { b = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["m7i"] } }
+    job_queues           = { x = { compute_environments = ["b"] } }
+    job_definitions      = { x = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2", architecture = "arm64" } }
+  }
+
+  expect_failures = [var.job_definitions]
+}
+
+run "refuses_job_memory_without_vcpus" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { x = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"] } }
+    job_queues           = { x = { compute_environments = ["x"] } }
+    job_definitions      = { x = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", memory_mib = 4096 } }
+  }
+
+  expect_failures = [var.job_definitions]
+}
+
+run "refuses_schedule_architecture" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { a = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2" }, b = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["m7i"] } }
+    job_queues           = { a = { compute_environments = ["a"] }, b = { compute_environments = ["b"] } }
+    job_definitions      = { x = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2", architecture = "x86_64" } }
+    schedules            = { x = { expression = "rate(1 day)", job_queue = "a", job_definition = "x" } }
+  }
+
+  expect_failures = [var.schedules]
+}
+
+run "refuses_event_architecture" {
+  state_key = "refuse"
+  command   = plan
+
+  variables {
+    compute_environments = { a = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2" }, b = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], security_group_ids = ["sg-0a1b2c3d4e5f60001"], runs_on = "ec2", instance_types = ["m7i"] } }
+    job_queues           = { a = { compute_environments = ["a"] }, b = { compute_environments = ["b"] } }
+    job_definitions      = { x = { image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/reports:1", runs_on = "ec2", architecture = "x86_64" } }
+    events               = { x = { pattern = "{\"source\":[\"x\"]}", job_queue = "a", job_definition = "x" } }
+  }
+
+  expect_failures = [var.events]
 }

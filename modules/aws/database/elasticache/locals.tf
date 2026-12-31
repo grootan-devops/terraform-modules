@@ -11,7 +11,7 @@ locals {
   sharded           = var.cluster_mode == "enabled"
   sharded_engine    = var.cluster_mode != "disabled"
   shards            = coalesce(var.shards, 1)
-  replicas          = coalesce(var.replicas, 1)
+  replicas          = coalesce(var.replicas, 0)
   shards_managed    = var.auto_scaling.shards != null || local.global_first
   replicas_managed  = var.auto_scaling.replicas != null
   data_tiering      = can(regex("gd\\.", var.node_type))
@@ -22,7 +22,7 @@ locals {
   log_types         = var.logs.create ? var.logs.types : toset([])
 
   memcached_settings = {
-    nodes = coalesce(try(var.memcached.nodes, null), 2)
+    nodes = coalesce(try(var.memcached.nodes, null), 1)
     tls   = coalesce(try(var.memcached.tls, null), true)
   }
 
@@ -169,7 +169,7 @@ locals {
 
   node_alarm_defaults = {
     for key, alarm in merge(local.group_alarms, local.node_alarms) : key => alarm.default
-    if alarm.default != null && (key != "durability_lag" || var.durability == "async") && (!local.memcached || key == "cpu")
+    if alarm.default != null && (key != "durability_lag" || var.durability == "async") && (key != "replica_lag" || local.replicas > 0) && (!local.memcached || key == "cpu")
   }
 
   serverless_common_alarms = {

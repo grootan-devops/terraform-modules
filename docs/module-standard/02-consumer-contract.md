@@ -25,9 +25,12 @@ protection against deletion differ.**
 | Level | Environments | Idea |
 | --- | --- | --- |
 | `dev` | `sandbox`, `dev`, `test` | As cheap as possible: smallest size, Spot, scale to zero, short retention, easy to destroy |
-| `uat` | `qa`, `uat`, `staging` | The same parts, with a second copy where a failure would stop testers |
-| `preprod` | `preprod` | The configuration of prod, with fewer or smaller copies |
-| `prod` | `prod` | Several zones, long backups, protection against deletion, alarms, room to grow |
+| `uat` | `qa`, `uat`, `staging` | The same parts as prod, one copy of each, smallest size |
+| `preprod` | `preprod` | The configuration of prod |
+| `prod` | `prod` | One copy of each, smallest size, long backups, protection against deletion, alarms |
+
+**High availability is off in every environment, also in prod:** one copy, no standby, the smallest size. A project turns it on only when
+somebody asks for it, see [change a project](../change-a-project.md#fixed-prices).
 
 - The README of a module lists good values for each level (file 11). They are a start, and the project sets them in its own files.
 - Never list encryption, IAM, TLS, network exposure, WAF rules or logs on and off there: they are the same everywhere.

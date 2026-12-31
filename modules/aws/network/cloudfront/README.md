@@ -2,7 +2,7 @@
 
 Brings a website, an app or an API close to its visitors, over HTTPS, and keeps copies of files all over the world. One module makes a normal site, or one setup for many customers.
 
-With only the required inputs you get a site for a private S3 bucket: HTTPS only, HTTP/3, security headers, and copies that live as long as the files say.
+With only the required inputs you get a site for a private S3 bucket: HTTPS only, HTTP/3, security headers, and copies that live as long as the files say. The copies are only in North America, Europe, Israel and Turkiye: `edge_locations = "all"` makes pages fast everywhere.
 
 ## At a glance
 
@@ -10,7 +10,7 @@ With only the required inputs you get a site for a private S3 bucket: HTTPS only
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each website or app with its own names |
-| Price while idle | None. You pay for requests and traffic |
+| Price while idle | None. You pay for requests and traffic. `static_ips` by the hour and `extra_metrics` by the month cost also without traffic |
 
 ## Connects to
 
@@ -38,13 +38,13 @@ With only the required inputs you get a site for a private S3 bucket: HTTPS only
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `edge_locations` | `"cheapest"` | `"cheapest"` | `"all"` | `"all"` |
+| `edge_locations` | `"cheapest"` | `"cheapest"` | `"cheapest"` | `"cheapest"` |
 | `logs.create` | `true` | `true` | `true` | `true` |
 | `logs.retention_in_days` | `3` | `14` | `30` | `90` |
-| `extra_metrics` | `false` | `false` | `true` | `true` |
+| `extra_metrics` | `false` | `false` | `false` | `false` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-HTTPS, the oldest TLS version, the security headers and the web ACL are the same in every environment. Test a change of prod with `staging` and `rollout`.
+HTTPS, the oldest TLS version, the security headers and the web ACL are the same in every environment. Test a change of prod with `staging` and `rollout`. `edge_locations = "all"` only when somebody asks for fast pages everywhere. With `"cheapest"` visitors in India, the rest of Asia, Australia, New Zealand, South America, Africa and the Middle East are served from farther away, so pages are slower for them. `"most"` brings India, Asia, Africa and the Middle East back.
 
 ## Architecture & Managed Resources
 
@@ -184,7 +184,7 @@ Checked with provider 6.75.0 on 2026-12-25.
 | Public access | **The site is public.** Limit it with `web_acl_arn`, `countries`, `key_groups` or `client_certificates`. |
 | High availability | Run by AWS all over the world. `origin_groups` for the origin. |
 | Secrets | None. `headers` of an origin are readable in the state: no passwords there. |
-| Cost | By traffic and requests: [prices](https://aws.amazon.com/cloudfront/pricing/). `edge_locations = "cheapest"` costs less. |
+| Cost | By traffic and requests: [prices](https://aws.amazon.com/cloudfront/pricing/). `edge_locations` other than the default `"cheapest"` costs more. |
 
 ### Alarms
 
@@ -243,7 +243,7 @@ These cannot be combined: a list with only IPv4 in `static_ips` and `ipv6 = true
 | `minimum_tls` | `TLSv1.2_2021`, `TLSv1.2_2025` or `TLSv1.3_2025`. | `string` | `"TLSv1.2_2025"` | No |
 | `index_file` | File for `/`. | `string` | `null` | No |
 | `single_page_app` | Unknown addresses get `index.html`. | `bool` | `false` | No |
-| `edge_locations` | `all`, `most` or `cheapest`. | `string` | `"all"` | No |
+| `edge_locations` | `all`, `most` or `cheapest`, see [Values by environment](#values-by-environment). | `string` | `"cheapest"` | No |
 | `ipv6` | Also answer over IPv6. | `bool` | `true` | No |
 | `http_version` | `http2and3`, `http3`, `http2` or `http1.1`. | `string` | `"http2and3"` | No |
 | `origins` | Label to `{ type, domain_name, path, function_arn, arn, vpc_origin = { id, account_id }, protocol = "https", http_port = 80, https_port = 443, ip_type, headers, client_certificate_arn, read_seconds = 30, keepalive_seconds = 5, complete_seconds, connect_attempts = 3, connect_seconds = 10, shield_region }`. | `map(object({...}))` | `**Required**` | Yes |
@@ -264,7 +264,7 @@ These cannot be combined: a list with only IPv4 in `static_ips` and `ipv6 = true
 | `client_certificates` | `{ bucket, key, region = "us-east-1", version, trust_store = { id }, mode = "required", show_ca_names = false, allow_expired = false }`. Needs `http_version = "http2"`. | `object({...})` | `null` | No |
 | `connection_function` | `{ code, comment, key_value_store }`. | `object({...})` | `null` | No |
 | `cache_tag_header` | Header with tags for copies. | `string` | `null` | No |
-| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Paid by the hour for each address.** Set `ipv6 = false` with it. | `object({...})` | `null` | No |
+| `static_ips` | `{ ip_count = 21, existing = { id } }`. **Paid by the hour for each address.** Needs `edge_locations = "all"`. Set `ipv6 = false` with it. | `object({...})` | `null` | No |
 | `staging` | This is the test copy of another site. Needs `http_version = "http2"`. | `bool` | `false` | No |
 | `rollout` | `{ staging_domain_name, percent = 5, header, value, sticky_seconds, enabled = true }`. Needs `http_version = "http2"`. | `object({...})` | `null` | No |
 | `tenant_parameters` | Name to `{ required = true, default, description }`. | `map(object({...}))` | `{}` | No |

@@ -16,7 +16,7 @@ Messages, events, workflows, APIs and email between the parts of a system.
 | [`appsync/graphql`](appsync/graphql/README.md) | AppSync | A GraphQL API: your schema, sign-in, tables, functions and other data sources, and joining the APIs of several teams |
 | [`appsync/events`](appsync/events/README.md) | AppSync | Live messages to many people over WebSocket, without a server and without GraphQL |
 | [`ses/sending`](ses/sending/README.md) | SES | Lets a domain send email: DKIM, safe settings, the list of DNS records, events, other senders |
-| [`ses/receiving`](ses/receiving/README.md) | SES Mail Manager | Receives email for a domain and stores, forwards or refuses it. **Has a fixed monthly price** |
+| [`ses/receiving`](ses/receiving/README.md) | SES Mail Manager | Receives email for a domain and stores, forwards or refuses it. **For mail from the internet it has a fixed monthly price** |
 
 ## Which one
 

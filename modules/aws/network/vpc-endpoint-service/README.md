@@ -12,7 +12,7 @@ waits until you accept it.
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each service that you offer to other VPCs or accounts |
-| Price while idle | None for you, only the load balancer. Who connects pays for the endpoint |
+| Price while idle | None for you, only the load balancer, and by the hour each other Region of `supported_regions` from which an endpoint is connected. Who connects pays for the endpoint |
 
 ## Connects to
 

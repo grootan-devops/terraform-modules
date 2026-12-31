@@ -135,8 +135,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = { for label, instance in aws_neptune_cluster_instance.this : label => "${instance.identifier} ${instance.availability_zone} ${instance.instance_class} ${instance.promotion_tier}" } == { a = "shop-prod-graph-a us-east-1a db.r8g.large 1", b = "shop-prod-graph-b us-east-1b db.r8g.large 1" }
-    error_message = "Two instances in two zones."
+    condition     = { for label, instance in aws_neptune_cluster_instance.this : label => "${instance.identifier} ${instance.availability_zone} ${instance.instance_class} ${instance.promotion_tier}" } == { a = "shop-prod-graph-a us-east-1a db.r8g.large 1" }
+    error_message = "One instance by default."
   }
 
   assert {
@@ -215,7 +215,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_neptune_cluster.this.cluster_identifier == "shop-prod-graph" && length(aws_neptune_cluster_instance.this) == 2 && aws_neptune_cluster.this.port == 8182 && aws_neptune_cluster.this.iam_database_authentication_enabled && aws_neptune_cluster.this.deletion_protection && aws_neptune_cluster.this.backup_retention_period == 7 && length(module.log_group) == 0 && length(output.alarm_arns) == 0
+    condition     = aws_neptune_cluster.this.cluster_identifier == "shop-prod-graph" && length(aws_neptune_cluster_instance.this) == 1 && aws_neptune_cluster.this.port == 8182 && aws_neptune_cluster.this.iam_database_authentication_enabled && aws_neptune_cluster.this.deletion_protection && aws_neptune_cluster.this.backup_retention_period == 7 && length(module.log_group) == 0 && length(output.alarm_arns) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -463,7 +463,7 @@ run "endpoints_off" {
   state_key = "endpoints"
 
   assert {
-    condition     = length(aws_neptune_cluster_endpoint.this) == 0 && length(aws_neptune_cluster_instance.this) == 2 && aws_neptune_cluster.this.id == run.endpoints_on.id
+    condition     = length(aws_neptune_cluster_endpoint.this) == 0 && length(aws_neptune_cluster_instance.this) == 1 && aws_neptune_cluster.this.id == run.endpoints_on.id
     error_message = "The endpoints must go, and the cluster must stay."
   }
 }
@@ -706,7 +706,7 @@ run "global_join" {
   }
 
   assert {
-    condition     = aws_neptune_cluster.this.global_cluster_identifier == "shop-prod-graph-global" && length(aws_neptune_cluster_instance.this) == 2 && length(aws_neptune_global_cluster.this) == 0 && output.global_id == null
+    condition     = aws_neptune_cluster.this.global_cluster_identifier == "shop-prod-graph-global" && length(aws_neptune_cluster_instance.this) == 1 && length(aws_neptune_global_cluster.this) == 0 && output.global_id == null
     error_message = "The cluster must join, and must not make a second global database."
   }
 }
@@ -847,13 +847,32 @@ run "alarms_on" {
   }
 
   assert {
-    condition     = join(",", keys(output.alarm_arns)) == "cpu,queued_requests,replica_lag,server_errors,storage_left"
+    condition     = join(",", keys(output.alarm_arns)) == "cpu,queued_requests,server_errors,storage_left"
     error_message = "Only the alarms with a good default must exist."
   }
 
   assert {
     condition     = local.alarms["cpu"].threshold == 80 && local.alarms["cpu"].dimensions["DBClusterIdentifier"] == "shop-prod-graph" && local.alarms["cpu"].namespace == "AWS/Neptune" && local.alarms["cpu"].comparison_operator == "GreaterThanThreshold" && local.alarms["storage_left"].comparison_operator == "LessThanThreshold" && local.alarms["storage_left"].threshold == 10995116277760
     error_message = "The alarms must watch this cluster in the right direction."
+  }
+}
+
+run "two_instances" {
+  command = plan
+
+  variables {
+    instances = { a = {}, b = {} }
+    alarms    = { create = true }
+  }
+
+  assert {
+    condition     = { for label, instance in aws_neptune_cluster_instance.this : label => instance.availability_zone } == { a = "us-east-1a", b = "us-east-1b" }
+    error_message = "A second instance goes to another zone."
+  }
+
+  assert {
+    condition     = contains(keys(local.alarms), "replica_lag") && local.alarms["replica_lag"].threshold == 1000
+    error_message = "With a reader there is an alarm for its lag."
   }
 }
 
@@ -930,7 +949,7 @@ run "alerts_on" {
   }
 
   assert {
-    condition     = aws_neptune_event_subscription.alert["operations-instances"].source_type == "db-instance" && aws_neptune_event_subscription.alert["operations-instances"].source_ids == toset(["shop-prod-graph-a", "shop-prod-graph-b"]) && aws_neptune_event_subscription.alert["operations-instances"].event_categories == toset(["availability", "failover", "failure", "maintenance", "notification"]) && !aws_neptune_event_subscription.alert["backups-instances"].enabled
+    condition     = aws_neptune_event_subscription.alert["operations-instances"].source_type == "db-instance" && aws_neptune_event_subscription.alert["operations-instances"].source_ids == toset(["shop-prod-graph-a"]) && aws_neptune_event_subscription.alert["operations-instances"].event_categories == toset(["availability", "failover", "failure", "maintenance", "notification"]) && !aws_neptune_event_subscription.alert["backups-instances"].enabled
     error_message = "The instances must send their own events, and a paused alert is off."
   }
 }
@@ -1451,6 +1470,7 @@ run "wrong_scaling_max" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 16 }
   }
 
@@ -1461,6 +1481,7 @@ run "wrong_scaling_max_zero" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 0 }
   }
 
@@ -1471,6 +1492,7 @@ run "wrong_scaling_cpu" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 3, cpu_percent = 95 }
   }
 
@@ -1504,6 +1526,7 @@ run "wrong_scaling_joined" {
 
   variables {
     global              = { id = "shop-global" }
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 3 }
   }
 
@@ -2338,8 +2361,8 @@ run "analytics_alarms" {
   }
 
   assert {
-    condition     = length(setsubtract(["fraud_cpu", "fraud_queued_requests", "fraud_server_errors", "fraud_throttled_requests", "my-lab_client_errors", "my-lab_queued_requests", "my-lab_server_errors", "my-lab_storage", "my-lab_throttled_requests"], keys(output.alarm_arns))) == 0 && length(output.alarm_arns) == 14
-    error_message = "Each graph must have its own alarms next to the five of the cluster."
+    condition     = length(setsubtract(["fraud_cpu", "fraud_queued_requests", "fraud_server_errors", "fraud_throttled_requests", "my-lab_client_errors", "my-lab_queued_requests", "my-lab_server_errors", "my-lab_storage", "my-lab_throttled_requests"], keys(output.alarm_arns))) == 0 && length(output.alarm_arns) == 13
+    error_message = "Each graph must have its own alarms next to the four of the cluster."
   }
 
   assert {
@@ -2579,6 +2602,7 @@ run "wrong_schedule_label" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 5, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } }
   }
 
@@ -2589,6 +2613,7 @@ run "wrong_schedule_expression" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } }
   }
 
@@ -2599,6 +2624,7 @@ run "wrong_schedule_limits" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } }
   }
 
@@ -2609,6 +2635,7 @@ run "wrong_schedule_low" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } }
   }
 
@@ -2619,6 +2646,7 @@ run "wrong_schedule_high" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 16 } } }
   }
 

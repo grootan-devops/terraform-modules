@@ -4,6 +4,8 @@ Runs container jobs that start, do their work and end, such as reports, imports 
 
 With only the required inputs you get jobs on Fargate, without any server: a queue, a job definition, protected logs, and roles with only the rights that they need. **Nothing runs, and nothing costs money, until somebody starts a job.**
 
+A job has the smallest size, 0.25 vCPU and 512 MiB, and runs on ARM (Graviton) processors, which cost less. **Build your images for ARM:** `docker build --platform linux/arm64`. For an image for Intel or AMD set `job_definitions[*].architecture = "x86_64"` on Fargate, and `compute_environments[*].instance_types = ["default_x86_64"]` with `ec2` and `eks`. A job runs once: when it or its server fails, it is not started again until you set `attempts` above 1. The environments are in two zones already.
+
 ## At a glance
 
 | Fact | Value |
@@ -89,17 +91,23 @@ flowchart LR
 | You need | Use |
 | --- | --- |
 | Most jobs | `runs_on = "fargate"`, the default |
+| More speed or memory | `vcpus` and `memory_mib` of the job |
+| An image for Intel or AMD | `architecture = "x86_64"` on Fargate, `instance_types = ["default_x86_64"]` or x86 types on servers |
 | The same for less money, when a job may start again | `spot = true`, with `attempts` above 1 |
-| GPUs, more than 32 vCPUs, or one job on many servers | `runs_on = "ec2"` |
+| GPUs, more than 32 vCPUs, or one job on many servers | `runs_on = "ec2"`, for GPUs with `gpu = true` and `instance_types` such as `g6` |
 | Jobs in a Kubernetes cluster that you have already | `runs_on = "eks"` with `eks_cluster` |
 | Jobs at a time, or when a file arrives | `schedules`, `events` |
 | Fair sharing between teams | `scheduling_policies` |
 
-`runs_on` of a job and of the first environment of its queue must be the same. A queue has only one kind, and **only one processor type**: x86 and ARM cannot share a queue.
+`runs_on` of a job and of the first environment of its queue must be the same. A queue has only one kind.
+
+**Processor.** On Fargate each job has its own `architecture`, and ARM and x86 jobs share a queue. With `ec2` and `eks` the `instance_types` of the environment choose it: `default_arm64`, the default, `default_x86_64`, or types and families. One environment and one queue have one processor type. A job without `architecture` follows the servers. The plan stops when the `architecture` of a job fits no environment, or not the queue of its schedule or event. Jobs that your app starts are not checked.
+
+**Disk of a server.** Left out it has the size of the image of AWS: 30 GiB on `ec2` and 20 GiB on `eks`. Raise `root_disk.size` for big images or much temporary data, and set it when your own `image_id` is bigger.
 
 ### Sizes on Fargate
 
-`vcpus` and `memory_mib` count for the job with all its `sidecars`. AWS offers [these pairs](https://docs.aws.amazon.com/batch/latest/APIReference/API_ResourceRequirement.html), others fail at plan:
+`vcpus` and `memory_mib` count for the job with all its `sidecars`. Left out they are 0.25 and 512: for more than 2048 MiB set `vcpus` too. AWS offers [these pairs](https://docs.aws.amazon.com/batch/latest/APIReference/API_ResourceRequirement.html), others fail at plan:
 
 | `vcpus` | `memory_mib` |
 | --- | --- |
@@ -119,8 +127,8 @@ flowchart LR
 | `image` | Required | Image with tag or digest. Rights for a private ECR repository are added by themselves |
 | `runs_on` | `fargate` | `fargate`, `ec2` or `eks` |
 | `command`, `parameters` | None | `Ref::day` in the command takes the parameter `day` |
-| `vcpus`, `memory_mib`, `gpus` | 1, 2048, 0 | Size. No GPUs on Fargate |
-| `architecture` | `x86_64` | Or `arm64`, which costs less. Only for Fargate, servers follow `instance_types`. **`compute/ecs` and `compute/lambda` start with `arm64`:** set it for an image that both run |
+| `vcpus`, `memory_mib`, `gpus` | 0.25 (1 on `ec2`), 512, 0 | Size. `ec2` takes whole vCPUs. No GPUs on Fargate |
+| `architecture` | `arm64` on Fargate, the servers on `ec2` and `eks` | `arm64` or `x86_64`. The image must be built for it. On servers it is only compared with their `instance_types` |
 | `user`, `readonly_root_filesystem` | From the image, `true` | User, or `user:group`, on EKS as numbers such as `1000:1000`. With a read-only disk give the job a volume for `/tmp` |
 | `run_as_non_root` | `false` | Only EKS: Kubernetes does not start the container when it would run as root |
 | `environment`, `secrets` | None | Plain values, and the ARN of a secret or SSM parameter |
@@ -290,9 +298,10 @@ AWS sends the Batch numbers as well as it can, and one can be missing. A job tha
 | You see | Reason | Do |
 | --- | --- | --- |
 | A job stays in `RUNNABLE` | Nothing fits, the key blocks the servers, or there is no way to the internet | Read its status reason, and see `queue_blocked`. `cancel_stuck_after` frees the queue |
+| `OutOfMemoryError`, or a job that ends with exit code 137 | The smallest size is too small | Raise `memory_mib`, and `vcpus` with it |
 | `CannotPullContainerError` | No way to ECR, or the repository of another account does not allow `execution_role_arn` | NAT gateway or endpoints for `ecr.api`, `ecr.dkr`, `s3` and `logs` |
 | `ResourceInitializationError` with a secret | The key of the secret is another one | `secrets_kms_key_arns` |
-| `exec format error` | Image and `architecture` do not match | Build the image for this processor |
+| `exec format error` | The image is not built for the processor of the job, ARM by default | `docker build --platform linux/arm64`, or `architecture = "x86_64"` on Fargate and `instance_types = ["default_x86_64"]` on servers |
 | `Read-only file system` | The job writes outside its volumes | A volume for this folder |
 | Status reason `Host EC2 ... terminated` | AWS took a Spot server back | `attempts` above 1 |
 | An environment is `INVALID` | See its status reason | [Guide](https://docs.aws.amazon.com/batch/latest/userguide/troubleshooting.html) |
@@ -335,7 +344,7 @@ These cannot be combined: `execution_role` with `execution_policy_arns` or `exec
 | `environment` | `sandbox`, `dev`, `test`, `qa`, `uat`, `staging`, `preprod` or `prod`. Changes no default. | `string` | `**Required**` | Yes |
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
-| `compute_environments` | By label: `{ subnet_ids, security_group_ids, runs_on = "fargate", max_vcpus = 16, spot = false, enabled = true, one_zone = false }`. For `ec2` and `eks` also `{ instance_types = ["default_x86_64"], min_vcpus = 0, gpu = false, detailed_monitoring = false, image_id, user_data, placement_group, max_price_percent, public_ips = false, root_disk = { device_name = "/dev/xvda", size = 30, iops = 3000, throughput = 125 }, update = { stop_jobs = false, wait_minutes = 30 } }`. | `map(object({...}))` | `**Required**` | Yes |
+| `compute_environments` | By label: `{ subnet_ids, security_group_ids, runs_on = "fargate", max_vcpus = 16, spot = false, enabled = true, one_zone = false }`. For `ec2` and `eks` also `{ instance_types = ["default_arm64"], min_vcpus = 0, gpu = false, detailed_monitoring = false, image_id, user_data, placement_group, max_price_percent, public_ips = false, root_disk = { device_name = "/dev/xvda", size (30 on `ec2`, 20 on `eks`), iops = 3000, throughput = 125 }, update = { stop_jobs = false, wait_minutes = 30 } }`. | `map(object({...}))` | `**Required**` | Yes |
 | `eks_cluster` | `{ arn, namespace, node_role_arn, manage_access = true }`. | `object({...})` | `null` | With `runs_on = "eks"` |
 | `scheduling_policies` | By label: `{ weights = {}, decay_seconds = 3600, reserve_percent = 0 }`. | `map(object({...}))` | `{}` | No |
 | `job_queues` | By label: `{ compute_environments, priority = 1, scheduling_policy, cancel_stuck_after = { no_capacity, too_big, wrong_requirements }, enabled = true }`. | `map(object({...}))` | `**Required**` | Yes |

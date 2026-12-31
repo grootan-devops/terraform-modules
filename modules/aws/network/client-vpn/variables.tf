@@ -147,7 +147,7 @@ variable "authentication" {
 }
 
 variable "vpc" {
-  description = "Connect the endpoint to a VPC: id; subnet_ids, one subnet per zone by a label that you choose, at least two or one with allow_single_zone, each /27 or larger; security_group_ids, 1 to 5 groups of that VPC whose outbound rules say what connected people can reach. Set this or transit_gateway. Changing to the other one replaces the endpoint."
+  description = "Connect the endpoint to a VPC: id; subnet_ids, one subnet per zone by a label that you choose, at least one, each /27 or larger. With one, nobody can connect while its zone fails; a second zone is high availability, and each has a price by the hour; security_group_ids, 1 to 5 groups of that VPC whose outbound rules say what connected people can reach. Set this or transit_gateway. Changing to the other one replaces the endpoint."
   type = object({
     id                 = string
     subnet_ids         = map(string)
@@ -166,8 +166,8 @@ variable "vpc" {
   }
 
   validation {
-    condition     = var.vpc == null || try(length(var.vpc.subnet_ids) >= (var.allow_single_zone ? 1 : 2), false)
-    error_message = "vpc.subnet_ids needs subnets in at least two zones, or one with allow_single_zone = true."
+    condition     = var.vpc == null || try(length(var.vpc.subnet_ids) >= 1, false)
+    error_message = "vpc.subnet_ids needs at least one subnet."
   }
 
   validation {
@@ -191,7 +191,7 @@ variable "vpc" {
 }
 
 variable "transit_gateway" {
-  description = "Connect the endpoint to a transit gateway instead of a VPC: id, and availability_zones, 2 to 5 zone names. The hub needs its own cidr_blocks, and takes the attachment in attachments with type client-vpn. No security groups work here. Set this or vpc. Any change, also of the zones, replaces the endpoint."
+  description = "Connect the endpoint to a transit gateway instead of a VPC: id, and availability_zones, 1 to 5 zone names; two or more are high availability. The hub needs its own cidr_blocks, and takes the attachment in attachments with type client-vpn. No security groups work here. Set this or vpc. Any change, also of the zones, replaces the endpoint."
   type = object({
     id                 = string
     availability_zones = set(string)
@@ -205,11 +205,11 @@ variable "transit_gateway" {
 
   validation {
     condition = var.transit_gateway == null || try(
-      length(var.transit_gateway.availability_zones) >= 2 && length(var.transit_gateway.availability_zones) <= 5 &&
+      length(var.transit_gateway.availability_zones) >= 1 && length(var.transit_gateway.availability_zones) <= 5 &&
       alltrue([for zone in var.transit_gateway.availability_zones : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9][a-z]$", zone))]),
       false
     )
-    error_message = "transit_gateway.availability_zones must be 2 to 5 zone names, such as eu-central-1a."
+    error_message = "transit_gateway.availability_zones must be 1 to 5 zone names, such as eu-central-1a."
   }
 }
 
@@ -504,11 +504,4 @@ variable "alarms" {
     condition     = var.alarms.sns_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alarms.sns_topic_arn))
     error_message = "alarms.sns_topic_arn must be the ARN of a standard SNS topic. Got \"${coalesce(var.alarms.sns_topic_arn, "null")}\"."
   }
-}
-
-variable "allow_single_zone" {
-  description = "Allow only one zone in vpc.subnet_ids. Each zone has a price by the hour, so one is enough for dev. When this zone fails, nobody can connect."
-  type        = bool
-  default     = false
-  nullable    = false
 }

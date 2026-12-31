@@ -59,7 +59,7 @@ variable "tags" {
 }
 
 variable "canaries" {
-  description = "Canaries by key. Each is a script that runs on a schedule and needs zip_file, or s3_bucket and s3_key. See the README for every field."
+  description = "Canaries by key. Each is a script that runs on a schedule, every 15 minutes when schedule is left out, and needs zip_file, or s3_bucket and s3_key. See the README for every field."
   type = map(object({
     handler               = optional(string, "index.handler")
     zip_file              = optional(string)
@@ -67,7 +67,7 @@ variable "canaries" {
     s3_key                = optional(string)
     s3_version            = optional(string)
     runtime               = optional(string, "playwright")
-    schedule              = optional(string, "rate(5 minutes)")
+    schedule              = optional(string, "rate(15 minutes)")
     duration_in_seconds   = optional(number, 0)
     timeout_in_seconds    = optional(number)
     max_retries           = optional(number, 0)

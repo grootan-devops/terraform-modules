@@ -2,7 +2,7 @@
 
 Runs your containers as apps that are always there: websites, APIs and workers. One call makes the cluster and all its apps. AWS starts the copies, replaces broken ones, adds more under load and brings out new versions.
 
-With only the required inputs you get an empty cluster without cost. **An app needs only an image, and a port when it takes requests.** It then runs as two copies on Fargate, without servers, with its own roles, an encrypted log group and a release that goes back by itself when it fails.
+With only the required inputs you get an empty cluster without cost. **An app needs only an image, and a port when it takes requests.** It then runs as one copy on Fargate, without servers, with its own roles, an encrypted log group and a release that goes back by itself when it fails. When the one copy fails, the app is down until AWS has started a new one. `copies.min = 2` or more turns high availability on.
 
 For jobs that start and end, use [`compute/batch`](../batch/README.md), or start one at a time with [`integration/eventbridge/scheduler`](../../integration/eventbridge/scheduler/README.md).
 
@@ -53,14 +53,14 @@ For jobs that start and end, use [`compute/batch`](../batch/README.md), or start
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
 | `cluster.default_capacity` | `{ fargate_spot = {} }` | `{ fargate_spot = {} }` | `{ fargate = {} }` | `{ fargate = {} }` |
-| `cluster.container_insights` | `"off"` | `"basic"` | `"enhanced"` | `"enhanced"` |
+| `cluster.container_insights` | `"off"` | `"basic"` | `"basic"` | `"basic"` |
 | `cluster.log_retention_in_days` | `3` | `14` | `30` | `90` |
-| `services[*].copies.min` | `1` | `2` | `2` | `3` |
+| `services[*].copies.min` | `1` | `1` | `1` | `1` |
 | `services[*].copies.max` | `2` | `4` | `6` | `20` |
 | `services[*].logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-The image must be in the registry before the first apply, or no copy starts. Set `vcpus` and `memory_mib` by what the app needs, the same in preprod and prod. `alerts` from uat on. In dev a schedule can stop the apps at night: `scaling.schedules` with `min = 0`.
+The image must be in the registry before the first apply, or no copy starts. Set `vcpus` and `memory_mib` by what the app needs, the same in preprod and prod. One copy is the start everywhere, on Fargate Spot only in dev and uat: the app is down while a failed or stopped copy starts again. Only when somebody asks for high availability: `copies.min = 2` or more, and `fargate` in every environment. **Images are for ARM:** `architecture` is `arm64` by default, which costs less, so build your images for ARM64; `architecture = "x86_64"` switches a service to Intel. With own servers start with `t4g.small`, also in prod. `alerts` from uat on. In dev a schedule can stop the apps at night: `scaling.schedules` with `min = 0`.
 
 ## Architecture & Managed Resources
 
@@ -141,7 +141,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 | `service_connect` | Off | See [Calls between apps](#calls-between-apps) |
 | `vpc_lattice`, `cloud_map` | Off | `{ <label> = { target_group_arn, port } }` and `{ registry_arn, port }`. Only with rolling releases |
 | `release` | Rolling, by Terraform | See [Releases](#releases) |
-| `copies`, `scaling` | 2 copies | See [Number of copies](#number-of-copies) |
+| `copies`, `scaling` | 1 copy | See [Number of copies](#number-of-copies) |
 | `shell_access` | `false` | See [A shell in a container](#a-shell-in-a-container) |
 | `role`, `managed_policy_arns`, `inline_policies` | An empty role | What your code may do. `inline_policies` is a name to a policy as JSON: `{ database = module.database.connect_policy_json }` |
 | `execution_role`, `execution_policy_arns` | Made by the module | Starts the containers |
@@ -167,7 +167,7 @@ Each service stands alone: adding, changing or removing one does not touch the o
 
 ### Number of copies
 
-`copies = { min = 2 }` is a fixed number. With `max` above `min`, AWS changes it in between. Two copies are the default, because one zone or one release can then fail without an outage. `min = 1` costs half, and the app is away for a moment when its copy breaks.
+`copies = { min = 2 }` is a fixed number. With `max` above `min`, AWS changes it in between. One copy is the default: when it fails, or its zone does, the app is down until AWS has started a new one. A rolling release starts the new copy before it stops the old one. `copies = { min = 2 }` or more turns high availability on, with copies in two zones.
 
 | `scaling` | Holds or does | Good for |
 | --- | --- | --- |
@@ -248,7 +248,7 @@ aws ecs update-service --cluster shop-prod-main --service shop-prod-main-web --t
 
 - With a network load balancer AWS waits 10 more minutes in each traffic step.
 - **From `rolling` to another type:** first add `release` in `load_balancers` and apply, then change `type`. Leave `release` in `load_balancers` when you go back to `rolling`: users may be on the other target group.
-- `min_healthy` (100) and `max_healthy` (200) are only for `rolling`. On own servers without room for more copies, take `min_healthy = 50, max_healthy = 100`.
+- `min_healthy` (100) and `max_healthy` (200) are only for `rolling`. On own servers without room for more copies, take `min_healthy = 50, max_healthy = 100` with two copies or more, and `min_healthy = 0, max_healthy = 100` with one: the app is then down during the release. A pair that leaves no room to start or stop a copy fails at plan.
 - **A release fails** when copies do not start or get healthy, or when an alarm in `alarm_names` fires. With `auto_rollback` (on) AWS goes back. Terraform does not see it unless `wait_until_done = true`: the apply then waits and fails too. The next plan shows the new version again.
 - **When one of the alarms fires already at the start of a release, AWS watches none of them during this release.**
 - The first version has nothing to go back to: AWS stops trying, and the service stays without copies.
@@ -320,7 +320,7 @@ Only containers with `read_only = false` can be opened, because AWS writes files
 | Costs while nothing runs | Nothing | Nothing: idle servers go away (`idle_seconds`) | The servers that your group keeps |
 
 - One service uses one kind only. **Move it with a new label:** AWS says on [one page](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/capacity-launch-type-comparison.html) that every move is possible, and on [another](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-capacity-providers.html) that a move between Fargate and own servers is not. With `managed_by = "pipeline"` release a version for the new kind first.
-- On Spot AWS stops a copy after a warning of two minutes, and does not start it on normal capacity instead. `capacity = { fargate = { base = 2, weight = 0 }, fargate_spot = {} }` keeps two copies safe.
+- On Spot AWS stops a copy after a warning of two minutes, and does not start it on normal capacity instead. `capacity = { fargate = { base = 2, weight = 0 }, fargate_spot = {} }` keeps the first two copies safe.
 
 ### Managed servers
 
@@ -330,7 +330,7 @@ Only containers with `read_only = false` can be opened, because AWS writes files
 - Changed limits, disk, subnets and security groups count for new servers. For a larger change add a new label, move the services, then remove the old one.
 - **`spot` cannot change**: the plan stops, because AWS would have to delete servers in use. Add another label.
 - **An own limit cannot be taken back to "AWS picks"**, and `idle_seconds` not to null: the provider does not send the removal, and the plan shows the change again and again. Add another label.
-- The disk holds images and data of all apps on the server. AWS encrypts it as the account does for EBS: turn on encryption by default with `account-settings/ec2`. With your own key as that default, `infrastructure_role_arn` probably has to be in its key policy (not confirmed).
+- The disk holds images and data of all apps on the server. It is 30 GiB, [the least that the guide of AWS allows](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ManagedInstances.html) (its API reference says 10); raise `disk_size_gib` for large or many images. AWS encrypts it as the account does for EBS: turn on encryption by default with `account-settings/ec2`. With your own key as that default, `infrastructure_role_arn` probably has to be in its key policy (not confirmed).
 - Keys of `tags` may have only letters, digits and `- _ + = , . @ :`. The same counts for `default_tags` of the provider, which the module cannot check.
 
 ### Own servers
@@ -347,7 +347,7 @@ module "servers" {
   kms_key_arn = module.kms.arn
   tags        = { AmazonECSManaged = "true" }
 
-  instance_type       = "m7g.large"
+  instance_type       = "t4g.small"
   image               = { ssm_parameter_name = "/aws/service/ecs/optimized-ami/amazon-linux-2023/arm64/recommended/image_id" }
   user_data           = "#!/bin/bash\necho ECS_CLUSTER=${module.ecs.name} >> /etc/ecs/ecs.config\n"
   metadata            = { hop_limit = 2 }
@@ -358,6 +358,8 @@ module "servers" {
   rolling_update      = { protected_servers = "Refresh" }
 }
 ```
+
+`t4g.small` is a small ARM type to start with: without [more network cards](../../account-settings/ecs/README.md), which `t` types do not have, it holds two copies. For Intel take a type such as `t3.small`, the `x86_64` image of ECS and `architecture = "x86_64"`.
 
 and here `own_servers = { ec2 = { auto_scaling_group_arn = module.servers.arn, protect = true } }`. Both can be in one stack.
 
@@ -502,7 +504,7 @@ service_principals = {
 | Alarms | Off. See [Alarms](#alarms) and [Alerts](#alerts). |
 | IAM | Small roles for each service, see [Rights](#rights). You can add policies, `permissions_boundary_arn` or own roles. |
 | Public access | None. `network.public_ip = true` of a service gives its copies a public address. |
-| High availability | Two copies in two zones, and AWS keeps them balanced. `one_zone = true` allows one zone. |
+| High availability | **Off:** one copy. `copies.min = 2` or more turns it on: AWS then spreads the copies over two zones and keeps them balanced. `one_zone = true` allows one zone. |
 | Secrets | Only ARNs, and none is created. A copy gets the value when it starts: **after a change of the secret start a new release.** |
 | Cost | The cluster is free. You pay for [Fargate](https://aws.amazon.com/fargate/pricing/) or [servers](https://aws.amazon.com/ec2/pricing/) while copies run, twice as much during a release. Managed servers cost [a fee of AWS](https://aws.amazon.com/ecs/managed-instances/pricing/) on top. Container Insights and alarms cost extra. |
 
@@ -599,7 +601,7 @@ Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test 
 
 ## Usage Example
 
-The code: [`examples/main.tf`](examples/main.tf).
+The code: [`examples/main.tf`](examples/main.tf). Start small and on ARM: apps on Fargate with the default size and `arm64`, own servers with `t4g.small`. Images must be built for ARM64, or set `architecture = "x86_64"`.
 
 - `ecs` makes the cluster with managed and own servers, an agent on each managed server, and four services: a website with canary releases behind a load balancer, a worker that a queue starts and stops, an API on managed servers that a pipeline releases, and reports packed on own servers.
 - `partner_apps` adds the app of another team to this cluster with `existing_cluster`. Its logs use the key of AWS.
@@ -622,7 +624,7 @@ The certificate, the secret, the namespace, the function and the Auto Scaling gr
 | `cluster` | `{ default_capacity = { fargate = { weight = 1, base = 0 } }, container_insights = "off", shell_logs = false, log_retention_in_days = 3, namespace = { arn } }`. `container_insights` is `off`, `basic` or `enhanced` (paid). | `object({...})` | `{}` | No |
 | `existing_cluster` | `{ arn }` of a cluster of this account and Region, in place of a new one. | `object({ arn })` | `null` | No |
 | `cluster_details` | Only with `existing_cluster`: the output `cluster_details` of the call that made the cluster. | `object({...})` | `{}` | No |
-| `managed_servers` | Servers that AWS looks after, by label: `{ subnet_ids, security_group_ids, spot = false, vcpus = { min, max }, memory_gib = { min, max }, gpus = { min, max }, instance_types = [], disk_size_gib = 80, idle_seconds, detailed_monitoring = false, one_zone = false, public_ips = false }`. | `map(object({...}))` | `{}` | No |
+| `managed_servers` | Servers that AWS looks after, by label: `{ subnet_ids, security_group_ids, spot = false, vcpus = { min, max }, memory_gib = { min, max }, gpus = { min, max }, instance_types = [], disk_size_gib = 30, idle_seconds, detailed_monitoring = false, one_zone = false, public_ips = false }`. | `map(object({...}))` | `{}` | No |
 | `managed_server_roles` | `{ infrastructure_role = { arn }, infrastructure_policy_arns = [], server_role = { arn }, server_policy_arns = [] }`. | `object({...})` | `{}` | No |
 | `own_servers` | Your EC2 servers, by label: `{ auto_scaling_group_arn, target_percent = 100, warmup_seconds = 300, protect = false }`. | `map(object({...}))` | `{}` | No |
 | `daemons` | Agents on every managed server, by label: `{ image, servers, vcpus = 0.25, memory_mib = 512, command = [], environment_variables = {}, secrets = {}, secrets_kms_key_arns = [], health_check = { command, interval_seconds = 30, timeout_seconds = 5, retries = 3, start_period_seconds = 30 }, user, read_only = true, privileged = false, capabilities = [], drop_capabilities = [], temp_folders = { <path> = <MiB> }, limits = { <name> = { soft, hard } }, stop_timeout_seconds, restart = { after_seconds = 300, ignored_exit_codes = [] }, host_folders = { <name> = { host_path, path, read_only = true } }, drain_percent = 25, wait_minutes = 0, alarm_names = [], managed_policy_arns = [], inline_policies = {}, role = { arn }, execution_role = { arn }, execution_policy_arns = [], logs = { create = true, retention_in_days = 3 } }`. | `map(object({...}))` | `{}` | No |

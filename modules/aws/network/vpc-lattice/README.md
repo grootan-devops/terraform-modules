@@ -24,7 +24,7 @@ With `service_network = {}` alone you get an empty network that checks every req
 | --- | --- |
 | Layer | `app` |
 | Create it | One service network for each environment. Each team adds its own services to it |
-| Price while idle | Each service by the hour. A resource gateway has no fixed price for you |
+| Price while idle | Each service and each resource in a service network by the hour. A resource gateway has no fixed price for you |
 
 ## Connects to
 

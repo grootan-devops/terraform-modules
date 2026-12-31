@@ -157,7 +157,7 @@ module "web" {
   name        = "web"
   tags        = { Team = "web" }
 
-  instance_type      = "m7g.large"
+  instance_type      = "t4g.small"
   security_group_ids = [module.server_security_group.id]
   target_group_arns  = module.load_balancer.target_group_arns
   kms_key_arn        = module.kms.arn
@@ -184,7 +184,7 @@ module "web" {
     subnet_ids           = module.vpc.subnet_ids["private"]
     min_size             = 2
     max_size             = 10
-    other_instance_types = ["m8g.large", "m6g.large"]
+    other_instance_types = ["t4g.medium", "m7g.large"]
     max_age_days         = 30
     on_abandoned_hook    = "retain"
   }

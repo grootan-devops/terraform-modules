@@ -15,7 +15,7 @@ That is not a gap, and a review does not flag it.
 | Deletion protection | **On by default**, caller can turn it off. Not for log groups | 3.8 |
 | Alarms | Offered, off by default | 3.1 |
 | AWS Backup | Offered where there is no native recovery, off by default | 3.2 |
-| High availability | Offered, default stated in the README | 3.5 |
+| High availability | Offered, off until the caller asks, default stated in the README | 3.5 |
 
 ## 3.0 The eleven points of every module
 
@@ -32,7 +32,7 @@ Check every new or reworked module against all eleven points, in the code and no
 | Alarms and alerts | Off by default, one switch for all and one for each, with thresholds; `alerts` for events without a metric | 3.1 |
 | IAM | Only the permissions needed, and the caller can add policies and a boundary | 3.4 |
 | Public access | Off, unless the caller asks for it with its own input | [08](08-design-considerations.md) section 8.3 |
-| High availability | More than one zone; a copy in another Region is a choice | 3.5 |
+| High availability | The module can run in more than one zone, when the caller asks; a copy in another Region is a choice | 3.5 |
 | Secrets | Only the ARN of a secret of the caller. Never in the Terraform state, never created | [08](08-design-considerations.md) section 8.3 |
 | Cost | Retention or a lifecycle rule for data that grows | [08](08-design-considerations.md) section 8.10 |
 
@@ -210,6 +210,8 @@ How `security/kms` itself builds key policies, grants and rotation is in
 
 Where the service has a setting for it, expose it in the `ha` object (for example `ha.multi_az`) and
 state the default in the README. A service that is Regional by design has no `ha` input.
+
+A module must **support** more than one zone, and its default is off: one copy, no standby. See file 08 section 8.4.
 
 ## 3.6 Tags and naming
 

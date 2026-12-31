@@ -164,26 +164,25 @@ variable "max_message_size_mb" {
 }
 
 variable "connection" {
-  description = "How mail servers connect. type is open (default, port 25, for the MX record of a domain), password (your apps sign in) or certificate (mutual TLS). open and certificate have a fixed monthly price, also while no mail comes and while enabled is false. password needs password_secret_arn, a secret with {\"password\": \"...\"} that you filled before. certificate needs ca_certificates (PEM), with revocation_lists as a choice. vpc_endpoint = { id } makes the endpoint private. ip_type is ipv4 or dual_stack. A change of type, vpc_endpoint or ip_type replaces the endpoint and its host name."
+  description = "How mail servers connect. type is required: open (port 25, for the MX record of a domain, which mail from the internet needs), password (your apps sign in, no mail from the internet) or certificate (mutual TLS). open and certificate have a fixed monthly price, also while no mail comes and while enabled is false. password needs password_secret_arn, a secret with {\"password\": \"...\"} that you filled before. certificate needs ca_certificates (PEM), with revocation_lists as a choice. vpc_endpoint = { id } makes the endpoint private. ip_type is ipv4 or dual_stack. A change of type, vpc_endpoint or ip_type replaces the endpoint and its host name."
   type = object({
-    type                = optional(string, "open")
+    type                = string
     password_secret_arn = optional(string, null)
     ca_certificates     = optional(string, null)
     revocation_lists    = optional(string, null)
     vpc_endpoint        = optional(object({ id = string }), null)
     ip_type             = optional(string, "ipv4")
   })
-  default  = {}
   nullable = false
 
   validation {
-    condition     = contains(["open", "password", "certificate"], var.connection.type) && contains(["ipv4", "dual_stack"], var.connection.ip_type)
-    error_message = "connection.type must be open, password or certificate, and connection.ip_type ipv4 or dual_stack. Got \"${var.connection.type}\" and \"${var.connection.ip_type}\"."
+    condition     = contains(["open", "password", "certificate"], coalesce(var.connection.type, "none")) && contains(["ipv4", "dual_stack"], var.connection.ip_type)
+    error_message = "connection.type must be set to open, password or certificate (open for mail from the internet, with a fixed monthly price), and connection.ip_type to ipv4 or dual_stack. Got \"${coalesce(var.connection.type, "null")}\" and \"${var.connection.ip_type}\"."
   }
 
   validation {
     condition     = (var.connection.type == "password") == (var.connection.password_secret_arn != null)
-    error_message = "connection.password_secret_arn is needed exactly when connection.type is password. Got type \"${var.connection.type}\"."
+    error_message = "connection.password_secret_arn is needed exactly when connection.type is password. Got type \"${coalesce(var.connection.type, "null")}\"."
   }
 
   validation {
@@ -193,7 +192,7 @@ variable "connection" {
 
   validation {
     condition     = (var.connection.type == "certificate") == (var.connection.ca_certificates != null) && (var.connection.type == "certificate" || var.connection.revocation_lists == null)
-    error_message = "connection.ca_certificates is needed exactly when connection.type is certificate, and only then connection.revocation_lists is allowed. Got type \"${var.connection.type}\"."
+    error_message = "connection.ca_certificates is needed exactly when connection.type is certificate, and only then connection.revocation_lists is allowed. Got type \"${coalesce(var.connection.type, "null")}\"."
   }
 
   validation {
@@ -225,7 +224,7 @@ variable "tls" {
 
   validation {
     condition     = var.tls != "optional" || var.connection.type == "open" || var.connection.type == "password" && var.connection.vpc_endpoint != null
-    error_message = "tls = \"optional\" works only with connection.type open, or password with a vpc_endpoint. Got type \"${var.connection.type}\"."
+    error_message = "tls = \"optional\" works only with connection.type open, or password with a vpc_endpoint. Got type \"${coalesce(var.connection.type, "null")}\"."
   }
 }
 

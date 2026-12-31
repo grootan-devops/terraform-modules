@@ -77,13 +77,13 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "m7g.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 3 && !aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && !aws_opensearch_domain.this.cluster_config[0].warm_enabled && !aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled && length(aws_opensearch_domain.this.cluster_config[0].node_options) == 0
-    error_message = "One small server in each zone."
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "m7g.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 1 && !aws_opensearch_domain.this.cluster_config[0].zone_awareness_enabled && length(aws_opensearch_domain.this.cluster_config[0].zone_awareness_config) == 0 && jsonencode(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == jsonencode(["subnet-0123456789abcdef0"]) && !aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && !aws_opensearch_domain.this.cluster_config[0].warm_enabled && !aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled && length(aws_opensearch_domain.this.cluster_config[0].node_options) == 0
+    error_message = "One small server in one zone."
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" && aws_opensearch_domain.this.ebs_options[0].volume_size == 50 && aws_opensearch_domain.this.ebs_options[0].iops == 3000 && aws_opensearch_domain.this.ebs_options[0].throughput == 125
-    error_message = "A gp3 disk with the free speed."
+    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" && aws_opensearch_domain.this.ebs_options[0].volume_size == 10 && aws_opensearch_domain.this.ebs_options[0].iops == 3000 && aws_opensearch_domain.this.ebs_options[0].throughput == 125
+    error_message = "The smallest gp3 disk, with the free speed."
   }
 
   assert {
@@ -97,7 +97,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 3 && jsonencode(aws_opensearch_domain.this.vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
+    condition     = length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 1 && jsonencode(aws_opensearch_domain.this.vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
     error_message = "The domain is private."
   }
 
@@ -258,13 +258,13 @@ run "back_to_defaults" {
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "m7g.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 3 && !aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && !aws_opensearch_domain.this.cluster_config[0].warm_enabled && !aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled && length(aws_opensearch_domain.this.cluster_config[0].node_options) == 0
-    error_message = "One small server in each zone."
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_type == "m7g.medium.search" && aws_opensearch_domain.this.cluster_config[0].instance_count == 1 && !aws_opensearch_domain.this.cluster_config[0].zone_awareness_enabled && !aws_opensearch_domain.this.cluster_config[0].dedicated_master_enabled && !aws_opensearch_domain.this.cluster_config[0].warm_enabled && !aws_opensearch_domain.this.cluster_config[0].multi_az_with_standby_enabled && length(aws_opensearch_domain.this.cluster_config[0].node_options) == 0
+    error_message = "One small server in one zone."
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" && aws_opensearch_domain.this.ebs_options[0].volume_size == 50 && aws_opensearch_domain.this.ebs_options[0].iops == 3000 && aws_opensearch_domain.this.ebs_options[0].throughput == 125
-    error_message = "A gp3 disk with the free speed."
+    condition     = aws_opensearch_domain.this.ebs_options[0].ebs_enabled && aws_opensearch_domain.this.ebs_options[0].volume_type == "gp3" && aws_opensearch_domain.this.ebs_options[0].volume_size == 10 && aws_opensearch_domain.this.ebs_options[0].iops == 3000 && aws_opensearch_domain.this.ebs_options[0].throughput == 125
+    error_message = "The smallest gp3 disk, with the free speed."
   }
 
   assert {
@@ -278,7 +278,7 @@ run "back_to_defaults" {
   }
 
   assert {
-    condition     = length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 3 && jsonencode(aws_opensearch_domain.this.vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
+    condition     = length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 1 && jsonencode(aws_opensearch_domain.this.vpc_options[0].security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
     error_message = "The domain is private."
   }
 
@@ -394,7 +394,7 @@ run "nulls_are_defaults" {
   }
 
   assert {
-    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && jsondecode(local.access_policy).Statement[2].Sid == "ReadApp" && length(output.alarm_arns) + length(output.log_group_arns) == 0
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 1 && aws_opensearch_domain.this.auto_tune_options[0].desired_state == "ENABLED" && jsondecode(local.access_policy).Statement[2].Sid == "ReadApp" && length(output.alarm_arns) + length(output.log_group_arns) == 0
     error_message = "Null must be the same as not set."
   }
 }
@@ -678,7 +678,10 @@ run "data_count_zones_fails" {
   command = plan
 
   variables {
-    data_nodes = { count = 2 }
+    subnets            = {}
+    security_group_ids = []
+    public_access      = { zones = 3 }
+    data_nodes         = { count = 2 }
   }
 
   expect_failures = [var.data_nodes]
@@ -703,6 +706,33 @@ run "data_own_disk_fails" {
   }
 
   expect_failures = [var.data_nodes]
+}
+
+run "or_nodes_start_with_their_smallest_disk" {
+  command = plan
+
+  variables {
+    data_nodes = { type = "or2.medium.search" }
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.ebs_options[0].volume_size == 20
+    error_message = "AWS takes at least 20 GiB for or2."
+  }
+}
+
+run "coordinators_start_small" {
+  command = plan
+
+  variables {
+    master_nodes      = {}
+    coordinator_nodes = {}
+  }
+
+  assert {
+    condition     = one([for option in aws_opensearch_domain.this.cluster_config[0].node_options : option.node_config[0].type]) == "m7g.medium.search"
+    error_message = "Coordinator nodes start with the size of the data nodes."
+  }
 }
 
 run "data_disk_small_fails" {
@@ -853,11 +883,78 @@ run "warm_oi2_cold_fails" {
   expect_failures = [var.warm_nodes]
 }
 
+run "three_data_nodes_take_three_zones" {
+  command = plan
+
+  variables {
+    data_nodes = { count = 3 }
+    alarms     = { create = true }
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 3 && aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 3 && length(aws_opensearch_domain.this.vpc_options[0].subnet_ids) == 3 && contains(keys(local.alarms), "cluster_yellow")
+    error_message = "data_nodes.count = 3 must take all three zones."
+  }
+}
+
+run "two_data_nodes_take_two_zones" {
+  command = plan
+
+  variables {
+    data_nodes = { count = 2 }
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].zone_awareness_config[0].availability_zone_count == 2 && jsonencode(sort(aws_opensearch_domain.this.vpc_options[0].subnet_ids)) == jsonencode(["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"])
+    error_message = "Two servers must take the first two zones."
+  }
+}
+
+run "one_data_node_has_no_yellow_alarm" {
+  command = plan
+
+  variables {
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = contains(keys(local.alarms), "cluster_red") && !contains(keys(local.alarms), "cluster_yellow")
+    error_message = "A domain with one server cannot place copies, so the yellow alarm would never stop."
+  }
+}
+
+run "public_is_one_zone" {
+  command = plan
+
+  variables {
+    subnets            = {}
+    security_group_ids = []
+    public_access      = {}
+  }
+
+  assert {
+    condition     = aws_opensearch_domain.this.cluster_config[0].instance_count == 1 && !aws_opensearch_domain.this.cluster_config[0].zone_awareness_enabled
+    error_message = "A public domain starts with one server in one zone."
+  }
+}
+
+run "standby_one_node_fails" {
+  command = plan
+
+  variables {
+    master_nodes = {}
+    standby      = true
+  }
+
+  expect_failures = [var.standby]
+}
+
 run "standby_masters_fails" {
   command = plan
 
   variables {
-    standby = true
+    standby    = true
+    data_nodes = { count = 3 }
   }
 
   expect_failures = [var.standby]
@@ -881,7 +978,7 @@ run "standby_type_fails" {
   variables {
     master_nodes = {}
     standby      = true
-    data_nodes   = { type = "m8g.large.search" }
+    data_nodes   = { type = "m8g.large.search", count = 3 }
   }
 
   expect_failures = [var.standby]
@@ -1185,6 +1282,7 @@ run "maintenance_standby_fails" {
   command = plan
 
   variables {
+    data_nodes   = { count = 3 }
     master_nodes = {}
     standby      = true
     maintenance  = { auto_tune = false }
@@ -1381,6 +1479,7 @@ run "coordinator_nodes_off_again" {
   command = plan
 
   variables {
+    data_nodes        = { count = 3 }
     master_nodes      = {}
     coordinator_nodes = { enabled = false }
     alarms            = { create = true }

@@ -11,7 +11,7 @@ With only the required inputs it creates nothing.
 | --- | --- |
 | Layer | `network` |
 | Create it | One set of rule groups for all VPCs of a Region |
-| Price while idle | Your own domain lists by the month. Else you pay for queries |
+| Price while idle | Your own domain lists by the month, and `threat` rules by the hour for each VPC. Else you pay for queries |
 
 ## Connects to
 

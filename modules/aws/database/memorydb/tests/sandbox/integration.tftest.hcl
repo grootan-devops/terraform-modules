@@ -74,8 +74,8 @@ run "cluster" {
   }
 
   assert {
-    condition     = length(distinct(flatten([for shard in aws_memorydb_cluster.this[0].shards : [for node in shard.nodes : node.availability_zone]]))) == 2 && aws_memorydb_cluster.this[0].kms_key_arn == run.setup_kms.arn
-    error_message = "AWS must spread the nodes over two zones and use the key."
+    condition     = length(flatten([for shard in aws_memorydb_cluster.this[0].shards : shard.nodes])) == 1 && aws_memorydb_cluster.this[0].kms_key_arn == run.setup_kms.arn
+    error_message = "AWS must make one node and use the key."
   }
 
   assert {
@@ -106,6 +106,7 @@ run "changes_in_place" {
     security_group_ids    = [run.setup_security_group.id]
     kms_key_arn           = run.setup_kms.arn
     backup_retention_days = 2
+    replicas              = 1
     backup_window         = "01:00-02:00"
     maintenance_window    = "sun:03:00-sun:04:00"
     parameters            = { maxmemory-policy = "allkeys-lru" }
@@ -115,6 +116,11 @@ run "changes_in_place" {
   assert {
     condition     = output.arn == run.cluster.arn && aws_memorydb_cluster.this[0].parameter_group_name == "mdb-sbx-dev-it-valkey7" && length(output.alarm_arns) == 11
     error_message = "AWS must accept the parameters and every alarm without a new cluster."
+  }
+
+  assert {
+    condition     = length(distinct(flatten([for shard in aws_memorydb_cluster.this[0].shards : [for node in shard.nodes : node.availability_zone]]))) == 2
+    error_message = "AWS must put the replica into another zone."
   }
 }
 

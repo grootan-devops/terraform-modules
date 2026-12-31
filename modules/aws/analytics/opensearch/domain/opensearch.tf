@@ -127,7 +127,7 @@ resource "aws_opensearch_domain" "this" {
     for_each = var.public_access == null ? [var.subnets] : []
 
     content {
-      subnet_ids         = values(vpc_options.value)
+      subnet_ids         = [for index, id in values(vpc_options.value) : id if index < local.zone_count]
       security_group_ids = var.security_group_ids
     }
   }

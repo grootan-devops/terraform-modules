@@ -42,13 +42,13 @@ of a private tier until you turn on [NAT](#nat-and-fixed-addresses).
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `nat.mode` | `"single_zone"` | `"single_zone"` | `"regional"` | `"regional"` |
-| `nat.zone` | `"<zone>"` | `"<zone>"` | default | default |
+| `nat.mode` | `"single_zone"` | `"single_zone"` | `"single_zone"` | `"single_zone"` |
+| `nat.zone` | `"<zone>"` | `"<zone>"` | `"<zone>"` | `"<zone>"` |
 | `gateway_endpoints.s3.enabled` | `true` | `true` | `true` | `true` |
 | `flow_logs.cloudwatch.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`subnets` needs two zones in dev and uat, and three in preprod and prod. `nat.mode = "single_zone"` needs a public tier in `nat.zone`. Flow logs are on everywhere. Give each environment its own /16, so that networks can be connected later, and each tier at least a /24 for each zone.
+`subnets` needs two zones in dev and uat, and three in preprod and prod. `nat.mode = "single_zone"` needs a public tier in `nat.zone`, and `regional` is only for when somebody asks for high availability. Flow logs are on everywhere. Give each environment its own /16, so that networks can be connected later, and each tier at least a /24 for each zone.
 
 ## Architecture & Managed Resources
 

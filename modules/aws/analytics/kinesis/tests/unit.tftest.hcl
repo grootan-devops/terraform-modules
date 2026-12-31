@@ -36,8 +36,8 @@ run "defaults" {
   state_key = "all"
 
   assert {
-    condition     = aws_kinesis_stream.this.name == "shop-dev-main" && one(aws_kinesis_stream.this.stream_mode_details).stream_mode == "ON_DEMAND" && aws_kinesis_stream.this.shard_count == null && aws_kinesis_stream.this.warm_throughput_mib_ps == null && aws_kinesis_stream.this.retention_period == 24 && aws_kinesis_stream.this.max_record_size_in_kib == 1024 && !aws_kinesis_stream.this.enforce_consumer_deletion && length(aws_kinesis_stream.this.shard_level_metrics) == 0
-    error_message = "The cheapest stream that grows by itself."
+    condition     = aws_kinesis_stream.this.name == "shop-dev-main" && one(aws_kinesis_stream.this.stream_mode_details).stream_mode == "PROVISIONED" && aws_kinesis_stream.this.shard_count == 1 && aws_kinesis_stream.this.warm_throughput_mib_ps == null && aws_kinesis_stream.this.retention_period == 24 && aws_kinesis_stream.this.max_record_size_in_kib == 1024 && !aws_kinesis_stream.this.enforce_consumer_deletion && length(aws_kinesis_stream.this.shard_level_metrics) == 0
+    error_message = "One shard, the cheapest stream that is always on."
   }
 
   assert {
@@ -127,8 +127,8 @@ run "back_to_defaults" {
   state_key = "all"
 
   assert {
-    condition     = aws_kinesis_stream.this.name == "shop-dev-main" && one(aws_kinesis_stream.this.stream_mode_details).stream_mode == "ON_DEMAND" && aws_kinesis_stream.this.shard_count == null && aws_kinesis_stream.this.warm_throughput_mib_ps == null && aws_kinesis_stream.this.retention_period == 24 && aws_kinesis_stream.this.max_record_size_in_kib == 1024 && !aws_kinesis_stream.this.enforce_consumer_deletion && length(aws_kinesis_stream.this.shard_level_metrics) == 0
-    error_message = "The cheapest stream that grows by itself."
+    condition     = aws_kinesis_stream.this.name == "shop-dev-main" && one(aws_kinesis_stream.this.stream_mode_details).stream_mode == "PROVISIONED" && aws_kinesis_stream.this.shard_count == 1 && aws_kinesis_stream.this.warm_throughput_mib_ps == null && aws_kinesis_stream.this.retention_period == 24 && aws_kinesis_stream.this.max_record_size_in_kib == 1024 && !aws_kinesis_stream.this.enforce_consumer_deletion && length(aws_kinesis_stream.this.shard_level_metrics) == 0
+    error_message = "One shard, the cheapest stream that is always on."
   }
 
   assert {
@@ -171,7 +171,7 @@ run "aws_key" {
   variables {
     encryption  = "aws_key"
     kms_key_arn = null
-    capacity    = { warm_mib_per_second = 100 }
+    capacity    = { mode = "on_demand", warm_mib_per_second = 100 }
     allow       = { app = { principal_arns = ["arn:aws:iam::111122223333:role/app"], access = "read" } }
     alarms      = { create = true }
   }
@@ -205,7 +205,7 @@ run "nulls_are_defaults" {
   }
 
   assert {
-    condition     = one(aws_kinesis_stream.this.stream_mode_details).stream_mode == "ON_DEMAND" && aws_kinesis_stream.this.retention_period == 24 && length(aws_kinesis_resource_policy.stream) + length(aws_kinesis_resource_policy.consumer) + length(output.alarm_arns) == 0 && length(output.consumer_arns) == 1
+    condition     = one(aws_kinesis_stream.this.stream_mode_details).stream_mode == "PROVISIONED" && aws_kinesis_stream.this.shard_count == 1 && aws_kinesis_stream.this.retention_period == 24 && length(aws_kinesis_resource_policy.stream) + length(aws_kinesis_resource_policy.consumer) + length(output.alarm_arns) == 0 && length(output.consumer_arns) == 1
     error_message = "Null must be the same as not set."
   }
 }
@@ -229,6 +229,7 @@ run "fifty_consumers" {
   command = plan
 
   variables {
+    capacity  = { mode = "on_demand" }
     consumers = { for index in range(50) : "c${index}" => {} }
   }
 
@@ -394,21 +395,25 @@ run "capacity_mode_fails" {
   expect_failures = [var.capacity]
 }
 
-run "capacity_shards_missing_fails" {
-  command = plan
+run "capacity_one_shard_alarms" {
+  command = apply
 
   variables {
     capacity = { mode = "provisioned" }
+    alarms   = { create = true }
   }
 
-  expect_failures = [var.capacity]
+  assert {
+    condition     = aws_kinesis_stream.this.shard_count == 1 && local.alarms["write_capacity"].threshold == 50331648 && local.alarms["read_capacity"].threshold == 100663296
+    error_message = "Without shards there is one, and the alarms follow it."
+  }
 }
 
 run "capacity_shards_on_demand_fails" {
   command = plan
 
   variables {
-    capacity = { shards = 1 }
+    capacity = { mode = "on_demand", shards = 1 }
   }
 
   expect_failures = [var.capacity]
@@ -434,11 +439,21 @@ run "capacity_warm_provisioned_fails" {
   expect_failures = [var.capacity]
 }
 
+run "capacity_warm_without_on_demand_fails" {
+  command = plan
+
+  variables {
+    capacity = { warm_mib_per_second = 100 }
+  }
+
+  expect_failures = [var.capacity]
+}
+
 run "capacity_warm_zero_fails" {
   command = plan
 
   variables {
-    capacity = { warm_mib_per_second = 0 }
+    capacity = { mode = "on_demand", warm_mib_per_second = 0 }
   }
 
   expect_failures = [var.capacity]
@@ -529,6 +544,7 @@ run "consumers_many_fails" {
   command = plan
 
   variables {
+    capacity  = { mode = "on_demand" }
     consumers = { for index in range(51) : "c${index}" => {} }
   }
 
@@ -599,7 +615,8 @@ run "alarms_key_fails" {
   command = plan
 
   variables {
-    alarms = { disabled = ["write_capacity"] }
+    capacity = { mode = "on_demand" }
+    alarms   = { disabled = ["write_capacity"] }
   }
 
   expect_failures = [var.alarms]

@@ -1,6 +1,6 @@
 resource "aws_kinesis_stream" "this" {
   name                      = local.rendered_name
-  shard_count               = var.capacity.shards
+  shard_count               = local.provisioned ? local.shards : null
   warm_throughput_mib_ps    = var.capacity.warm_mib_per_second
   retention_period          = var.retention_hours
   max_record_size_in_kib    = var.max_record_kib

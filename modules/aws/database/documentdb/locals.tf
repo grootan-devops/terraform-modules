@@ -30,7 +30,9 @@ locals {
 
   static_parameters = ["tls"]
 
-  cluster_parameters = merge(var.parameters, {
+  default_parameters = { for family in [local.family] : "default_collection_compression" => "enabled" if family == "docdb5.0" }
+
+  cluster_parameters = merge(local.default_parameters, var.parameters, {
     tls                   = { "1.2" = "tls1.2+", "1.3" = "tls1.3+", fips = "fips-140-3" }[var.minimum_tls]
     audit_logs            = contains(local.log_types, "audit") ? join(",", sort(var.logs.audit_events)) : "none"
     profiler              = contains(local.log_types, "profiler") ? "enabled" : "disabled"
@@ -62,7 +64,7 @@ locals {
     cpu               = { metric = "CPUUtilization", statistic = "Maximum", default = 80, missing = "missing", text = "percent CPU on the busiest instance. Look for queries without an index, send reads to the reader endpoint, or take a larger instance." }
     free_memory       = { metric = "FreeableMemory", statistic = "Minimum", below = true, default = null, missing = "missing", text = "bytes of memory are free on one instance. Look for large queries, or take a larger instance." }
     low_memory        = { metric = "LowMemNumOperationsThrottled", statistic = "Maximum", default = 0, text = "operations were slowed down, because an instance has too little memory. Take a larger instance, or raise serverless.min_capacity." }
-    replica_lag       = { metric = "DBClusterReplicaLagMaximum", statistic = "Maximum", default = 1000, text = "milliseconds that a reader is behind the writer. Its answers are old. Use the same instance class for all instances, and look for long queries on the readers." }
+    replica_lag       = { metric = "DBClusterReplicaLagMaximum", statistic = "Maximum", default = length(var.instances) > 1 ? 1000 : null, text = "milliseconds that a reader is behind the writer. Its answers are old. Use the same instance class for all instances, and look for long queries on the readers." }
     stored_bytes      = { metric = "VolumeBytesUsed", statistic = "Maximum", default = local.max_tib * 0.8 * pow(1024, 4), missing = "missing", text = "bytes are stored. AWS allows ${local.max_tib} TiB for a cluster of this version. Delete data that nobody needs, or split it over more clusters." }
     surplus_credits   = { metric = "CPUSurplusCreditsCharged", statistic = "Maximum", default = local.uses_burstable ? 0 : null, text = "extra CPU credits cost money. db.t3 and db.t4g are too small for this traffic." }
     timed_out_cursors = { metric = "DatabaseCursorsTimedOut", statistic = "Sum", default = null, text = "cursors ended because nobody read them on. Close cursors in the app, or read smaller pages." }

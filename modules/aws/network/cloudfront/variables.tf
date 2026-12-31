@@ -142,9 +142,9 @@ variable "single_page_app" {
 }
 
 variable "edge_locations" {
-  description = "Where the copies are: all (default, fastest everywhere), most (without the most expensive places) or cheapest (North America, Europe and Israel). Only for type standard."
+  description = "Where the copies are: cheapest (default: the United States, Mexico, Canada, Europe, Israel and Turkiye), most (also Africa, the Middle East, Japan, India and more of Asia) or all (fastest everywhere, also South America, Australia and New Zealand). Visitors elsewhere are served from farther away. Only for type standard."
   type        = string
-  default     = "all"
+  default     = "cheapest"
   nullable    = false
 
   validation {
@@ -632,7 +632,7 @@ variable "cache_tag_header" {
 }
 
 variable "static_ips" {
-  description = "Fixed IP addresses for the site. PAID by the hour for each address. AWS must approve them first, see the README. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations all. AWS refuses a list with only IPv4 addresses for a site with IPv6: set ipv6 = false."
+  description = "Fixed IP addresses for the site. PAID by the hour for each address. AWS must approve them first, see the README. ip_count is 21, or 3 for a domain without www. Or existing = { id } of a list that exists. Needs edge_locations = \"all\", which is not the default. AWS refuses a list with only IPv4 addresses for a site with IPv6: set ipv6 = false."
   type = object({
     ip_count = optional(number, 21)
     existing = optional(object({ id = string }), null)
@@ -641,7 +641,7 @@ variable "static_ips" {
 
   validation {
     condition     = try(var.static_ips == null ? true : contains([3, 21], var.static_ips.ip_count) && var.edge_locations == "all", false)
-    error_message = "static_ips.ip_count must be 21 or 3, and needs edge_locations all."
+    error_message = "static_ips needs edge_locations = \"all\": set it. static_ips.ip_count must be 21 or 3."
   }
 }
 

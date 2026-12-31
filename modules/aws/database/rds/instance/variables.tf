@@ -132,7 +132,7 @@ variable "license_model" {
 }
 
 variable "instance_class" {
-  description = "Size of the database, such as db.r8g.large or db.m8g.large. db.t4g.* is for tests and small apps. Oracle, SQL Server and Db2 run only on Intel and AMD, such as db.r7i.large or db.t3.medium. A change stops the database for some minutes, in the maintenance window by default."
+  description = "Size of the database. Start with db.t4g.micro, the smallest ARM size, and take a larger one, such as db.m8g.large or db.r8g.large, when the load needs it. Oracle, SQL Server and Db2 run only on Intel and AMD, such as db.r7i.large or db.t3.medium. A change stops the database for some minutes, in the maintenance window by default."
   type        = string
   nullable    = false
 
@@ -348,9 +348,9 @@ variable "public_access" {
 }
 
 variable "multi_az" {
-  description = "Keeps a second copy in another zone, which takes over when the first one fails. It costs as much as the first one and serves no reads. On by default. Not for sqlserver-ex and sqlserver-dev-se, and for sqlserver-web only with 16.00: set it to false there."
+  description = "true keeps a second copy in another zone, which takes over when the first one fails. It costs as much as the first one and serves no reads. Off by default: when the only copy or its zone fails, the database is down until AWS has it back or you restore it. Not for sqlserver-ex and sqlserver-dev-se, and for sqlserver-web only with 16.00."
   type        = bool
-  default     = true
+  default     = false
   nullable    = false
 
   validation {

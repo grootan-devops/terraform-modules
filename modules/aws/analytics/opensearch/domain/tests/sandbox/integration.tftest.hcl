@@ -79,3 +79,20 @@ run "clients_and_settings" {
     error_message = "A bigger disk, no logs and a new policy must keep the domain."
   }
 }
+
+run "coordinator_nodes_by_default" {
+  variables {
+    kms_key_arn        = run.setup_kms.arn
+    admin_role_arn     = var.sandbox_principal_arn
+    subnets            = { (var.sandbox_zone) = var.sandbox_subnet_id }
+    security_group_ids = [var.sandbox_security_group_id]
+    data_nodes         = { disk_gib = 20 }
+    master_nodes       = {}
+    coordinator_nodes  = {}
+  }
+
+  assert {
+    condition     = output.id == run.domain.id
+    error_message = "AWS must accept coordinator nodes of the default type, and keep the domain."
+  }
+}

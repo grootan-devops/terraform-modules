@@ -2,7 +2,7 @@
 
 A Kubernetes cluster with everything that AWS runs for it: the control plane, groups of nodes, add-ons, rights for people and rights for apps.
 
-With only the required inputs you get a private cluster with deletion protection, encrypted with your key, two to four nodes with Amazon Linux 2023, seven add-ons, and a role for the Cluster Autoscaler. Only the people in `access` can use it.
+With only the required inputs you get a private cluster with deletion protection, encrypted with your key, one node in each group, four at most, with Amazon Linux 2023 and a disk of 20 GiB, seven add-ons, and a role for the Cluster Autoscaler. Only the people in `access` can use it. When the one node fails, the apps on it stop until a new node runs. `node_groups[*].min_size = 2` or more turns high availability on.
 
 ## At a glance
 
@@ -10,7 +10,7 @@ With only the required inputs you get a private cluster with deletion protection
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each environment, for all its apps. Only when you need Kubernetes itself: `compute/ecs` is simpler and has no price for the cluster |
-| Price while idle | The control plane by the hour, and the nodes |
+| Price while idle | The control plane by the hour, and the nodes. More by the hour for `capabilities`, a `control_plane.tier` above `standard`, `extended_support` and dedicated `placement.tenancy` of nodes |
 
 ## Connects to
 
@@ -51,7 +51,9 @@ With only the required inputs you get a private cluster with deletion protection
 | `logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`node_groups`: `spot = true` and 2 to 3 small nodes in dev and uat, 3 to 6 in preprod, 3 or more in prod, in three zones. Raise `kubernetes_version` in dev first, and in prod last.
+`node_groups`: every environment starts with one node (`min_size = 1`), with `spot = true` in dev and uat only. Only `max_size` grows: 3 in dev and uat, 6 or more in preprod and prod. High availability only when somebody asks: `min_size = 2` or more, see [One node](#one-node).
+
+`instance_types`: start with `["t4g.medium"]` in every environment, also in prod, the smallest ARM type with room for apps. `t4g.small` is the smallest on which the default add-ons fit, with no room for an app. **Images must be built for ARM64.** For Intel give an Intel type first, such as `t3.medium`: `ami_type = null` follows it. `disk.size` stays at the smallest of the image, 20 GiB, for Windows 50. Raise `kubernetes_version` in dev first, and in prod last.
 
 ## Architecture & Managed Resources
 
@@ -197,6 +199,17 @@ Pods with this service account get the role, and no other pod does. Pod Identity
 | `t` types that never cost extra | `cpu_credits = "standard"` |
 | Another reaction to broken nodes | `repair_settings`, see [Repair of nodes](#repair-of-nodes) |
 
+### One node
+
+`min_size = 1` is the default. It is cheap, and it is not highly available:
+
+- **Room for pods.** The seven add-ons take 11 pods on one node: five run on every node, and CoreDNS, the disk driver and the snapshot controller run twice each, both times on the one node. The smallest type on which they fit is `t4g.small` (Intel: `t3.small`): it holds [11 pods](https://github.com/aws/amazon-vpc-cni-k8s/blob/master/misc/eni-max-pods.txt), exactly these, so **no app fits**. Take `t4g.medium` (17). Counted, not proven in AWS.
+- **A failed node:** all apps stop until a new node runs. With subnets in several zones the new node may start in another zone, and a pod with a disk then waits for a node in its own zone, see "Apps with disks" above.
+- **Updates** (version, image, type, disk): AWS [starts new nodes first](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html), for a while more than one and paid, then moves the pods and removes the old node. An app with one pod is down while that pod moves. A pod disruption budget that keeps one pod running stops the update with `PodEvictionFailure`, unless `force_update = true`.
+- **With `update_strategy = "MINIMAL"`** the old node goes first: everything is down until the new one is ready.
+
+`min_size = 2` or more keeps nodes in two zones. Give your apps two pods or more too.
+
 **`disk` and `metadata` can be weaker for one group** when an app needs it: `disk.encryption = "off"`, `metadata.imdsv2_only = false`. With `hop_limit = 2` every pod on the node can use the rights of the node.
 
 ### Repair of nodes
@@ -294,7 +307,7 @@ In a new account make this role first: `aws iam create-service-linked-role --aws
 | Alarms | Off. See [Alarms](#alarms) and [Alerts](#alerts). |
 | IAM | One role each for the cluster, the nodes, every add-on that needs rights, every app and the autoscaler. |
 | Public access | None. `api.public` with `public_cidrs` opens the API. |
-| High availability | The control plane and the nodes are in at least two zones. |
+| High availability | The control plane is in at least two zones. **The nodes are off:** one in each group. `min_size = 2` or more turns it on, see [One node](#one-node). |
 | Secrets | None in the state, and none is created. |
 | Cost | See [Cost](#cost). |
 
@@ -411,7 +424,7 @@ Checked on 2026-12-25: no resource is deprecated in provider 6.75.0. The sandbox
 
 ## Usage Example
 
-The code: [`examples/main.tf`](examples/main.tf).
+The code: [`examples/main.tf`](examples/main.tf). Start with `instance_types = ["t4g.medium"]`, as the group `main` does. It is ARM: build images for ARM64, or give an Intel type first, such as `t3.medium`.
 
 A cluster with two node groups, one of them cheap and for batch work, rights for two teams and a pipeline, a bucket and a file system for pods, one app that reads a secret, Fargate for reports, backup, logs, alarms and messages.
 
@@ -440,7 +453,7 @@ A cluster with two node groups, one of them cheap and for batch work, rights for
 | `logs` | `{ create = false, types, retention_in_days = 3 }`. | `object({...})` | `{}` | No |
 | `access` | Label to `{ principal_arn, permissions = {}, kubernetes_groups = [], user_name }`. | `map(object({...}))` | `**Required**` | Yes |
 | `oidc_provider` | `{ name, issuer_url, client_id, username_claim, username_prefix, groups_claim, groups_prefix, required_claims }`. | `object({...})` | `null` | No |
-| `node_groups` | Name to `{ instance_types, subnet_ids, spot = false, min_size = 2, max_size = 4, desired_size, ami_type, image_id, newest_image = false, release_version, user_data, labels, taints, security_group_ids, key_name, detailed_monitoring = false, disk = { size = 50, type = "gp3", iops, throughput, encryption, kms_key_arn, device_name, snapshot_id }, metadata = { imdsv2_only = true, hop_limit = 1 }, update_percent = 33, update_count, update_strategy, force_update = false, repair = true, repair_settings = { parallel_count, parallel_percent, stop_above_count, stop_above_percent, rules = [{ condition, reason, wait_minutes, action }] }, capacity_reservation = { id, resource_group_arn }, placement = { group_name, tenancy = "default" }, cpu = { cores, threads_per_core, nested_virtualization = false }, cpu_credits, warm_pool = { state = "STOPPED", min_size = 0, max_prepared, reuse = false } }`. | `map(object({...}))` | `**Required**` | Yes |
+| `node_groups` | Name to `{ instance_types, subnet_ids, spot = false, min_size = 1, max_size = 4, desired_size, ami_type, image_id, newest_image = false, release_version, user_data, labels, taints, security_group_ids, key_name, detailed_monitoring = false, disk = { size, type = "gp3", iops, throughput, encryption, kms_key_arn, device_name, snapshot_id }, metadata = { imdsv2_only = true, hop_limit = 1 }, update_percent = 33, update_count, update_strategy, force_update = false, repair = true, repair_settings = { parallel_count, parallel_percent, stop_above_count, stop_above_percent, rules = [{ condition, reason, wait_minutes, action }] }, capacity_reservation = { id, resource_group_arn }, placement = { group_name, tenancy = "default" }, cpu = { cores, threads_per_core, nested_virtualization = false }, cpu_credits, warm_pool = { state = "STOPPED", min_size = 0, max_prepared, reuse = false } }`. | `map(object({...}))` | `**Required**` | Yes |
 | `node_role` | `{ arn, managed_policy_arns = [] }`. | `object({...})` | `null` | No |
 | `session_manager` | Login to the nodes with Session Manager. | `bool` | `true` | No |
 | `addons` | Name to `{ enabled = true, version, configuration, namespace, preserve = false, buckets, file_system_arns, certificate_authority_arns, kms_key_arns, service_accounts, managed_policy_arns, inline_policies }`. | `map(object({...}))` | `{}` | No |

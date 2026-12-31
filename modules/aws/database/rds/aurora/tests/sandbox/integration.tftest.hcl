@@ -138,6 +138,7 @@ run "setup_password" {
 
 run "postgres" {
   variables {
+    instances          = { a = {}, b = {} }
     kms_key_arn        = run.setup_kms.arn
     subnet_ids         = run.setup_vpc.subnet_ids["database"]
     security_group_ids = [run.setup_security_group.id]
@@ -151,7 +152,7 @@ run "postgres" {
 
   assert {
     condition     = length(distinct([for instance in aws_rds_cluster_instance.this : instance.availability_zone])) == 2
-    error_message = "AWS must put the two instances into two zones without being told. If not, the default needs zones."
+    error_message = "AWS must put two instances into two zones without being told. If not, entries need zones."
   }
 }
 
@@ -159,6 +160,7 @@ run "postgres_no_change" {
   command = plan
 
   variables {
+    instances          = { a = {}, b = {} }
     kms_key_arn        = run.setup_kms.arn
     subnet_ids         = run.setup_vpc.subnet_ids["database"]
     security_group_ids = [run.setup_security_group.id]
@@ -173,6 +175,7 @@ run "postgres_no_change" {
 
 run "postgres_with_options" {
   variables {
+    instances             = { a = {}, b = {} }
     kms_key_arn           = run.setup_kms.arn
     subnet_ids            = run.setup_vpc.subnet_ids["database"]
     security_group_ids    = [run.setup_security_group.id]
@@ -201,6 +204,7 @@ run "postgres_with_options_no_change" {
   command = plan
 
   variables {
+    instances             = { a = {}, b = {} }
     kms_key_arn           = run.setup_kms.arn
     subnet_ids            = run.setup_vpc.subnet_ids["database"]
     security_group_ids    = [run.setup_security_group.id]
@@ -227,6 +231,7 @@ run "postgres_with_options_no_change" {
 
 run "postgres_with_proxy" {
   variables {
+    instances          = { a = {}, b = {} }
     kms_key_arn        = run.setup_kms.arn
     subnet_ids         = run.setup_vpc.subnet_ids["database"]
     security_group_ids = [run.setup_security_group.id]
@@ -245,6 +250,7 @@ run "postgres_with_proxy" {
 
 run "postgres_becomes_global" {
   variables {
+    instances          = { a = {}, b = {} }
     kms_key_arn        = run.setup_kms.arn
     subnet_ids         = run.setup_vpc.subnet_ids["database"]
     security_group_ids = [run.setup_security_group.id]
@@ -304,6 +310,7 @@ run "mysql" {
   state_key = "mysql"
 
   variables {
+    instances          = { a = {}, b = {} }
     name               = "my"
     engine             = "aurora-mysql"
     engine_version     = "8.0.mysql_aurora.3.10.0"
@@ -349,6 +356,7 @@ run "mysql_no_change" {
   state_key = "mysql"
 
   variables {
+    instances          = { a = {}, b = {} }
     name               = "my"
     engine             = "aurora-mysql"
     engine_version     = "8.0.mysql_aurora.3.10.0"

@@ -10,7 +10,7 @@ network**: you add one authorization rule for each network and group. Connection
 | --- | --- |
 | Layer | `network` |
 | Create it | One for all people and all networks of an account. Rules decide who reaches what |
-| Price while idle | Each network connection by the hour, also without users |
+| Price while idle | Each network connection by the hour, also without users. One subnet or zone is one connection |
 
 ## Connects to
 
@@ -20,7 +20,7 @@ network**: you add one authorization rule for each network and group. Connection
 | `authentication.saml.provider_arn` | `security/iam/identity-provider` `saml_provider_arns` | Login with the accounts of your company |
 | `authentication.saml.self_service_provider_arn` | `security/iam/identity-provider` `saml_provider_arns` | Login to the page where people download the client |
 | `vpc.id` | `network/vpc` `id` | The network behind the VPN |
-| `vpc.subnet_ids` | `network/vpc` `subnet_ids_by_zone` | One subnet for each zone that must work |
+| `vpc.subnet_ids` | `network/vpc` `subnet_ids_by_zone` | One subnet is enough. One more for each further zone that must work |
 | `vpc.security_group_ids` | `network/security-group` `id` | What connected people may reach |
 | `transit_gateway.id` | `network/transit-gateway/hub` `id` | In place of one VPC: everything behind the hub |
 | `client_connect.lambda_arn` | `compute/lambda` `arn` | Your own check at each connection. Set `function_name = "AWSClientVPN-..."` there: AWS wants this start |
@@ -42,7 +42,7 @@ network**: you add one authorization rule for each network and group. Connection
 | `connection_logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-Often one VPN for dev, uat and preprod is enough, with an authorization rule for each group and network, and an own one for prod. Give `vpc.subnet_ids` one zone in dev, with `allow_single_zone = true`, and two in prod: each has a price by the hour.
+Often one VPN for dev, uat and preprod is enough, with an authorization rule for each group and network, and an own one for prod. Give `vpc.subnet_ids` one zone in every environment: each has a price by the hour. If this only zone fails, nobody can connect until it is back. Only when somebody asks for high availability: a subnet in a second zone.
 
 ## Architecture & Managed Resources
 
@@ -143,6 +143,9 @@ certificates: everybody who gets a certificate from it could connect.
 4. Every VPC needs a route to `client_cidr` back to the hub (`routes` of `network/transit-gateway/vpc-attachment`).
 5. Write every network in `routes`. AWS does not take them over from the hub.
 
+One zone is enough for the module. AWS states no smallest number, and this is not proven in AWS. A second zone in
+`transit_gateway.availability_zones` is high availability. Decide at the start: a change of the zones replaces the endpoint.
+
 No security group and no address translation here: the networks see the address from `client_cidr`. Allow that range in
 their security groups. For private names, use a Route 53 Resolver inbound endpoint as `dns_servers`; the resolver
 address of a VPC is not reachable through a transit gateway (not confirmed for Client VPN by AWS).
@@ -224,7 +227,7 @@ The KMS key policy of `kms_key_arn` must let CloudWatch Logs use the key:
 | Alarms and alerts | Alarms off by default. No EventBridge alerts |
 | IAM | The module creates no role. AWS creates its own service-linked roles |
 | Public access | The endpoint is reachable from the internet, which is its job. Everybody signs in, and no rule exists by default |
-| High availability | At least two subnets or zones in different Availability Zones |
+| High availability | Off by default: one subnet or zone is enough. A second one in another Availability Zone turns it on |
 | Secrets | None in the state. Keys stay in ACM; SAML metadata is public |
 | Cost | Logs keep 3 days. The endpoint costs money for each hour, see [Cost](#cost) |
 
@@ -281,9 +284,8 @@ gateway with a certificate and Active Directory, and a cheap one for dev in one 
 | `client_cidr` | IPv4 range of connected people, /12 to /22. | `string` | **Required** | Yes |
 | `ip_types` | `{ endpoint, traffic }`, each `ipv4` or `dual-stack`. `null` is `ipv4`. | `object({...})` | `{}` | No |
 | `authentication` | `saml` (`provider_arn`, `self_service_provider_arn`), `certificate` (`root_certificate_chain_arn`), `active_directory` (`directory_id`). | `object({...})` | **Required** | Yes |
-| `vpc` | `id`, `subnet_ids` (label to subnet, at least two), `security_group_ids` (1 to 5). This or `transit_gateway`. | `object({...})` | `null` | No |
-| `allow_single_zone` | Allow only one zone. | `bool` | `false` | No |
-| `transit_gateway` | `id`, `availability_zones` (2 to 5). This or `vpc`. | `object({...})` | `null` | No |
+| `vpc` | `id`, `subnet_ids` (label to subnet, at least one), `security_group_ids` (1 to 5). This or `transit_gateway`. | `object({...})` | `null` | No |
+| `transit_gateway` | `id`, `availability_zones` (1 to 5). This or `vpc`. | `object({...})` | `null` | No |
 | `authorization_rules` | Key to `cidr`, `group_id` or `all_users`, `description`. | `map(object({...}))` | `{}` | No |
 | `routes` | Key to `cidr`, `description`. | `map(object({...}))` | `{}` | No |
 | `split_tunnel` | Only the routed networks use the VPN. | `bool` | `true` | No |

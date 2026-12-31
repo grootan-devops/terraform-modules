@@ -92,9 +92,9 @@ variable "node_type" {
 }
 
 variable "node_count" {
-  description = "Number of nodes, 1 to 11: one for writes, the others for reads. You pay for each node for every hour, also without traffic. AWS wants at least 3 in production. 1 or 2 are for tests: a failure can stop the cluster. Can change at any time."
+  description = "Number of nodes, 1 to 11: one for writes, the others for reads. 1 by default: when this node or its zone fails, the cache is gone until AWS has a new node. For high availability set 3, in three zones, as AWS asks for in production. You pay for each node for every hour, also without traffic. Can change at any time."
   type        = number
-  default     = 3
+  default     = 1
   nullable    = false
 
   validation {

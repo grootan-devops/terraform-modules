@@ -63,7 +63,7 @@ These have a fixed price, also without traffic, and one can serve many. Look for
 
 Not shareable: `database/rds/proxy` (one for each database, turn it on there with `proxy`), the caches of `integration/api-gateway/rest` and
 `integration/appsync/graphql`, `network/transit-gateway/vpc-attachment`, and the paid parts of `network/traffic-mirror` and
-`observability/resilience-hub`. The other modules are free or mostly cost by use.
+`observability/resilience-hub`. Other modules may have a fixed price too: read "Price while idle" in their README.
 
 ## Later
 

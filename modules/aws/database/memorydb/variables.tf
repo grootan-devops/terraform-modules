@@ -127,9 +127,9 @@ variable "shards" {
 }
 
 variable "replicas" {
-  description = "Copies of each shard in other zones, 0 to 5. They answer reads and take over when the primary fails. 1 by default. With 0 no data is lost when a node fails, but the shard takes no writes until AWS has a new node. You pay for every node and hour."
+  description = "Copies of each shard in other zones, 0 to 5. They answer reads and take over when the primary fails. 0 by default: when the only node of a shard fails, no data is lost, but the shard takes no writes until AWS has a new node. For high availability set 1 or more, with subnets in two or more zones. You pay for every node and hour."
   type        = number
-  default     = 1
+  default     = 0
   nullable    = false
 
   validation {

@@ -7,8 +7,9 @@ Shows whether your website works, in two ways. Each part is off until you add an
 | Canaries (CloudWatch Synthetics) | `canaries` | Scripts that visit your site or call your API on a schedule. You know that it is down before your customers do |
 | App monitors (CloudWatch RUM, real user monitoring) | `app_monitors` | Data from the browsers of real visitors: how fast pages load, which JavaScript errors happen and which requests fail |
 
-A canary with only a script runs every 5 minutes on the newest Playwright runtime, and its results are encrypted with
-your key. An app monitor with only its domains records 10% of the visits, sets no cookies and keeps the data for 30 days.
+A canary with only a script runs every 15 minutes on the newest Playwright runtime, and its results are encrypted with
+your key. Its alarm then goes off after two failed runs, 15 to 30 minutes after the site breaks plus the time of the run.
+To hear of it sooner set `schedule = "rate(5 minutes)"`, which runs, and costs, three times as much. An app monitor with only its domains records 10% of the visits, sets no cookies and keeps the data for 30 days.
 
 ## At a glance
 
@@ -36,7 +37,7 @@ No other module takes an output of this one yet.
 
 ## Values by environment
 
-The canaries are the same from uat on, with `schedule = "rate(1 hour)"` in uat and preprod and `"rate(5 minutes)"` in prod. Leave the module out in dev. `app_monitors` only in prod.
+The canaries are the same from uat on, with `schedule = "rate(1 hour)"` in uat and preprod and the default, every 15 minutes, in prod. Leave the module out in dev. `app_monitors` only in prod.
 
 ## Architecture & Managed Resources
 
@@ -83,7 +84,7 @@ flowchart LR
 | `s3_bucket`, `s3_key`, `s3_version` | `null` | ZIP file in S3 |
 | `handler` | `index.handler` | `<file>.<function>`. Java: `<package>.<Class>::<method>` |
 | `runtime` | `playwright` | See [Runtime](#runtime) |
-| `schedule` | `rate(5 minutes)` | `rate(1 minute)` to `rate(1 hour)`, `rate(0 minute)` to run once, or `cron()` with six fields |
+| `schedule` | `rate(15 minutes)` | `rate(1 minute)` to `rate(1 hour)`, `rate(0 minute)` to run once, or `cron()` with six fields |
 | `duration_in_seconds` | `0` | Stop the schedule after this time. `0` never stops |
 | `timeout_in_seconds` | 300, or the time between two runs when that is shorter | 3 to 840 |
 | `max_retries` | `0` | 0 to 2 more tries after a failed run |
@@ -282,8 +283,8 @@ The key must allow CloudWatch Logs, or set `encryption = "aws_key"`. A replaced 
 Tested with Terraform 1.17.3 and provider 6.75.0, without AWS: the sandbox test has not run yet. On 2026-12-23 no
 resource was deprecated. AWS has shut down Evidently, the other destination for metrics of app monitors.
 
-AWS charges for each run of a canary, and for Lambda, S3 and CloudWatch Logs. A canary that runs every minute costs five
-times as much as one that runs every 5 minutes. For app monitors AWS charges for each event, so `session_sample_rate`
+AWS charges for each run of a canary, and for Lambda, S3 and CloudWatch Logs. A canary that runs every 5 minutes costs three
+times as much as one that runs every 15 minutes. For app monitors AWS charges for each event, so `session_sample_rate`
 sets the cost. `copy_to_logs` and `tracing` cost extra.
 
 ## Usage Example
@@ -363,8 +364,10 @@ your own, `canary_role`, which excludes `canary_policy_arns` and `permissions_bo
 | `<app monitor>_js_errors` | That many JavaScript errors in 5 minutes | 10 |
 | `<app monitor>_http_5xx` | That many failed requests (5xx) in 5 minutes | 10 |
 
-A canary on a `rate()` without an end also alarms when it stops sending data. A new alarm of this kind waits up to 15 minutes for the
-first run (not confirmed in AWS that this is enough). Alarms of app monitors count only the
+The period of a canary alarm is the time between two runs, at least 5 minutes, so each period has its run. A canary on a `rate()`
+without an end also alarms when it stops sending data, later than for a failed run, because CloudWatch still looks at the
+last results for a while (how long is not confirmed in AWS). A new alarm of this kind waits for the first run, at most two
+times the time between two runs and at least 15 minutes (not confirmed in AWS that this is enough). Alarms of app monitors count only the
 recorded visits: with a sample rate of 0.1, 10 errors stand for about 100. An app monitor without `errors`, `http` or
 `performance` in `telemetries` has no alarm for it.
 

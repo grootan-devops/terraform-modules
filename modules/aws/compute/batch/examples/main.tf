@@ -208,13 +208,14 @@ module "jobs" {
 
   job_definitions = {
     daily = {
-      image       = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
-      command     = ["python", "report.py", "--day", "Ref::day"]
-      parameters  = { day = "yesterday" }
-      vcpus       = 2
-      memory_mib  = 4096
-      environment = { LOG_LEVEL = "info" }
-      secrets     = { DATABASE_LOGIN = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-reports-AbCdEf" }
+      image        = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
+      command      = ["python", "report.py", "--day", "Ref::day"]
+      parameters   = { day = "yesterday" }
+      vcpus        = 2
+      memory_mib   = 4096
+      architecture = "x86_64"
+      environment  = { LOG_LEVEL = "info" }
+      secrets      = { DATABASE_LOGIN = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:shop-prod-reports-AbCdEf" }
 
       volumes = {
         scratch = { path = "/tmp" }
@@ -228,9 +229,10 @@ module "jobs" {
     }
 
     import = {
-      image      = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/import:2.0.1"
-      vcpus      = 0.75
-      memory_mib = 1536
+      image        = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/import:2.0.1"
+      vcpus        = 0.75
+      memory_mib   = 1536
+      architecture = "arm64"
       sidecars = {
         proxy = { image = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/proxy:1.0.0", vcpus = 0.25, memory_mib = 512 }
       }
@@ -242,6 +244,7 @@ module "jobs" {
       image               = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/simulation:3.2.0"
       runs_on             = "ec2"
       nodes               = 4
+      architecture        = "x86_64"
       vcpus               = 8
       memory_mib          = 30000
       timeout_seconds     = 21600
@@ -251,6 +254,7 @@ module "jobs" {
     training = {
       image           = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/training:1.1.0"
       runs_on         = "eks"
+      vcpus           = 4
       memory_mib      = 8192
       service_account = "training"
       user            = "1000:1000"
@@ -326,6 +330,7 @@ module "jobs_with_own_roles" {
       subnet_ids         = module.vpc.subnet_ids["private"]
       security_group_ids = [module.security_group.id]
       max_vcpus          = 4
+      instance_types     = ["default_arm64"]
     }
   }
 
@@ -333,9 +338,11 @@ module "jobs_with_own_roles" {
 
   job_definitions = {
     daily = {
-      image   = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
-      runs_on = "ec2"
-      role    = { arn = "arn:aws:iam::111122223333:role/shop-dev-reports" }
+      image      = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/reports:1.4.0"
+      runs_on    = "ec2"
+      vcpus      = 1
+      memory_mib = 2048
+      role       = { arn = "arn:aws:iam::111122223333:role/shop-dev-reports" }
     }
   }
 }

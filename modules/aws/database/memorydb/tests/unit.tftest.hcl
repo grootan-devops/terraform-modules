@@ -309,8 +309,8 @@ run "defaults" {
   state_key = "main"
 
   assert {
-    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-orders" && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].engine_version == "7.3" && aws_memorydb_cluster.this[0].node_type == "db.r7g.large" && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 1
-    error_message = "One Valkey shard with a replica, your version and your size."
+    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-orders" && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].engine_version == "7.3" && aws_memorydb_cluster.this[0].node_type == "db.r7g.large" && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 0
+    error_message = "One Valkey shard with one node, your version and your size."
   }
 
   assert {
@@ -395,7 +395,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-orders" && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 1 && aws_memorydb_cluster.this[0].snapshot_retention_limit == 7 && aws_memorydb_cluster.this[0].final_snapshot_name != null && aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && aws_memorydb_cluster.this[0].ip_discovery == "ipv4" && length(output.alarm_arns) == 0
+    condition     = aws_memorydb_cluster.this[0].name == "shop-prod-orders" && aws_memorydb_cluster.this[0].engine == "valkey" && aws_memorydb_cluster.this[0].num_shards == 1 && aws_memorydb_cluster.this[0].num_replicas_per_shard == 0 && aws_memorydb_cluster.this[0].snapshot_retention_limit == 7 && aws_memorydb_cluster.this[0].final_snapshot_name != null && aws_memorydb_cluster.this[0].acl_name == "shop-prod-orders" && aws_memorydb_cluster.this[0].ip_discovery == "ipv4" && length(output.alarm_arns) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -870,6 +870,36 @@ run "largest" {
   }
 }
 
+run "one_subnet" {
+  command   = plan
+  state_key = "one-subnet"
+
+  variables {
+    subnet_ids = ["subnet-0a1b2c3d4e5f60001"]
+    alarms     = { create = true }
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].num_replicas_per_shard == 0 && !contains(keys(local.alarms), "replica_lag") && contains(keys(local.alarms), "memory")
+    error_message = "By default there is no replica, one subnet is enough and there is no alarm for the lag."
+  }
+}
+
+run "one_replica" {
+  command   = plan
+  state_key = "one-replica"
+
+  variables {
+    replicas = 1
+    alarms   = { create = true }
+  }
+
+  assert {
+    condition     = aws_memorydb_cluster.this[0].num_replicas_per_shard == 1 && local.alarms["replica_lag"].threshold == 30
+    error_message = "One replica turns on high availability, with an alarm for its lag."
+  }
+}
+
 run "five_replicas" {
   command   = apply
   state_key = "five-replicas"
@@ -1261,6 +1291,7 @@ run "second_region_stays" {
     kms_key_arn = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
     global      = { id = "ldgnf-shop-prod-orders" }
     shards      = 2
+    replicas    = 1
   }
 
   assert {
@@ -1575,7 +1606,8 @@ run "wrong_too_many_nodes" {
   state_key = "wrong-too-many-nodes"
 
   variables {
-    shards = 251
+    shards   = 251
+    replicas = 1
   }
 
   expect_failures = [var.shards]
@@ -1664,6 +1696,7 @@ run "wrong_one_subnet_with_replica" {
   state_key = "wrong-one-subnet-with-replica"
 
   variables {
+    replicas   = 1
     subnet_ids = ["subnet-0a1b2c3d4e5f60001"]
   }
 

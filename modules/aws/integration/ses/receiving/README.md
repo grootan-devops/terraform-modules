@@ -3,12 +3,13 @@
 Receives mail with Amazon SES Mail Manager: an SMTP endpoint, a list of who gets mail, and rules that store, forward or refuse each
 mail. It does not use the older receipt rules of SES (API v1).
 
-With only the required inputs you get a public endpoint for your domain that takes mail only over TLS 1.2 or newer, refuses every other
-domain, and runs your rules with a role that has only the rights they need.
+You choose with `connection.type` how mail comes in. **Mail from the internet, with an MX record, needs `open`.** With `open` you get a
+public endpoint for your domain that takes mail only over TLS 1.2 or newer, refuses every other domain, and runs your rules with a role
+that has only the rights they need.
 
-**This costs money while it does nothing.** A public open endpoint, the default, and an endpoint with certificates have a fixed price for
-each month, also when `enabled = false`. An endpoint with a password has none. Nothing else with a cost of its own is on by default. See
-[Plans](#plans).
+**`connection.type` has no default, because one choice costs money while it does nothing.** `open` and `certificate` have a fixed price
+for each month, also when `enabled = false`. `password` has none, and takes mail only from your own apps that sign in. Nothing else with
+a cost of its own is on by default. See [Plans](#plans).
 
 ## At a glance
 
@@ -16,7 +17,7 @@ each month, also when `enabled = false`. An endpoint with a password has none. N
 | --- | --- |
 | Layer | `app` |
 | Create it | One for all addresses and domains that get mail |
-| Price while idle | The endpoint by the month, a high price also without mail |
+| Price while idle | With `open` or `certificate` the endpoint by the month, a high price also without mail. With `password` none |
 
 ## Connects to
 
@@ -49,7 +50,7 @@ each month, also when `enabled = false`. An endpoint with a password has none. N
 | `mail_logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-Because of the fixed price: one in prod, and one that dev, uat and preprod share, with an own domain such as `mail.test.example.com` and a rule for each of them.
+All environments that take mail from the internet set `connection = { type = "open" }`. Because of its fixed price: one in prod, and one that dev, uat and preprod share, with an own domain such as `mail.test.example.com` and a rule for each of them.
 
 ## Architecture & Managed Resources
 
@@ -150,7 +151,7 @@ The provider has no resource for it, so the module makes the list through Cloud 
 
 | `connection.type` | For | Port | Fixed price |
 | --- | --- | --- | --- |
-| `open` (default) | The internet, with an MX record | 25 | Yes |
+| `open` | The internet, with an MX record | 25 | Yes |
 | `password` | Your apps, as an SMTP server that also sends | 25, 587 | No |
 | `certificate` | Systems with a client certificate | 25 | Yes |
 
@@ -400,6 +401,7 @@ connection = {
 | `name` | Last part of the name. All three together have at most 63 characters | `string` | `**Required**` | Yes |
 | `allowed_recipients` | `@domain`, address, ARN of an address list, or `*`, see [Who may send to whom](#who-may-send-to-whom) | `set(string)` | `**Required**` | Yes |
 | `rules` | List of `{ name, conditions = [], unless = [], actions }`, see [Rules](#rules) | `list(object({...}))` | `**Required**` | Yes |
+| `connection` | `{ type, password_secret_arn, ca_certificates, revocation_lists, vpc_endpoint = { id }, ip_type = "ipv4" }`. `type` is `open`, `password` or `certificate`, see [How servers connect](#how-servers-connect) | `object({...})` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. `Application`, `Environment`, `Name` and `ManagedBy` always win | `map(string)` | `{}` | No |
 | `encryption` | `customer_key` or `aws_key`. **A change replaces the archive** | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your symmetric key in the same account and Region. Needed with `customer_key`, not allowed with `aws_key` | `string` | `null` | No |
@@ -408,7 +410,6 @@ connection = {
 | `blocked_recipients` | Addresses and `@domains` that get no mail | `set(string)` | `[]` | No |
 | `address_lists` | Label to `{ recipients }`: `allowed`, `blocked` or left out. See [Address lists](#address-lists) | `map(object({...}))` | `{}` | No |
 | `max_message_size_mb` | 1 to 40 | `number` | `null` | No |
-| `connection` | `{ type = "open", password_secret_arn, ca_certificates, revocation_lists, vpc_endpoint = { id }, ip_type = "ipv4" }`, see [How servers connect](#how-servers-connect) | `object({...})` | `{}` | No |
 | `tls` | `1.2`, `1.3` or `optional` | `string` | `"1.2"` | No |
 | `fips` | FIPS modules, only in the US and Canada | `bool` | `false` | No |
 | `enabled` | `false` refuses all mail. The price stays | `bool` | `true` | No |

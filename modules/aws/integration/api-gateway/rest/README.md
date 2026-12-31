@@ -50,11 +50,11 @@ With only the required inputs and one route you get a private API that only your
 | --- | --- | --- | --- | --- |
 | `access_logs.create` | `true` | `true` | `true` | `true` |
 | `access_logs.retention_in_days` | `3` | `14` | `30` | `90` |
-| `detailed_metrics` | `false` | `false` | `true` | `true` |
+| `detailed_metrics` | `false` | `false` | `false` | `false` |
 | `xray_tracing` | `false` | `true` | `true` | `true` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-Private or public, routes, authorizers and the web ACL are the same in every environment. A low `throttling` in dev limits the cost of a loop. `cache` only in prod, and in preprod while you test the load. `canary` in prod.
+Private or public, routes, authorizers and the web ACL are the same in every environment. A low `throttling` in dev limits the cost of a loop. `cache` and `detailed_metrics` only when somebody asks for them, because both are paid. `canary` in prod.
 
 ## Architecture & Managed Resources
 

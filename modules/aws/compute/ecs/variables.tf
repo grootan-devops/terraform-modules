@@ -197,7 +197,7 @@ variable "cluster" {
 }
 
 variable "managed_servers" {
-  description = "Servers that AWS starts, updates and removes for you (ECS Managed Instances), by your own label. subnet_ids: in two zones, or one_zone = true. AWS picks the cheapest fitting type for each task; vcpus, memory_gib, gpus (min and max) and instance_types (types or patterns such as m7g.*) limit the choice. spot = true is cheaper, but AWS can take a server back at any time; it cannot change later. disk_size_gib: disk for images and data of all tasks on a server. idle_seconds: how long an empty server stays, -1 for ever, null leaves it to AWS. detailed_monitoring costs extra. public_ips allows subnets that give public addresses."
+  description = "Servers that AWS starts, updates and removes for you (ECS Managed Instances), by your own label. subnet_ids: in two zones, or one_zone = true. AWS picks the cheapest fitting type for each task; vcpus, memory_gib, gpus (min and max) and instance_types (types or patterns such as m7g.*) limit the choice. spot = true is cheaper, but AWS can take a server back at any time; it cannot change later. disk_size_gib: disk for images and data of all tasks on a server, 30 GiB, the least that the guide of AWS allows; raise it for large or many images. idle_seconds: how long an empty server stays, -1 for ever, null leaves it to AWS. detailed_monitoring costs extra. public_ips allows subnets that give public addresses."
   type = map(object({
     subnet_ids          = list(string)
     security_group_ids  = list(string)
@@ -206,7 +206,7 @@ variable "managed_servers" {
     memory_gib          = optional(object({ min = optional(number, 1), max = optional(number) }))
     gpus                = optional(object({ min = optional(number, 1), max = optional(number) }))
     instance_types      = optional(set(string), [])
-    disk_size_gib       = optional(number, 80)
+    disk_size_gib       = optional(number, 30)
     idle_seconds        = optional(number)
     detailed_monitoring = optional(bool, false)
     one_zone            = optional(bool, false)
@@ -625,7 +625,7 @@ variable "services" {
     }), {})
 
     copies = optional(object({
-      min = optional(number, 2)
+      min = optional(number, 1)
       max = optional(number)
     }), {})
     scaling = optional(object({
@@ -805,8 +805,8 @@ variable "services" {
   }
 
   validation {
-    condition     = length([for label, item in var.services : label if !(!item.run_on_every_server || (length([for volume in values(item.volumes) : volume if volume.ebs != null]) == 0 && item.capacity == null && item.release.type == "rolling" && item.copies.min == 2 && item.copies.max == null && !(coalesce(item.scaling.cpu, 0) > 0 || item.scaling.memory > 0 || item.scaling.requests != null || item.scaling.queue != null || item.scaling.forecast != "off") && length(item.scaling.schedules) == 0 && item.release.max_healthy == null && coalesce(item.release.min_healthy, 50) < 100 && anytrue([for provider in values(local.capacity_providers) : provider.runs_on == "own_servers"])))]) == 0
-    error_message = "services run_on_every_server needs own_servers, and works without ebs volumes, capacity, copies, scaling and max_healthy, only with release.type rolling and min_healthy below 100. For managed_servers use daemons. Invalid: ${join(", ", [for label, item in var.services : label if !(!item.run_on_every_server || (length([for volume in values(item.volumes) : volume if volume.ebs != null]) == 0 && item.capacity == null && item.release.type == "rolling" && item.copies.min == 2 && item.copies.max == null && !(coalesce(item.scaling.cpu, 0) > 0 || item.scaling.memory > 0 || item.scaling.requests != null || item.scaling.queue != null || item.scaling.forecast != "off") && length(item.scaling.schedules) == 0 && item.release.max_healthy == null && coalesce(item.release.min_healthy, 50) < 100 && anytrue([for provider in values(local.capacity_providers) : provider.runs_on == "own_servers"])))])}."
+    condition     = length([for label, item in var.services : label if !(!item.run_on_every_server || (length([for volume in values(item.volumes) : volume if volume.ebs != null]) == 0 && item.capacity == null && item.release.type == "rolling" && item.copies.min == 1 && item.copies.max == null && !(coalesce(item.scaling.cpu, 0) > 0 || item.scaling.memory > 0 || item.scaling.requests != null || item.scaling.queue != null || item.scaling.forecast != "off") && length(item.scaling.schedules) == 0 && item.release.max_healthy == null && coalesce(item.release.min_healthy, 50) < 100 && anytrue([for provider in values(local.capacity_providers) : provider.runs_on == "own_servers"])))]) == 0
+    error_message = "services run_on_every_server needs own_servers, and works without ebs volumes, capacity, copies, scaling and max_healthy, only with release.type rolling and min_healthy below 100. For managed_servers use daemons. Invalid: ${join(", ", [for label, item in var.services : label if !(!item.run_on_every_server || (length([for volume in values(item.volumes) : volume if volume.ebs != null]) == 0 && item.capacity == null && item.release.type == "rolling" && item.copies.min == 1 && item.copies.max == null && !(coalesce(item.scaling.cpu, 0) > 0 || item.scaling.memory > 0 || item.scaling.requests != null || item.scaling.queue != null || item.scaling.forecast != "off") && length(item.scaling.schedules) == 0 && item.release.max_healthy == null && coalesce(item.release.min_healthy, 50) < 100 && anytrue([for provider in values(local.capacity_providers) : provider.runs_on == "own_servers"])))])}."
   }
 
   validation {
@@ -887,6 +887,11 @@ variable "services" {
   validation {
     condition     = length([for label, item in var.services : label if !((item.release.type == "rolling" || (item.release.min_healthy == null && item.release.max_healthy == null)) && coalesce(item.release.min_healthy, 100) >= 0 && coalesce(item.release.min_healthy, 100) <= 100 && coalesce(item.release.max_healthy, 200) >= 100 && coalesce(item.release.max_healthy, 200) <= 200 && (coalesce(item.release.min_healthy, 100) < 100 || coalesce(item.release.max_healthy, 200) > 100))]) == 0
     error_message = "services release.min_healthy must be 0 to 100 and max_healthy 100 to 200, not both 100, and only with type rolling. Invalid: ${join(", ", [for label, item in var.services : label if !((item.release.type == "rolling" || (item.release.min_healthy == null && item.release.max_healthy == null)) && coalesce(item.release.min_healthy, 100) >= 0 && coalesce(item.release.min_healthy, 100) <= 100 && coalesce(item.release.max_healthy, 200) >= 100 && coalesce(item.release.max_healthy, 200) <= 200 && (coalesce(item.release.min_healthy, 100) < 100 || coalesce(item.release.max_healthy, 200) > 100))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.services : label if !(item.run_on_every_server || item.release.type != "rolling" || floor(max(item.copies.min, 1) * coalesce(item.release.max_healthy, 200) / 100) > max(item.copies.min, 1) || ceil(max(item.copies.min, 1) * coalesce(item.release.min_healthy, 100) / 100) < max(item.copies.min, 1))]) == 0
+    error_message = "services release.min_healthy and max_healthy leave a release no room to start or stop a copy. With one copy set max_healthy = 200 or min_healthy = 0, or raise copies.min. Invalid: ${join(", ", [for label, item in var.services : label if !(item.run_on_every_server || item.release.type != "rolling" || floor(max(item.copies.min, 1) * coalesce(item.release.max_healthy, 200) / 100) > max(item.copies.min, 1) || ceil(max(item.copies.min, 1) * coalesce(item.release.min_healthy, 100) / 100) < max(item.copies.min, 1))])}."
   }
 
   validation {

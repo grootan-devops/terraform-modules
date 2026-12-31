@@ -10,7 +10,7 @@ With only the required inputs you get an encrypted file system in three zones th
 | --- | --- |
 | Layer | `data` |
 | Create it | One for the files that several servers, containers or functions of an app share. For one user of the files take a bucket |
-| Price while idle | Storage, and the daily backup |
+| Price while idle | Storage, and the daily backup. `throughput` in the mode `provisioned` has a fixed price |
 
 ## Connects to
 

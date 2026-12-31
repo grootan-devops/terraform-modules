@@ -2,7 +2,9 @@
 
 A stream for live data: many apps write records, and several apps read the same records, each at its own pace. Records stay for 24 hours or longer, so a reader can stop and catch up.
 
-With only the required inputs you get an encrypted stream that grows with the load, keeps records for 24 hours, and that only roles of this account with their own rights can use.
+With only the required inputs you get an encrypted stream with 1 shard that keeps records for 24 hours, and that only roles of this account with their own rights can use.
+
+**The one shard takes at most 1 MB or 1,000 records per second, and more is refused.** A sender then gets `ProvisionedThroughputExceededException`. With `PutRecords` the call succeeds, `FailedRecordCount` is above 0, and the sender must send the failed records again. The record is not stored until a later try works. For more set `capacity = { shards = <number> }`, or `capacity = { mode = "on_demand" }` to grow by itself. High availability needs no setting: AWS keeps each record in three zones.
 
 ## At a glance
 
@@ -10,7 +12,7 @@ With only the required inputs you get an encrypted stream that grows with the lo
 | --- | --- |
 | Layer | `data` |
 | Create it | One for each kind of event that several apps read |
-| Price while idle | `on_demand`: each stream by the hour. `provisioned`: each shard by the hour |
+| Price while idle | `on_demand`: each stream by the hour. `provisioned`: each shard by the hour, more with `consumers` or longer `retention_hours`. `shard_metrics` by the month |
 
 ## Connects to
 
@@ -36,7 +38,7 @@ With only the required inputs you get an encrypted stream that grows with the lo
 | `delete_with_consumers` | `true` | `false` | `false` | `false` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-In dev `capacity = { mode = "provisioned", shards = 1 }` is the cheapest that is always on. For one reader take `integration/sqs`, which costs nothing while idle.
+All environments start with 1 shard, the default, which is the cheapest stream that is always on. Add shards where the load needs it. For one reader take `integration/sqs`, which costs nothing while idle.
 
 ## Architecture & Managed Resources
 
@@ -67,8 +69,9 @@ flowchart LR
 | Several readers of the same live data | This module |
 | Only to store live data in S3 or tables | [`analytics/firehose`](../firehose/README.md) alone. It needs no stream |
 | Each message done once by one worker | [`integration/sqs`](../../integration/sqs/README.md) |
-| A load that you do not know | `capacity` as it is: on demand |
-| A steady, known load | `capacity = { mode = "provisioned", shards = <number> }`, often cheaper |
+| Little or steady load, up to 1 MB per second | `capacity` as it is: 1 shard |
+| More load, that you know | `capacity = { shards = <number> }` |
+| A load that you do not know, or that jumps | `capacity = { mode = "on_demand" }`, which costs more while little comes in |
 | A third reader, or a very fast one | `consumers` |
 | Time to repair a reader over a weekend | `retention_hours = 72` |
 
@@ -76,13 +79,13 @@ flowchart LR
 
 | Mode | Grows | Price |
 | --- | --- | --- |
-| On demand (default) | By itself, up to double the highest load of the last 30 days | For each stream and hour, and each GB |
+| Provisioned (default) | Only when you change `shards`, 1 when left out | For each shard and hour, and for records written |
+| On demand | By itself, up to double the highest load of the last 30 days | For each stream and hour, and each GB |
 | On demand with Advantage | The same, and `warm_mib_per_second` makes it ready for a known peak | No price for a stream and cheaper GB, but the **account** pays for at least 25 MiB per second in and out |
-| Provisioned | Only when you change `shards` | For each shard and hour, and for records written |
 
 - One shard takes 1 MB or 1,000 records per second, and gives 2 MB per second to all shared readers together.
 - **On-demand Advantage is a setting of the whole account and Region**, not of a stream, so this module does not turn it on. Without it AWS refuses `warm_mib_per_second` and more than 20 consumers. Remove `warm_mib_per_second` before you turn it off.
-- With `provisioned`, raise or lower `shards` in steps of at most double or half. Shards do not change by themselves: AWS has no auto scaling for them, so use `on_demand` for a load that changes.
+- With `provisioned`, a full shard refuses records: the alarms `write_capacity` and `write_throttles` tell you. Raise or lower `shards` in steps of at most double or half. Shards do not change by themselves: AWS has no auto scaling for them, so use `on_demand` for a load that changes.
 - A partition key that most records share fills one shard while the others are empty. `shard_metrics` shows it.
 
 ### Readers
@@ -174,7 +177,7 @@ Each alarm fires after 5 minutes. Thresholds of `iterator_age` and `<label>_behi
 | `read_throttles` | 1 refused read in each minute | Use `consumers`, or add shards |
 | `failed_records` | 1 record in each minute | Let the writers send failed records again |
 | `put_success`, `get_success` | Below 0.99 | Look at rights, key and full shards |
-| `write_capacity`, `read_capacity`, with `provisioned` | 80 percent of all shards | Add shards. One full shard shows only in `write_throttles` |
+| `write_capacity`, `read_capacity`, with `provisioned`, the default | 80 percent of all shards | Add shards. One full shard shows only in `write_throttles` |
 
 ## Requirements & Providers
 
@@ -189,9 +192,9 @@ Checked on 2026-12-25: Kinesis Data Streams is on none of the AWS lists of endin
 
 The code: [`examples/main.tf`](examples/main.tf).
 
-A stream with fixed shards, a writer, a shared reader, a fast reader, a partner in another account and alarms.
+A stream with 4 shards, a writer, a shared reader, a fast reader, a partner in another account and alarms.
 
-These cannot be combined: `warm_mib_per_second` and `shards`; `encryption = "aws_key"` and other accounts.
+These cannot be combined: `warm_mib_per_second` and `provisioned` or `shards`; `encryption = "aws_key"` and other accounts.
 
 ## Inputs Specification
 
@@ -203,14 +206,14 @@ These cannot be combined: `warm_mib_per_second` and `shards`; `encryption = "aws
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `encryption` | Encryption of the records: customer_key (default) uses kms_key_arn, aws_key uses the key alias/aws/kinesis of AWS, which other accounts cannot use. A change works while the stream runs and counts for new records. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | ARN of your KMS key for the records, in the same account and Region. Who writes needs kms:GenerateDataKey and who reads kms:Decrypt; the policies in the outputs have both. Needed with encryption customer_key. Create it with security/kms. | `string` | `null` | With `customer_key` |
-| `capacity` | How the stream grows. mode on_demand (default) follows the load and is paid by use. warm_mib_per_second keeps it ready for a known peak, and works only when the account has On-demand Advantage. mode provisioned has a fixed number of shards, each for 1 MB per second in and 2 MB out, paid per hour. AWS allows two changes of mode in 24 hours. | `object({...})` | `{}` | No |
+| `capacity` | How the stream grows. mode provisioned (default) has a fixed number of shards, 1 when left out, each for 1 MB or 1,000 records per second in and 2 MB per second out, paid per hour. More than that is refused until you add shards. mode on_demand follows the load and is paid by use; only with it warm_mib_per_second keeps the stream ready for a known peak, which also needs On-demand Advantage in the account. AWS allows two changes of mode in 24 hours. | `object({...})` | `{}` | No |
 | `retention_hours` | How long records stay readable, 24 (default) to 8760 hours. More than 24 costs extra. **A lower value deletes older records at once.** | `number` | `24` | No |
 | `max_record_kib` | Largest record in KiB, 1024 (default) to 10240. More than 1024 is only for a few big records between small ones, and every reader must accept them. | `number` | `1024` | No |
 | `delete_with_consumers` | Let a destroy delete the stream also when consumers that others registered still read it. false (default) stops the destroy then. Without such consumers a destroy always deletes the stream with its records. | `bool` | `false` | No |
 | `shard_metrics` | Metrics for each shard, to find an uneven partition key. Paid for each metric and shard, so none by default: IncomingBytes, IncomingRecords, IteratorAgeMilliseconds, OutgoingBytes, OutgoingRecords, ReadProvisionedThroughputExceeded and WriteProvisionedThroughputExceeded. | `set(string)` | `[]` | No |
 | `consumers` | Readers with a speed of their own (enhanced fan-out), by a label: each gets 2 MB per second from each shard. Paid. At most 20, or 50 on demand in an account with On-demand Advantage. principal_arns are roles, users or accounts (`arn:aws:iam::<account>:root`) that get the right in the policy of the stream; roles of this account can take consumer_policy_jsons instead. compute/lambda and other readers take the ARN from consumer_arns. | `map(object({...}))` | `{}` | No |
 | `allow` | Who gets rights in the policy of the stream, by a label: principal_arns (roles, users or accounts) and access: read, write or read_write. Needed for other accounts, which also need the right in their own policy and on your key. Roles of this account can take producer_policy_json and reader_policy_json instead. | `map(object({...}))` | `{}` | No |
-| `alarms` | CloudWatch alarms, off by default: set create = true. Keys: iterator_age (half of retention_hours, in milliseconds), write_throttles, read_throttles and failed_records (1 in each of 5 minutes), put_success and get_success (0.99), write_capacity and read_capacity (80 percent, only with provisioned), and `<label>_behind` for each of consumers (half of retention_hours, in milliseconds). | `object({...})` | `{}` | No |
+| `alarms` | CloudWatch alarms, off by default: set create = true. Keys: iterator_age (half of retention_hours, in milliseconds), write_throttles, read_throttles and failed_records (1 in each of 5 minutes), put_success and get_success (0.99), write_capacity and read_capacity (80 percent of all shards, only with provisioned), and `<label>_behind` for each of consumers (half of retention_hours, in milliseconds). | `object({...})` | `{}` | No |
 
 ## Outputs Specification
 
@@ -230,7 +233,9 @@ These cannot be combined: `warm_mib_per_second` and `shards`; `encryption = "aws
 | What you see | Why | Do |
 | --- | --- | --- |
 | The apply fails with more than 5 new consumers | AWS makes only 5 at the same time | Apply again |
-| `warm_mib_per_second` is refused | The account has no On-demand Advantage | Remove it, or turn Advantage on for the account |
+| `warm_mib_per_second` is refused at plan | It needs `mode = "on_demand"` | Set it, or remove `warm_mib_per_second` |
+| `warm_mib_per_second` is refused by AWS | The account has no On-demand Advantage | Remove it, or turn Advantage on for the account |
+| Senders get `ProvisionedThroughputExceededException` | A shard is full | Spread the partition keys, send again, add `shards`, or set `mode = "on_demand"` |
 | Every plan changes `warm_throughput_mib_ps` | AWS is still scaling, and the provider reads the current value | Wait some minutes |
 | A writer gets `AccessDenied` for KMS | No `kms:GenerateDataKey` | `producer_policy_json` |
 | A destroy says that consumers exist | Somebody else registered one | Remove it, or set `delete_with_consumers = true` |
@@ -239,7 +244,7 @@ These cannot be combined: `warm_mib_per_second` and `shards`; `encryption = "aws
 
 ### Sandbox test
 
-`tests/sandbox` makes a key and a stream, shares it with a role and two consumers, then changes key and mode. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` makes a key and a stream, shares it with a role and two consumers, then changes key and mode, from 1 shard to on demand. How to run it: [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Pass `-var sandbox_principal_arn=<ARN of an IAM role>`.
 - It changes the mode once. A second run in 24 hours uses a new stream, so it works.

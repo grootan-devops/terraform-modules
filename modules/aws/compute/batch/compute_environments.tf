@@ -19,7 +19,7 @@ resource "aws_launch_template" "this" {
     ebs {
       encrypted             = "true"
       kms_key_id            = local.key_arn
-      volume_size           = each.value.root_disk.size
+      volume_size           = coalesce(each.value.root_disk.size, each.value.runs_on == "eks" ? 20 : 30)
       volume_type           = "gp3"
       iops                  = each.value.root_disk.iops
       throughput            = each.value.root_disk.throughput

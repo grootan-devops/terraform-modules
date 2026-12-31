@@ -253,7 +253,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_redshiftserverless_workgroup.this[0].workgroup_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].namespace_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].base_capacity == 8 && aws_redshiftserverless_workgroup.this[0].max_capacity == 32 && !aws_redshiftserverless_workgroup.this[0].price_performance_target[0].enabled && !aws_redshiftserverless_workgroup.this[0].publicly_accessible && aws_redshiftserverless_workgroup.this[0].enhanced_vpc_routing && aws_redshiftserverless_workgroup.this[0].port == 5439 && aws_redshiftserverless_workgroup.this[0].track_name == "current" && length(aws_redshiftserverless_workgroup.this[0].subnet_ids) == 3 && jsonencode(aws_redshiftserverless_workgroup.this[0].security_group_ids) == jsonencode(["sg-0a1b2c3d4e5f60001"])
+    condition     = aws_redshiftserverless_workgroup.this[0].workgroup_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].namespace_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].base_capacity == 4 && aws_redshiftserverless_workgroup.this[0].max_capacity == 32 && !aws_redshiftserverless_workgroup.this[0].price_performance_target[0].enabled && !aws_redshiftserverless_workgroup.this[0].publicly_accessible && aws_redshiftserverless_workgroup.this[0].enhanced_vpc_routing && aws_redshiftserverless_workgroup.this[0].port == 5439 && aws_redshiftserverless_workgroup.this[0].track_name == "current" && length(aws_redshiftserverless_workgroup.this[0].subnet_ids) == 3 && jsonencode(aws_redshiftserverless_workgroup.this[0].security_group_ids) == jsonencode(["sg-0a1b2c3d4e5f60001"])
     error_message = "The workgroup must be small and private."
   }
 
@@ -409,7 +409,7 @@ run "back_to_defaults" {
   }
 
   assert {
-    condition     = aws_redshiftserverless_workgroup.this[0].workgroup_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].namespace_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].base_capacity == 8 && aws_redshiftserverless_workgroup.this[0].max_capacity == 32 && !aws_redshiftserverless_workgroup.this[0].price_performance_target[0].enabled && !aws_redshiftserverless_workgroup.this[0].publicly_accessible && aws_redshiftserverless_workgroup.this[0].enhanced_vpc_routing && aws_redshiftserverless_workgroup.this[0].port == 5439 && aws_redshiftserverless_workgroup.this[0].track_name == "current" && length(aws_redshiftserverless_workgroup.this[0].subnet_ids) == 3 && jsonencode(aws_redshiftserverless_workgroup.this[0].security_group_ids) == jsonencode(["sg-0a1b2c3d4e5f60001"])
+    condition     = aws_redshiftserverless_workgroup.this[0].workgroup_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].namespace_name == "shop-prod-reports" && aws_redshiftserverless_workgroup.this[0].base_capacity == 4 && aws_redshiftserverless_workgroup.this[0].max_capacity == 32 && !aws_redshiftserverless_workgroup.this[0].price_performance_target[0].enabled && !aws_redshiftserverless_workgroup.this[0].publicly_accessible && aws_redshiftserverless_workgroup.this[0].enhanced_vpc_routing && aws_redshiftserverless_workgroup.this[0].port == 5439 && aws_redshiftserverless_workgroup.this[0].track_name == "current" && length(aws_redshiftserverless_workgroup.this[0].subnet_ids) == 3 && jsonencode(aws_redshiftserverless_workgroup.this[0].security_group_ids) == jsonencode(["sg-0a1b2c3d4e5f60001"])
     error_message = "The workgroup must be small and private."
   }
 
@@ -598,6 +598,45 @@ run "smallest_capacity" {
   assert {
     condition     = aws_redshiftserverless_workgroup.this[0].base_capacity == 4
     error_message = "The smallest size must work."
+  }
+}
+
+run "region_without_the_smallest_capacity" {
+  command = plan
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+
+  assert {
+    condition     = aws_redshiftserverless_workgroup.this[0].base_capacity == 8
+    error_message = "Where AWS has no 4, the warehouse starts with 8 and the apply works."
+  }
+}
+
+run "more_capacity_in_a_region_without_the_smallest" {
+  command = plan
+
+  variables {
+    encryption  = "aws_key"
+    kms_key_arn = null
+    serverless  = { base_capacity = 16 }
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-central-1" }
+  }
+
+  assert {
+    condition     = aws_redshiftserverless_workgroup.this[0].base_capacity == 16
+    error_message = "A set capacity wins in every Region."
   }
 }
 
@@ -2012,7 +2051,7 @@ run "empty_serverless_is_the_default" {
   }
 
   assert {
-    condition     = jsonencode(local.serverless) == jsonencode({ base_capacity = 8, custom_domain = null, max_capacity = 32, price_performance = null })
+    condition     = jsonencode(local.serverless) == jsonencode({ base_capacity = null, custom_domain = null, max_capacity = 32, price_performance = null })
     error_message = "The defaults of the input and of the module must be the same."
   }
 }

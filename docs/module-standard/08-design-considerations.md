@@ -61,7 +61,9 @@ Work through these before writing code. Service names here are only examples.
 ## 8.4 High availability
 
 - Input and default: file 03 section 3.5.
-- Require subnets in at least two Availability Zones when the service spreads across them.
+- **Off unless somebody asks for it**, in every environment, also in prod: one copy of each resource, no standby, the smallest size.
+- Require subnets in at least two Availability Zones when the service spreads across them. Subnets are free, and AWS often requires them,
+  so they stay also with one copy.
 - For a Regional service, say in the README what the recovery path is.
 - Health checks are inputs, with the defaults AWS recommends.
 

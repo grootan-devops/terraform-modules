@@ -30,8 +30,8 @@ runs in prod. Other accounts read it through the rights that `ecr` gives them.
 | A program that must run on a server | `ec2` |
 | A small closed computer for each user or AI job | `lambda-microvm` |
 
-**Processor:** `ecs` and `lambda` start with `arm64`, which costs less, and `batch` with `x86_64`. The image must be built for the one that you set:
-`docker build --platform linux/arm64`. Set it in both when two modules run the same image.
+**Processor:** `ecs`, `lambda` and `batch` start with `arm64`, which costs less. The image must be built for the processor:
+`docker build --platform linux/arm64`. For an image for Intel or AMD set `x86_64` in each module that runs it.
 
 ## How they fit together
 

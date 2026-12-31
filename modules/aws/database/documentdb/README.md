@@ -2,9 +2,9 @@
 
 A database for documents (JSON) that apps use with the MongoDB drivers. AWS runs the servers and the storage.
 
-With only the required inputs you get a private cluster with two instances in two zones: one writes, the other reads and takes over when the first one fails. The data is encrypted with your key, clients must use TLS 1.2 or newer, backups go back 7 days, and AWS refuses to delete the cluster.
+With only the required inputs you get a private cluster with one instance, which writes and reads. The data is encrypted with your key, clients must use TLS 1.2 or newer, backups go back 7 days, and AWS refuses to delete the cluster.
 
-> **You pay for every instance and every hour, also without traffic.** A serverless instance goes down to `min_capacity`, never to zero. For tests use `instances = { a = {} }`. See [prices](https://aws.amazon.com/documentdb/pricing/).
+> **You pay for every instance and every hour, also without traffic.** A serverless instance goes down to `min_capacity`, never to zero. For tests use `db.t4g.medium` or a small serverless range, and the one instance of the default. See [prices](https://aws.amazon.com/documentdb/pricing/).
 >
 > **WARNING: never take `serverless` out of a cluster that has it. AWS replaces the whole cluster with a new, EMPTY one.** The same happens when you never set `serverless`, and change the last `db.serverless` instance to a fixed size. Write `serverless = {}` into the call **before** that change, apply, and keep it there for ever. It costs nothing without a serverless instance. If a plan says that `aws_docdb_cluster.this` must be replaced, **do not apply it**: `deletion_protection` saves the data, but the instances are already gone then.
 
@@ -14,7 +14,7 @@ With only the required inputs you get a private cluster with two instances in tw
 | --- | --- |
 | Layer | `data` |
 | Create it | One for the databases of several small apps of an environment, or one for each app with much load |
-| Price while idle | Each instance by the hour, and the storage |
+| Price while idle | The one instance by the hour and the storage, and each further instance too |
 
 ## Connects to
 
@@ -38,17 +38,17 @@ With only the required inputs you get a private cluster with two instances in tw
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `instances` | `{ a = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` |
+| `instances` | `{ a = {} }` | `{ a = {} }` | `{ a = {} }` | `{ a = {} }` |
 | `serverless.max_capacity` | `2` | `4` | `16` | `32` |
 | `backup_retention_days` | `1` | `7` | `14` | `35` |
 | `deletion_protection` | `false` | `true` | `true` | `true` |
 | `final_snapshot` | `false` | `true` | `true` | `true` |
 | `logs.create` | `true` | `true` | `true` | `true` |
 | `logs.retention_days` | `3` | `14` | `30` | `90` |
-| `performance_insights` | `false` | `false` | `true` | `true` |
+| `performance_insights` | `false` | `false` | `false` | `false` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`instance_class = "db.serverless"` in every environment, or a fixed size in preprod and prod when the load is even. It never pauses, so dev costs money at night: delete it, or take `database/dynamodb`, which costs nothing while idle.
+`instance_class = "db.serverless"` in every environment, or a fixed size in preprod and prod when the load is even. If the only instance fails, the database is down until AWS has made a new one. It tries the same zone, so this can fail while the whole zone has a problem. The data stays in the storage, which is in three zones. Only when somebody asks for high availability: a second entry, `instances = { a = {}, b = {} }`. It never pauses, so dev costs money at night: delete it, or take `database/dynamodb`, which costs nothing while idle.
 
 ## Architecture & Managed Resources
 
@@ -88,7 +88,8 @@ flowchart LR
 | --- | --- |
 | Steady traffic | `instance_class = "db.r8g.large"` or larger |
 | Traffic that goes up and down | `instance_class = "db.serverless"` and `serverless` |
-| A test | `instances = { a = {} }`, with `db.t4g.medium` or `db.serverless` |
+| A test | `db.t4g.medium` or `db.serverless`, one instance (the default) |
+| High availability | A second entry in `instances`, such as `{ a = {}, b = {} }` |
 | More reads | More entries in `instances`, up to 16. **AWS has no auto scaling of readers** |
 | More writes | A larger `instance_class`. Only one instance writes |
 | Data that does not fit into memory | `db.r6gd`, from `xlarge` up: a fast local disk keeps what was read before |
@@ -109,6 +110,17 @@ flowchart LR
 - `min_capacity` should be at least **2** with `performance_insights`, and at least **8** in the first Region of a global cluster.
 - **A new range counts fully only after a restart of each instance.** Restart the readers first, then fail over, then restart the old writer.
 - An instance that has too little memory gets the status `incompatible-parameters`. Raise `max_capacity` and restart it.
+
+### Compression
+
+New collections are compressed, which lowers storage and I/O ([AWS](https://docs.aws.amazon.com/documentdb/latest/developerguide/doc-compression.html)).
+
+| Version | New collections | Set by |
+| --- | --- | --- |
+| 5.0 | LZ4, for documents above 2,032 bytes. It uses little CPU | The module. AWS has it off |
+| 8.0 | Zstandard, for documents above 128 bytes | AWS |
+
+Collections that exist do not change. Your `parameters.default_collection_compression` wins, such as `"disabled"`.
 
 ### Connect an app
 
@@ -270,7 +282,7 @@ These need more, and the complete example has all of them:
 | Alarms | Off. See [Alarms](#alarms) and [Alerts](#alerts). |
 | IAM | The module makes no role. Apps can log in with theirs, see [Connect an app](#connect-an-app). |
 | Public access | None: AWS has no public address for DocumentDB. |
-| High availability | Two instances in two zones. The storage is always in three zones. |
+| High availability | Off by default: one instance. A second entry in `instances` turns it on. The storage is always in three zones. |
 | Secrets | Yours, in `master_user.secret_arn`. The module and AWS make none. |
 | Cost | Each instance and hour, storage, reads and writes, and backups: [prices](https://aws.amazon.com/documentdb/pricing/). |
 
@@ -282,7 +294,7 @@ Off by default. Each one fires after 15 minutes.
 | --- | --- | --- |
 | `cpu` | 80 percent | Look for queries without an index, read from `reader_endpoint`, or take a larger instance |
 | `low_memory` | Any request slowed down by too little memory | A larger instance, or a higher `min_capacity` |
-| `replica_lag` | A reader is 1 second behind | The same size for all instances |
+| `replica_lag` | A reader is 1 second behind. By default only with two or more instances | The same size for all instances |
 | `stored_bytes` | 80 percent of the limit: 256 TiB in 8.0, 128 TiB in 5.0 | Delete data, or use more clusters |
 | `capacity`, with `db.serverless`. One for each such instance: `capacity_<label>` | 90 percent of `max_capacity` | Raise it |
 | `surplus_credits`, with `db.t3` and `db.t4g` | Any extra credit that costs money | A larger instance |
@@ -354,7 +366,7 @@ These cannot be combined: `master_user` and `restore` or `global.id`; `restore` 
 | `engine_version` | Three numbers, such as `8.0.3`. 5.0.0 or newer. | `string` | `**Required**` | Yes |
 | `updates` | `{ immediately = false, allow_major = false }`. | `object({...})` | `{}` | No |
 | `instance_class` | `db.serverless`, or a size such as `db.r8g.large`. | `string` | `**Required**` | Yes |
-| `instances` | Label to `{ instance_class, promotion_tier = 1 }`, 1 to 16. | `map(object({...}))` | `{ a = {}, b = {} }` | No |
+| `instances` | Label to `{ instance_class, promotion_tier = 1 }`, 1 to 16. | `map(object({...}))` | `{ a = {} }` | No |
 | `serverless` | `{ min_capacity = 0.5, max_capacity = 16 }`. **Never remove it: AWS replaces the cluster.** | `object({...})` | `null` | No |
 | `master_user` | `{ name, secret_arn, secret_version_id, password_version = 1 }`. | `object({...})` | `null` | Without `restore` and `global.id` |
 | `subnet_ids` | Private subnets in at least two zones. | `list(string)` | `**Required**` | Yes |
@@ -366,7 +378,7 @@ These cannot be combined: `master_user` and `restore` or `global.id`; `restore` 
 | `encryption` | `customer_key` or `aws_key`. | `string` | `"customer_key"` | No |
 | `kms_key_arn` | Your key. | `string` | `null` | With `customer_key` |
 | `io_optimized` | No price for reads and writes, a higher one for the rest. | `bool` | `false` | No |
-| `parameters` | `change_stream_log_retention_duration`, `default_collection_compression`, `planner_version`, `profiler_sampling_rate`, `ttl_monitor`. | `map(string)` | `{}` | No |
+| `parameters` | `change_stream_log_retention_duration`, `default_collection_compression`, `planner_version`, `profiler_sampling_rate`, `ttl_monitor`. On 5.0 the module sets `default_collection_compression = "enabled"`. | `map(string)` | `{}` | No |
 | `backup_retention_days` | 1 to 35. | `number` | `7` | No |
 | `backup_window` | Daily, in UTC, such as `01:00-02:00`. | `string` | `null` | No |
 | `maintenance_window` | Weekly, in UTC, such as `sun:03:00-sun:04:00`. | `string` | `null` | No |

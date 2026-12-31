@@ -185,6 +185,7 @@ run "sharded" {
   state_key = "sharded"
 
   variables {
+    replicas           = 1
     name               = "shards"
     engine_version     = "9.1"
     node_type          = "cache.m7g.large"
@@ -205,6 +206,7 @@ run "sharded_scaling" {
   state_key = "sharded"
 
   variables {
+    replicas           = 1
     name               = "shards"
     engine_version     = "9.1"
     node_type          = "cache.m7g.large"
@@ -254,6 +256,7 @@ run "sharded_scaling_no_change" {
   state_key = "sharded"
 
   variables {
+    replicas           = 1
     name               = "shards"
     engine_version     = "9.1"
     node_type          = "cache.m7g.large"
@@ -311,6 +314,7 @@ run "memcached" {
   state_key = "memcached"
 
   variables {
+    memcached          = { nodes = 2 }
     name               = "memcached"
     engine             = "memcached"
     engine_version     = "1.6.22"

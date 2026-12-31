@@ -9,7 +9,6 @@ variables {
   engine_version      = "8.0.3"
   instance_class      = "db.serverless"
   serverless          = { min_capacity = 0.5, max_capacity = 2 }
-  instances           = { a = {} }
   deletion_protection = false
   final_snapshot      = false
 }
@@ -79,7 +78,7 @@ run "cluster" {
   }
 
   assert {
-    condition     = output.endpoint != "" && length(output.snapshot_arns) == 1 && length(output.alarm_arns) == 5
+    condition     = output.endpoint != "" && length(output.snapshot_arns) == 1 && length(output.alarm_arns) == 4
     error_message = "AWS must accept the cluster, its parameters, the logs, a snapshot and the alarms."
   }
 }

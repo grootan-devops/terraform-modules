@@ -121,8 +121,8 @@ run "defaults" {
   state_key = "defaults"
 
   assert {
-    condition     = aws_ecs_service.terraform["web"].name == "shop-prod-main-web" && aws_ecs_service.terraform["web"].scheduling_strategy == "REPLICA" && aws_ecs_service.terraform["web"].desired_count == 2
-    error_message = "The service has the base name and the label, and starts two copies."
+    condition     = aws_ecs_service.terraform["web"].name == "shop-prod-main-web" && aws_ecs_service.terraform["web"].scheduling_strategy == "REPLICA" && aws_ecs_service.terraform["web"].desired_count == 1
+    error_message = "The service has the base name and the label, and starts one copy."
   }
 
   assert {
@@ -191,7 +191,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_appautoscaling_target.fixed_limits["web"].min_capacity == 2 && aws_appautoscaling_target.fixed_limits["web"].max_capacity == 2 && aws_appautoscaling_target.fixed_limits["web"].resource_id == "service/shop-prod-main/shop-prod-main-web" && length(aws_appautoscaling_target.scheduled) == 0
+    condition     = aws_appautoscaling_target.fixed_limits["web"].min_capacity == 1 && aws_appautoscaling_target.fixed_limits["web"].max_capacity == 1 && aws_appautoscaling_target.fixed_limits["web"].resource_id == "service/shop-prod-main/shop-prod-main-web" && length(aws_appautoscaling_target.scheduled) == 0
     error_message = "The number of copies is fixed by its limits."
   }
 
@@ -218,7 +218,7 @@ run "second_service" {
   }
 
   assert {
-    condition     = aws_ecs_service.terraform["web"].arn == run.defaults.service_arns["web"] && aws_ecs_service.terraform["web"].desired_count == 2 && aws_ecs_service.terraform["web"].network_configuration[0].security_groups == toset(["sg-0a1b2c3d4e5f60001"])
+    condition     = aws_ecs_service.terraform["web"].arn == run.defaults.service_arns["web"] && aws_ecs_service.terraform["web"].desired_count == 1 && aws_ecs_service.terraform["web"].network_configuration[0].security_groups == toset(["sg-0a1b2c3d4e5f60001"])
     error_message = "The first service stays as it is."
   }
 
@@ -279,7 +279,7 @@ run "null_fields" {
   }
 
   assert {
-    condition     = aws_ecs_service.terraform["web"].desired_count == 2 && aws_ecs_service.terraform["web"].deployment_configuration[0].strategy == "ROLLING" && length(module.log_group) == 1
+    condition     = aws_ecs_service.terraform["web"].desired_count == 1 && aws_ecs_service.terraform["web"].deployment_configuration[0].strategy == "ROLLING" && length(module.log_group) == 1
     error_message = "Fields with null count as not set."
   }
 }
@@ -831,6 +831,7 @@ run "rolling_limits" {
     services = {
       web = {
         image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        copies  = { min = 2 }
         release = { min_healthy = 50, max_healthy = 100 }
       }
     }
@@ -1165,7 +1166,7 @@ run "pipeline" {
   }
 
   assert {
-    condition     = length(aws_ecs_service.terraform) == 0 && aws_ecs_service.pipeline["web"].name == "shop-prod-main-web" && aws_ecs_service.pipeline["web"].desired_count == 2 && aws_ecs_service.pipeline["web"].task_definition == "arn:aws:ecs:us-east-1:111122223333:task-definition/mocked:1"
+    condition     = length(aws_ecs_service.terraform) == 0 && aws_ecs_service.pipeline["web"].name == "shop-prod-main-web" && aws_ecs_service.pipeline["web"].desired_count == 1 && aws_ecs_service.pipeline["web"].task_definition == "arn:aws:ecs:us-east-1:111122223333:task-definition/mocked:1"
     error_message = "The service of the pipeline has the same settings."
   }
 
@@ -2290,7 +2291,7 @@ run "bad_every_server_copies" {
       web = {
         image               = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
         run_on_every_server = true
-        copies              = { min = 1 }
+        copies              = { min = 2 }
       }
     }
   }
@@ -3294,6 +3295,59 @@ run "bad_schedule_order" {
       web = {
         image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
         scaling = { schedules = { a = { expression = "rate(1 day)", min = 1, max = 2, start_time = "2027-02-01T00:00:00Z", end_time = "2027-01-01T00:00:00Z" } } }
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "more_copies" {
+  command   = apply
+  state_key = "more_copies"
+
+  variables {
+    services = {
+      web = {
+        image  = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        copies = { min = 2 }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_ecs_service.terraform["web"].desired_count == 2 && aws_appautoscaling_target.fixed_limits["web"].min_capacity == 2 && aws_appautoscaling_target.fixed_limits["web"].max_capacity == 2
+    error_message = "Two copies when asked for."
+  }
+}
+
+run "one_copy_stops_first" {
+  command   = apply
+  state_key = "one_copy_stops_first"
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        release = { min_healthy = 0, max_healthy = 100 }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_ecs_service.terraform["web"].desired_count == 1 && aws_ecs_service.terraform["web"].deployment_minimum_healthy_percent == 0
+    error_message = "One copy may stop before the new one starts."
+  }
+}
+
+run "bad_healthy_one_copy" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        image   = "111122223333.dkr.ecr.us-east-1.amazonaws.com/shop/web:1.0"
+        release = { min_healthy = 50, max_healthy = 150 }
       }
     }
   }

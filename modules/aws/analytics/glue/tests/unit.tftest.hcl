@@ -78,7 +78,7 @@ run "one_job" {
   }
 
   assert {
-    condition     = aws_glue_job.this["bronze"].name == "shop-dev-lake-bronze" && aws_glue_job.this["bronze"].glue_version == "6.1" && aws_glue_job.this["bronze"].number_of_workers == 5 && aws_glue_job.this["bronze"].timeout == 60 && aws_glue_job.this["bronze"].max_retries == 0 && aws_glue_job.this["bronze"].execution_class == "STANDARD" && !aws_glue_job.this["bronze"].job_run_queuing_enabled && one(aws_glue_job.this["bronze"].execution_property).max_concurrent_runs == 1 && one(aws_glue_job.this["bronze"].command).name == "glueetl"
+    condition     = aws_glue_job.this["bronze"].name == "shop-dev-lake-bronze" && aws_glue_job.this["bronze"].glue_version == "6.1" && aws_glue_job.this["bronze"].number_of_workers == 2 && aws_glue_job.this["bronze"].timeout == 60 && aws_glue_job.this["bronze"].max_retries == 0 && aws_glue_job.this["bronze"].execution_class == "STANDARD" && !aws_glue_job.this["bronze"].job_run_queuing_enabled && one(aws_glue_job.this["bronze"].execution_property).max_concurrent_runs == 1 && one(aws_glue_job.this["bronze"].command).name == "glueetl"
     error_message = "A job has cheap and safe defaults."
   }
 
@@ -351,7 +351,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = one(aws_glue_job.this["stream"].command).name == "gluestreaming" && local.worker_types["stream"] == "G.1X" && aws_glue_job.this["stream"].execution_class == null && aws_glue_job.this["stream"].maintenance_window == "Sun:10" && aws_glue_job.this["stream"].default_arguments["--enable-auto-scaling"] == "true" && aws_glue_job.this["stream"].default_arguments["--enable-metrics"] == "true" && !contains(keys(aws_glue_job.this["stream"].default_arguments), "--scaling-profile") && !contains(keys(aws_glue_job.this["stream"].default_arguments), "--job-bookmark-option")
+    condition     = one(aws_glue_job.this["stream"].command).name == "gluestreaming" && local.worker_types["stream"] == "G.025X" && aws_glue_job.this["stream"].execution_class == null && aws_glue_job.this["stream"].maintenance_window == "Sun:10" && aws_glue_job.this["stream"].default_arguments["--enable-auto-scaling"] == "true" && aws_glue_job.this["stream"].default_arguments["--enable-metrics"] == "true" && !contains(keys(aws_glue_job.this["stream"].default_arguments), "--scaling-profile") && !contains(keys(aws_glue_job.this["stream"].default_arguments), "--job-bookmark-option")
     error_message = "AWS refuses the scaling profile for streaming."
   }
 
@@ -473,7 +473,7 @@ run "nulls_are_defaults" {
   }
 
   assert {
-    condition     = aws_glue_job.this["a"].number_of_workers == 5 && aws_glue_job.this["a"].timeout == 60 && length(module.job_roles) == 1 && one(aws_glue_crawler.this["c"].schema_change_policy).delete_behavior == "LOG" && one(aws_glue_crawler.this["c"].recrawl_policy).recrawl_behavior == "CRAWL_EVERYTHING" && jsonencode(local.crawler_statements["c"].ReadFiles.resources) == jsonencode(["arn:aws:s3:::b/*"])
+    condition     = aws_glue_job.this["a"].number_of_workers == 2 && aws_glue_job.this["a"].timeout == 60 && length(module.job_roles) == 1 && one(aws_glue_crawler.this["c"].schema_change_policy).delete_behavior == "LOG" && one(aws_glue_crawler.this["c"].recrawl_policy).recrawl_behavior == "CRAWL_EVERYTHING" && jsonencode(local.crawler_statements["c"].ReadFiles.resources) == jsonencode(["arn:aws:s3:::b/*"])
     error_message = "Null must be the same as not set."
   }
 }
@@ -1099,6 +1099,43 @@ run "job_workers_fails" {
   }
 
   expect_failures = [var.jobs]
+}
+
+run "job_fine_grained_access_workers_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", arguments = { "--enable-lakeformation-fine-grained-access" = "true" } } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "job_fine_grained_access_fixed_workers_fails" {
+  command = plan
+
+  variables {
+    jobs = { a = { script = "s3://b/a.py", workers = 3, fixed_arguments = { "--enable-lakeformation-fine-grained-access" = "true" } } }
+  }
+
+  expect_failures = [var.jobs]
+}
+
+run "job_more_workers" {
+  command = plan
+
+  variables {
+    jobs = {
+      rows   = { script = "s3://b/a.py", workers = 4, arguments = { "--enable-lakeformation-fine-grained-access" = "true" } }
+      big    = { script = "s3://b/a.py", workers = 20 }
+      stream = { script = "s3://b/a.py", type = "streaming" }
+    }
+  }
+
+  assert {
+    condition     = aws_glue_job.this["rows"].number_of_workers == 4 && aws_glue_job.this["big"].number_of_workers == 20 && aws_glue_job.this["stream"].number_of_workers == 2 && aws_glue_job.this["stream"].worker_type == "G.025X"
+    error_message = "More workers work, and a streaming job has the smallest worker."
+  }
 }
 
 run "job_timeout_fails" {

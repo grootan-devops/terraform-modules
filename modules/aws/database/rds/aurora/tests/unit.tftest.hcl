@@ -266,8 +266,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = toset(keys(aws_rds_cluster_instance.this)) == toset(["a", "b"]) && alltrue([for label, instance in aws_rds_cluster_instance.this : instance.identifier == "shop-prod-orders-${label}" && instance.instance_class == "db.serverless" && instance.promotion_tier == 1 && !instance.publicly_accessible && instance.cluster_identifier == aws_rds_cluster.this.id && instance.copy_tags_to_snapshot && instance.auto_minor_version_upgrade && !instance.apply_immediately])
-    error_message = "Two private serverless instances by default."
+    condition     = toset(keys(aws_rds_cluster_instance.this)) == toset(["a"]) && alltrue([for label, instance in aws_rds_cluster_instance.this : instance.identifier == "shop-prod-orders-${label}" && instance.instance_class == "db.serverless" && instance.promotion_tier == 1 && !instance.publicly_accessible && instance.cluster_identifier == aws_rds_cluster.this.id && instance.copy_tags_to_snapshot && instance.auto_minor_version_upgrade && !instance.apply_immediately])
+    error_message = "One private serverless instance by default."
   }
 
   assert {
@@ -381,7 +381,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_rds_cluster.this.cluster_identifier == "shop-prod-orders" && aws_rds_cluster.this.port == 5432 && length(aws_rds_cluster_instance.this) == 2 && aws_rds_cluster.this.deletion_protection && aws_rds_cluster.this.iam_database_authentication_enabled && aws_rds_cluster.this.backup_retention_period == 7 && aws_rds_cluster.this.database_insights_mode == "standard" && length(output.alarm_arns) == 0
+    condition     = aws_rds_cluster.this.cluster_identifier == "shop-prod-orders" && aws_rds_cluster.this.port == 5432 && length(aws_rds_cluster_instance.this) == 1 && aws_rds_cluster.this.deletion_protection && aws_rds_cluster.this.iam_database_authentication_enabled && aws_rds_cluster.this.backup_retention_period == 7 && aws_rds_cluster.this.database_insights_mode == "standard" && length(output.alarm_arns) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -448,7 +448,7 @@ run "mysql" {
   }
 
   assert {
-    condition     = aws_rds_cluster.this.enabled_cloudwatch_logs_exports == toset(["error"]) && toset(keys(output.alarm_arns)) == toset(["capacity", "cpu", "memory", "reader_lag", "volume_space"])
+    condition     = aws_rds_cluster.this.enabled_cloudwatch_logs_exports == toset(["error"]) && toset(keys(output.alarm_arns)) == toset(["capacity", "cpu", "memory", "volume_space"])
     error_message = "MySQL has its own logs and alarms."
   }
 }
@@ -717,6 +717,7 @@ run "options_on" {
   state_key = "options"
 
   variables {
+    instances                = { a = {}, b = {} }
     instance_class           = "db.r8g.large"
     reader_auto_scaling      = { max_readers = 5 }
     endpoints                = { all = {} }
@@ -837,6 +838,20 @@ run "options_off" {
   }
 }
 
+run "second_instance" {
+  command = plan
+
+  variables {
+    instances = { a = {}, b = {} }
+    alarms    = { create = true }
+  }
+
+  assert {
+    condition     = toset(keys(aws_rds_cluster_instance.this)) == toset(["a", "b"]) && contains(keys(local.alarms), "reader_lag")
+    error_message = "A second entry must add a reader, with its lag alarm."
+  }
+}
+
 run "scaling_limits" {
   command   = apply
   state_key = "scaling_limits"
@@ -863,7 +878,7 @@ run "own_monitoring_role" {
   }
 
   assert {
-    condition     = length(module.role) == 0 && aws_rds_cluster_instance.this["b"].monitoring_role_arn == "arn:aws:iam::111122223333:role/rds-monitoring" && aws_rds_cluster_instance.this["b"].monitoring_interval == 60
+    condition     = length(module.role) == 0 && aws_rds_cluster_instance.this["a"].monitoring_role_arn == "arn:aws:iam::111122223333:role/rds-monitoring" && aws_rds_cluster_instance.this["a"].monitoring_interval == 60
     error_message = "Your own role must be used as it is."
   }
 }
@@ -1092,7 +1107,7 @@ run "global_second" {
   }
 
   assert {
-    condition     = length(aws_rds_global_cluster.this) == 0 && aws_rds_cluster.this.global_cluster_identifier == "shop-prod-orders-global" && aws_rds_cluster.this.source_region == "eu-west-1" && aws_rds_cluster.this.master_password_wo_version == null && aws_rds_cluster.this.kms_key_id == var.kms_key_arn && length(aws_rds_cluster_instance.this) == 2 && !aws_rds_cluster.this.enable_global_write_forwarding
+    condition     = length(aws_rds_global_cluster.this) == 0 && aws_rds_cluster.this.global_cluster_identifier == "shop-prod-orders-global" && aws_rds_cluster.this.source_region == "eu-west-1" && aws_rds_cluster.this.master_password_wo_version == null && aws_rds_cluster.this.kms_key_id == var.kms_key_arn && length(aws_rds_cluster_instance.this) == 1 && !aws_rds_cluster.this.enable_global_write_forwarding
     error_message = "The second cluster must join without a user, with its own key."
   }
 
@@ -2137,6 +2152,7 @@ run "proxy_every_field" {
   state_key = "proxy"
 
   variables {
+    instances      = { a = {}, b = {} }
     instance_class = "db.r8g.large"
     engine_version = "17.7"
     iam_users      = ["orders_app"]
@@ -2604,10 +2620,34 @@ run "wrong_scaling_with_serverless" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     reader_auto_scaling = { max_readers = 3 }
   }
 
   expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_scaling_with_default_instance" {
+  command = plan
+
+  variables {
+    instance_class      = "db.r8g.large"
+    reader_auto_scaling = { max_readers = 3 }
+  }
+
+  expect_failures = [var.reader_auto_scaling]
+}
+
+run "wrong_proxy_reads_with_default_instance" {
+  command = plan
+
+  variables {
+    instance_class = "db.r8g.large"
+    iam_users      = ["orders_app"]
+    proxy          = { endpoints = { reader = {} } }
+  }
+
+  expect_failures = [var.proxy]
 }
 
 run "wrong_scaling_without_reader" {
@@ -2627,6 +2667,7 @@ run "scaling_schedules" {
   state_key = "scaling_schedules"
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { morning = { expression = "cron(0 7 ? * MON-FRI *)", timezone = "Europe/Berlin", min = 3, max = 8 }, night = { expression = "cron(0 20 * * ? *)", min = 1, max = 1 } } }
   }
@@ -2646,6 +2687,7 @@ run "wrong_scaling_max" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 16 }
   }
@@ -2657,6 +2699,7 @@ run "wrong_scaling_target" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 2, cpu_percent = 101 }
   }
@@ -2700,6 +2743,7 @@ run "wrong_endpoint_both_lists" {
   command = plan
 
   variables {
+    instances = { a = {}, b = {} }
     endpoints = { a = { instances = ["a"], excluded_instances = ["b"] } }
   }
 
@@ -3096,6 +3140,7 @@ run "wrong_global_second_with_scaling" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     master_user         = null
     reader_auto_scaling = { max_readers = 2 }
@@ -3729,6 +3774,7 @@ run "wrong_schedule_label" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { "Day 1" = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 5 } } }
   }
@@ -3740,6 +3786,7 @@ run "wrong_schedule_expression" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "0 7 * * *", min = 1, max = 5 } } }
   }
@@ -3751,6 +3798,7 @@ run "wrong_schedule_limits" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 5, max = 1 } } }
   }
@@ -3762,6 +3810,7 @@ run "wrong_schedule_low" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 0, max = 5 } } }
   }
@@ -3773,6 +3822,7 @@ run "wrong_schedule_high" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { day = { expression = "cron(0 7 ? * MON-FRI *)", min = 1, max = 16 } } }
   }
@@ -3785,6 +3835,7 @@ run "scaling_with_own_waits_and_dates" {
   state_key = "scaling_waits"
 
   variables {
+    instances      = { a = {}, b = {} }
     instance_class = "db.r8g.large"
     reader_auto_scaling = {
       max_readers                 = 5
@@ -3813,6 +3864,7 @@ run "scaling_without_own_waits" {
   state_key = "scaling_waits"
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5 }
   }
@@ -3827,6 +3879,7 @@ run "wrong_scale_in_cooldown" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, wait_after_removing_seconds = -1 }
   }
@@ -3838,6 +3891,7 @@ run "wrong_scale_out_cooldown" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, wait_after_adding_seconds = 86401 }
   }
@@ -3849,6 +3903,7 @@ run "wrong_schedule_start" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 5, start = "2027-11-20" } } }
   }
@@ -3860,6 +3915,7 @@ run "wrong_schedule_end" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 5, end = "2027-13-20T00:00:00Z" } } }
   }
@@ -3871,6 +3927,7 @@ run "schedule_that_ends_before_it_starts" {
   command = plan
 
   variables {
+    instances           = { a = {}, b = {} }
     instance_class      = "db.r8g.large"
     reader_auto_scaling = { max_readers = 5, schedules = { sale = { expression = "cron(0 7 * * ? *)", min = 1, max = 5, start = "2027-11-30T00:00:00Z", end = "2027-11-20T00:00:00Z" } } }
   }

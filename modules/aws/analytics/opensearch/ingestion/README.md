@@ -47,14 +47,14 @@ With only the required inputs you get one pipeline with an address in your VPC, 
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `units.min` | `1` | `1` | `2` | `2` |
+| `units.min` | `1` | `1` | `1` | `1` |
 | `units.max` | `1` | `2` | `4` | `8` |
-| `persistent_buffer` | `false` | `false` | `true` | `true` |
+| `persistent_buffer` | `false` | `false` | `false` | `false` |
 | `logs.create` | `true` | `true` | `true` | `true` |
 | `logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-In dev destroy it when nobody works on it: the unit runs also without records. For small amounts a function that writes to OpenSearch is cheaper.
+Only when somebody asks for high availability: `units.min = 2`, and `persistent_buffer` for `http` and `otel`. In dev destroy it when nobody works on it: the unit runs also without records. For small amounts a function that writes to OpenSearch is cheaper.
 
 ## Architecture & Managed Resources
 

@@ -273,8 +273,8 @@ run "managed_servers" {
   }
 
   assert {
-    condition     = aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].capacity_option_type == "ON_DEMAND" && aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].monitoring == "BASIC" && aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].storage_configuration[0].storage_size_gib == 80 && length(aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].instance_requirements) == 0 && length(aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].infrastructure_optimization) == 0
-    error_message = "By default AWS picks the type, with normal prices, 80 GiB and no extra cost."
+    condition     = aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].capacity_option_type == "ON_DEMAND" && aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].monitoring == "BASIC" && aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].storage_configuration[0].storage_size_gib == 30 && length(aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].instance_launch_template[0].instance_requirements) == 0 && length(aws_ecs_capacity_provider.managed["general"].managed_instances_provider[0].infrastructure_optimization) == 0
+    error_message = "By default AWS picks the type, with normal prices, 30 GiB and no extra cost."
   }
 
   assert {

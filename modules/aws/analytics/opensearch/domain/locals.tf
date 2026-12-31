@@ -19,10 +19,11 @@ locals {
   type_pattern     = "^((m7g|r7g|r7gd|m8g|r8g|r8gd|or1|or2)\\.medium|(c7g|m7g|r7g|r7gd|c8g|m8g|r8g|r8gd|or1|or2|om2|oi2|im4gn|i4i|i7i|i8g|i8ge|c7i|m7i|r7i)\\.(large|([0-9]+)?xlarge)|t3\\.(small|medium))\\.search$"
   own_disk_pattern = "^(i4i|i7i|i8g|i8ge|im4gn|oi2|r7gd|r8gd)\\."
 
-  zone_count = var.public_access == null ? max(length(var.subnets), 1) : var.public_access.zones
+  zone_count = var.public_access == null ? min(max(length(var.subnets), 1), max(floor(coalesce(var.data_nodes.count, 1)), 1)) : var.public_access.zones
   data_count = coalesce(var.data_nodes.count, local.zone_count)
   own_disks  = can(regex(local.own_disk_pattern, var.data_nodes.type))
-  disk_gib   = coalesce(var.data_nodes.disk_gib, 50)
+  disk_min   = startswith(var.data_nodes.type, "o") ? 20 : 10
+  disk_gib   = coalesce(var.data_nodes.disk_gib, local.disk_min)
 
   is_t3 = startswith(var.data_nodes.type, "t3.") || startswith(try(var.master_nodes.type, "none"), "t3.")
 
@@ -114,7 +115,7 @@ locals {
 
   possible_alarms = {
     cluster_red     = { on = true, metric = "ClusterStatus.red", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "Some data of ${local.domain_name} cannot be reached: a main shard has no server. Look for a full disk or a failed server, and restore the index from a snapshot when it does not come back." }
-    cluster_yellow  = { on = true, metric = "ClusterStatus.yellow", statistic = "Maximum", threshold = 1, period = 60, periods = 5, text = "Some copies of data of ${local.domain_name} have no server. Add data nodes, or lower the number of copies of the index." }
+    cluster_yellow  = { on = local.data_count > 1, metric = "ClusterStatus.yellow", statistic = "Maximum", threshold = 1, period = 60, periods = 5, text = "Some copies of data of ${local.domain_name} have no server. Add data nodes, or lower the number of copies of the index." }
     writes_blocked  = { on = true, metric = "ClusterIndexWritesBlocked", statistic = "Maximum", threshold = 1, period = 300, periods = 1, text = "${local.domain_name} refuses writes, mostly because a disk is full. Delete old indexes or raise data_nodes.disk_gib." }
     snapshot_failed = { on = true, metric = "AutomatedSnapshotFailure", statistic = "Maximum", threshold = 1, period = 60, periods = 1, text = "AWS made no backup of ${local.domain_name} for 36 hours. Look at the state of the cluster first." }
     cpu             = { on = true, metric = "CPUUtilization", statistic = "Maximum", threshold = 80, period = 900, periods = 3, text = "The data nodes of ${local.domain_name} are busy all the time. Take bigger or more data_nodes, or look at slow searches." }

@@ -18,7 +18,7 @@ locals {
   major_version = local.is_mysql ? substr(var.engine_version, 0, 3) : split(".", var.engine_version)[0]
   family        = "${var.engine}${local.major_version}"
 
-  instances          = var.instances == null ? { for label in ["a", "b"] : label => { instance_class = null, promotion_tier = 1, availability_zone = null } } : var.instances
+  instances          = var.instances == null ? { a = { instance_class = null, promotion_tier = 1, availability_zone = null } } : var.instances
   instance_classes   = { for label, instance in local.instances : label => coalesce(instance.instance_class, var.instance_class) }
   has_serverless     = contains(values(local.instance_classes), "db.serverless")
   serverless         = var.serverless == null ? { min_capacity = 0, max_capacity = 4, pause_after_seconds = null } : var.serverless
@@ -134,7 +134,7 @@ locals {
     cpu = {
       metric  = "CPUUtilization"
       default = 80
-      text    = "percent CPU on the busiest instance. Look for slow queries in Database Insights, move reads to the reader endpoint, or take a larger instance_class."
+      text    = "percent CPU on the busiest instance. Look for slow queries in Database Insights, move reads to the reader endpoint of a second entry in instances, or take a larger instance_class."
     }
     deadlocks = {
       metric  = "Deadlocks"

@@ -3,11 +3,11 @@
 Creates one DAX cluster: a cache in your VPC in front of DynamoDB tables. Apps use the DAX client in place of the DynamoDB client and
 read items they already read before in microseconds, without a call to the table.
 
-With only the required inputs you get three nodes over your subnets, encrypted at rest and in transit, and a role that can only read the
+With only the required inputs you get one node in one of your subnets, encrypted at rest and in transit, and a role that can only read the
 tables you name. Items and query results stay in the cache for 5 minutes. Alarms are off.
 
 > **You pay for every node and every hour, also when nobody uses the cache.** DAX has no serverless or free plan and cannot be paused.
-> For tests use `dax.t3.small` with `node_count = 1`, and delete the cluster when you are done. See
+> For tests use `dax.t3.small`, keep the one node of the default, and delete the cluster when you are done. See
 > [prices](https://aws.amazon.com/dynamodb/pricing/).
 
 ## At a glance
@@ -16,7 +16,7 @@ tables you name. Items and query results stay in the cache for 5 minutes. Alarms
 | --- | --- |
 | Layer | `data` |
 | Create it | One for all DynamoDB tables that an app reads very often |
-| Price while idle | Each node by the hour |
+| Price while idle | The one node by the hour, and each further node too |
 
 ## Connects to
 
@@ -36,10 +36,10 @@ No other module takes an output of this one yet.
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `node_count` | `1` | `1` | `3` | `3` |
+| `node_count` | `1` | `1` | `1` | `1` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`node_type` is `dax.t3.small` in dev and uat, and a size of the family `r7i` in preprod and prod. Leave the module out in dev when the app also works without the cache: it is only faster, and never needed for right answers.
+`node_type` is `dax.t3.small` with one node. If this only node or its zone fails, the cache is gone until AWS has a new node, and the app must read from DynamoDB meanwhile. Only when somebody asks for high availability or speed: `node_count = 3` with subnets in three zones, of a size of the family `r7i`. Leave the module out in dev when the app also works without the cache: it is only faster, and never needed for right answers.
 
 ## Architecture & Managed Resources
 
@@ -92,8 +92,9 @@ flowchart LR
 
 | You need | Use |
 | --- | --- |
-| Production | `node_type = "dax.r7i.large"` or larger, `node_count = 3`, subnets in three zones |
-| A test or a small app | `node_type = "dax.t3.small"`, `node_count = 1` |
+| Steady traffic in production | `node_type = "dax.r7i.large"` or larger |
+| High availability | `node_count = 3`, subnets in three zones |
+| A test or a small app | `node_type = "dax.t3.small"`, one node (the default) |
 | More reads for each second | A higher `node_count`. The cluster keeps running |
 | More memory, or many writes and cache misses | A larger `node_type`, in a new cluster: see [Larger nodes](#larger-nodes) |
 | Apps that also write through DAX | `access = "read_write"` for the table |
@@ -252,7 +253,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | No capacity in a zone (`InsufficientClusterCapacityFault`) | The apply fails | Another `node_type`, or more zones |
 | The first cluster in the account | `ServiceLinkedRoleNotFoundFault` | `iam:CreateServiceLinkedRole` for the role that runs Terraform |
 | Many new clusters in a month | `ServiceQuotaExceededException` | AWS limits the certificates for TLS in 30 days. Ask AWS support |
-| A node fails | The alarms, and `aws dax describe-events` | With three nodes, AWS replaces it and another one takes over. With one node the cache is gone |
+| A node fails | The alarms, and `aws dax describe-events` | With one node (the default) the cache is gone until AWS has a new node. With `node_count = 3`, another node takes over |
 | The whole cluster is gone | Errors in the app | Let the app read from DynamoDB directly when DAX does not answer. Check that the table can take the traffic |
 | Memory fills up over time | Alarm `memory` | Look for attribute names that are always new, such as IDs or dates. DAX never forgets the name of an attribute |
 | The VPC has an endpoint for ElastiCache | Errors of the cluster | AWS warns about it: use another VPC |
@@ -303,7 +304,7 @@ See [DAX quotas](https://docs.aws.amazon.com/general/latest/gr/ddb.html#limits_d
 | Alarms and alerts | `alarms`, off by default. No `alerts`: AWS documents no events of DAX on EventBridge |
 | IAM | One role with only the named tables, indexes and keys. `managed_policy_arns`, `permissions_boundary_arn` or an own `role` |
 | Public access | Never. AWS has no public endpoint for a cluster |
-| High availability | Three nodes by default, over the zones of your subnets. Fewer is your choice |
+| High availability | Off by default: one node. `node_count = 3` with subnets in three zones turns it on |
 | Secrets | None |
 | Cost | Each node costs money for each hour, also without traffic. `dax.t3` can cost more above its CPU baseline |
 
@@ -379,7 +380,7 @@ These cannot be combined: `role` with `tables`, `managed_policy_arns` or `permis
 | `tags` | Additional tags of the cluster, the role and the alarms. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `description` | Text about the cluster, at most 255 characters. Not encrypted. | `string` | `null` | No |
 | `node_type` | Size of every node: dax.r7i.*or dax.r5.* (large to 24xlarge) for steady traffic, dax.t3.small or dax.t3.medium for tests and small apps. A change makes a new, empty cluster. | `string` | **Required** | Yes |
-| `node_count` | Number of nodes, 1 to 11: one for writes, the others for reads. You pay for each node for every hour, also without traffic. AWS wants at least 3 in production. 1 or 2 are for tests: a failure can stop the cluster. Can change at any time. | `number` | `3` | No |
+| `node_count` | Number of nodes, 1 to 11: one for writes, the others for reads. 1 by default: when this node or its zone fails, the cache is gone until AWS has a new node. For high availability set 3, in three zones, as AWS asks for in production. You pay for each node for every hour, also without traffic. Can change at any time. | `number` | `1` | No |
 | `subnet_ids` | Private subnets for the nodes, all in one VPC. AWS spreads the nodes over their zones: give three zones for three nodes. At least two subnets with more than one node. A change of the VPC needs a new cluster. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the nodes. They must allow TCP port 9111 from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |
 | `tables` | DynamoDB tables that the cluster may use, by a label of yours. arn: a table in the same account and Region. access: read (default) or read_write. indexes: names of the indexes that apps query. kms_key_arn: the KMS key of the table, if it has one of yours. Required, except with role. Everybody who may use the cluster can reach all these tables. | `map(object({...}))` | `{}` | No |

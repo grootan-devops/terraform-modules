@@ -10,7 +10,7 @@ first and changes seldom. Load balancers, CloudFront, WAF and DNS names belong t
 | A network with public, private and isolated subnets, and a way out | [`vpc`](vpc/README.md) |
 | To say who may connect to what | [`security-group`](security-group/README.md) |
 | HTTPS for containers, servers or functions | [`load-balancer`](load-balancer/README.md), with [`waf`](waf/README.md) |
-| A website or API that is fast everywhere | [`cloudfront`](cloudfront/README.md), with [`waf`](waf/README.md) |
+| A website or API that is fast everywhere | [`cloudfront`](cloudfront/README.md) with `edge_locations = "all"`, and [`waf`](waf/README.md) |
 | Names, and failover between addresses | [`route53/zone`](route53/zone/README.md) |
 | AWS services without the internet | `gateway_endpoints` of `vpc` for S3 and DynamoDB (free), [`vpc-endpoint`](vpc-endpoint/README.md) for the others |
 | Two VPCs, or many VPCs and accounts | [`vpc-peering`](vpc-peering/README.md), or [`transit-gateway/hub`](transit-gateway/hub/README.md) and [`vpc-attachment`](transit-gateway/vpc-attachment/README.md) |

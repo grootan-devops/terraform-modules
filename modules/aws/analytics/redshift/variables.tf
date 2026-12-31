@@ -77,9 +77,9 @@ variable "tags" {
 }
 
 variable "serverless" {
-  description = "Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts, 4 (few Regions, small data), 8 (default) to 512 in steps of 8, or to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint."
+  description = "Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts: left out it is 4, the smallest, in the Regions where AWS offers 4, and 8 in all others. You can set 4 (few Regions, up to 32 TB of data), 8 to 512 in steps of 8, or up to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint."
   type = object({
-    base_capacity     = optional(number, 8)
+    base_capacity     = optional(number, null)
     max_capacity      = optional(number, 32)
     price_performance = optional(number, null)
     custom_domain = optional(object({
@@ -95,13 +95,13 @@ variable "serverless" {
   }
 
   validation {
-    condition     = var.serverless == null ? true : contains(concat([4], range(8, 513, 8), range(544, 1025, 32)), var.serverless.base_capacity)
-    error_message = "serverless.base_capacity must be 4, 8 to 512 in steps of 8, or 544 to 1024 in steps of 32. Got ${try(var.serverless.base_capacity, "null")}."
+    condition     = var.serverless == null ? true : contains(concat([4], range(8, 513, 8), range(544, 1025, 32)), coalesce(var.serverless.base_capacity, 8))
+    error_message = "serverless.base_capacity must be 4, 8 to 512 in steps of 8, or 544 to 1024 in steps of 32. Got ${try(coalesce(var.serverless.base_capacity, "left out"), "null")}."
   }
 
   validation {
-    condition     = var.serverless == null ? true : var.serverless.max_capacity >= (var.serverless.price_performance == null ? var.serverless.base_capacity : 8) && var.serverless.max_capacity <= 5632 && floor(var.serverless.max_capacity / 8) * 8 == var.serverless.max_capacity
-    error_message = "serverless.max_capacity must be from base_capacity to 5632, in steps of 8. Got ${try(var.serverless.max_capacity, "null")} with base_capacity ${try(var.serverless.base_capacity, "null")}."
+    condition     = var.serverless == null ? true : var.serverless.max_capacity >= (var.serverless.price_performance == null ? coalesce(var.serverless.base_capacity, 4) : 8) && var.serverless.max_capacity <= 5632 && floor(var.serverless.max_capacity / 8) * 8 == var.serverless.max_capacity
+    error_message = "serverless.max_capacity must be from base_capacity to 5632, in steps of 8. Got ${try(var.serverless.max_capacity, "null")} with base_capacity ${try(coalesce(var.serverless.base_capacity, "left out"), "null")}."
   }
 
   validation {

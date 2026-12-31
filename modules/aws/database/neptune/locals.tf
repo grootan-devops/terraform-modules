@@ -210,7 +210,7 @@ locals {
     replica_lag = {
       metric    = "ClusterReplicaLagMaximum"
       statistic = "Maximum"
-      default   = 1000
+      default   = length(var.instances) > 1 ? 1000 : null
       text      = "milliseconds that a reader is behind the writer. Its answers are old. Use the same instance class for all instances."
     }
     server_errors = {

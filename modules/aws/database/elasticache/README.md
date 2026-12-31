@@ -6,9 +6,12 @@ default) or runs on nodes of a size that you choose (`cluster`).
 With only the required inputs you get a private Valkey cache without nodes, over the zones of your subnets, encrypted with your key and only
 with TLS. Your apps log in as the users you name, with IAM. AWS makes a backup each day and keeps it for one day. Alarms are off.
 
+With `type = "cluster"` you get one node. When it or its zone fails, the cache is down until AWS has a new node, and its content is gone.
+`replicas = 1` or more turns high availability on.
+
 > **Serverless without `usage_limits` has no upper end for the size and the bill.** You pay for the stored data and for the requests, and also
 > for an empty cache: at least for 100 MB with Valkey, and for 1 GB with the others. **A cluster costs money for every node and every hour, also without
-> traffic.** For tests of a cluster use `cache.t4g.micro` with `replicas = 0`. See [prices](https://aws.amazon.com/elasticache/pricing/).
+> traffic.** For tests of a cluster use `cache.t4g.micro`. See [prices](https://aws.amazon.com/elasticache/pricing/).
 
 ## At a glance
 
@@ -45,7 +48,7 @@ with TLS. Your apps log in as the users you name, with IAM. AWS makes a backup e
 | `backup_retention_days` | `0` | `1` | `7` | `7` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-These values are for `type = "serverless"`. With `type = "cluster"`: `cache.t4g.micro` without `replicas` in dev, `cache.t4g.small` with one replica in uat, and a size of the family `r7g` with one or two replicas in preprod and prod. An empty cache must never break the app.
+These values are for `type = "serverless"`. With `type = "cluster"`: every environment, also prod, starts with one node, `cache.t4g.micro` at first, and a larger one, such as of the family `r7g`, when the load needs it. When the node or its zone fails, the cache is down until AWS has a new one, and its content is gone. Only when somebody asks for high availability: `replicas = 1` or more, with Memcached `memcached.nodes` of 2 or more. An empty cache must never break the app.
 
 ## Architecture & Managed Resources
 
@@ -119,7 +122,7 @@ module "orders_cache" {
   environment        = "dev"
   name               = "orders"
   engine_version     = "9.1"
-  node_type          = "cache.t4g.small"
+  node_type          = "cache.t4g.micro"
   subnet_ids         = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"]
   security_group_ids = ["sg-0a1b2c3d4e5f60001"]
   kms_key_arn        = "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111"
@@ -158,8 +161,9 @@ Valkey is in place and keeps the data. **There is no way back.**
 | You need | Use |
 | --- | --- |
 | Not to think about the size | `type = "serverless"`, with `usage_limits` |
-| A test of a cluster | `node_type = "cache.t4g.micro"`, `replicas = 0` |
-| A cluster for production | `cache.r7g.large` or larger, `replicas = 1` or 2. This is the default apart from the size |
+| A test of a cluster | `node_type = "cache.t4g.micro"` |
+| A cluster for production | `cache.t4g.micro` at first, and a larger `node_type`, such as `cache.r7g.large`, when your data and load need it. One node by default |
+| High availability of a cluster | `replicas = 1` or 2, with subnets in two or more zones. Memcached: `memcached.nodes` of 2 or more, which loses only a part |
 | More reads | More `replicas`, and `reader_endpoint` in the app |
 | More data or writes than one node can hold | `cluster_mode = "enabled"` and more `shards`. The app needs a client for clusters |
 | Much data that is seldom read | A type with `gd`, such as `cache.r7gd.xlarge`: values that are not used go to a disk |
@@ -221,7 +225,7 @@ Only for `type = "cluster"`.
 
 - `shards` and `replicas` can change while the cache runs. AWS moves the data.
 - **From `disabled` to `enabled`** without losing data, for Valkey and for Redis OSS 7: set `compatible`, apply, move all apps to a client
-  for clusters and to the new `endpoint`, set `enabled`, apply. Use `apply_immediately = true`, at least one replica, and no other change in the
+  for clusters and to the new `endpoint`, set `enabled`, apply. Use `apply_immediately = true`, `replicas = 1` or more, and no other change in the
   same apply. The app may only use database 0. There is no way back from `enabled`.
 - With a replica, AWS makes it the primary when the primary fails. **Without a replica the data is gone.**
 - With a replica the nodes are always in more than one zone, so give subnets in at least two.
@@ -275,7 +279,7 @@ By default a cache can lose the last writes when a node fails. With Valkey 9, `d
 | `async` | At once. If the log is more than 10 seconds behind, the cache refuses writes | Up to 10 seconds | No extra price |
 | `sync` | After it is in the log, some milliseconds later | Nothing that was confirmed | Extra for each node and hour |
 
-- It needs `cluster_mode = "enabled"`, at least one replica and one of the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. It works
+- It needs `cluster_mode = "enabled"`, `replicas = 1` or more and one of the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. It works
   neither with `gd` types nor with `global`. One primary takes up to 100 MB of writes for each second.
 - Set `maxmemory-policy = "noeviction"`, or AWS still removes items with a TTL when the memory is full.
 - **To change it for a running cache**, use the AWS CLI first, because the provider would make a new, empty cache:
@@ -290,7 +294,7 @@ By default a cache can lose the last writes when a node fails. With Valkey 9, `d
 | Users | **None.** Everybody who reaches the port can read, change and delete everything. Name the security groups of the apps, never a wide address range |
 | Encryption at rest | **Not possible on nodes.** You must write `encryption = "off"` to show that you know it. A serverless cache encrypts Memcached |
 | Encryption in transit | `memcached.tls`, on by default. Turn it off only when your client has no TLS. It cannot be changed later |
-| Nodes | `memcached.nodes`. Each node has another part of the items. If one fails, its part is gone, and the others go on |
+| Nodes | `memcached.nodes`, 1 by default. Each node has another part of the items. If one fails, its part is gone, and the others go on. With one node the cache is down until AWS has a new one, and all is gone |
 | Backups | None. The cache starts empty after a new version or another size |
 | Client | One with auto discovery finds the nodes through `endpoint`. Others need the list of nodes |
 
@@ -356,7 +360,7 @@ join it. All of them can be in one run, as in the complete example:
 | Reads and writes | Both | Only reads, at `endpoint` with `cluster_mode`, else at `reader_endpoint` |
 | `engine_version`, `node_type`, `shards`, `parameters`, `restore` | Its own | Refused: they come from the first |
 | `engine`, `cluster_mode` | Its own | Must be the same as in the first |
-| `replicas` | Its own | Its own number, but 0 only if the first has 0 too |
+| `replicas` | Its own, with `cluster_mode = "enabled"` 1 or more | Its own number, but 0 only if the first has 0 too |
 | `users`, key, network, backups, logs, alarms | Its own | Its own. Users and keys exist only in one Region |
 
 - It needs a size of `large` or more, not `t3` or `t4g`, and works only with IPv4 and in one account.
@@ -673,7 +677,7 @@ See [quotas](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/quota-limit
 | Alarms and alerts | `alarms` and `alerts`, off by default | `alarms` and `notification_topic_arn`, off by default. No `alerts`: AWS sends no events of a cache with nodes to EventBridge |
 | IAM | No role. `connect_policy_json` for each user names only this cache and this user | The same |
 | Public access | Off. `public_access = true` for Valkey 9, only with IAM users | Never. AWS has no public address for it |
-| High availability | Always over the two or three zones of your subnets | Two nodes in two zones by default. `replicas`, and `global` for another Region |
+| High availability | Always over the two or three zones of your subnets | One node by default. `replicas` adds nodes in other zones that take over, and `global` another Region |
 | Secrets | Only the ARN of a secret, read during the apply. Nothing is saved | The same |
 | Cost | No limit by default. `usage_limits` sets one. `min` costs money also without traffic | Each node costs money for each hour. `auto_scaling` has a `max`. Logs end after 3 days |
 
@@ -720,7 +724,7 @@ threshold.
 | `global_lag` | `GlobalDatastoreReplicationLag` | The cache, only with `global.id` | More seconds behind the first cluster | Only with a threshold |
 | `cpu` | `CPUUtilization` | Each node | More percent CPU | 45 for sizes up to `large`, else 90 |
 | `traffic` | `TrafficManagementActive` | Each node | AWS slows down the requests | 0 |
-| `replica_lag` | `ReplicationLag` | Each node | More seconds behind the primary | 30 |
+| `replica_lag` | `ReplicationLag` | Each node, only with replicas | More seconds behind the primary | 30 |
 | `login_failures` | `AuthenticationFailures` | Each node | More failed logins | 0 |
 | `durability_lag` | `DurabilityLag` | Each node, only with `async` | More milliseconds of writes are not safe yet | 5000 |
 | `denied_commands`, `denied_keys` | `CommandAuthorizationFailures`, `KeyAuthorizationFailures` | Each node | More refused commands or keys | Only with a threshold |
@@ -729,7 +733,7 @@ threshold.
 
 - `disabled` and `thresholds` take these keys. In `alarm_arns` an alarm for a node has its number too: `cpu_001`, or `cpu_0002-001` for the first node of
   the second shard.
-- **Each node has its own alarms, and each alarm costs money.** The default with two nodes is 10 alarms. With 10 shards of two nodes it is 82.
+- **Each node has its own alarms, and each alarm costs money.** The default with one node is 5 alarms, with `replicas = 1` it is 10. With 10 shards of two nodes it is 82.
 - 90 and 45 percent CPU are the advice of AWS: nodes with 2 vCPUs use one of them for the engine. The other defaults are our choice.
 - **With auto scaling, only the nodes of the start have own alarms.** `engine_cpu` and `memory` always cover the whole cache.
 - `denied_commands` and `denied_keys` have no default here, unlike for a serverless cache, because each of them is one more alarm for each node.
@@ -826,6 +830,8 @@ lists of retired services, and none of the arguments in use was deprecated in th
 
 ## Usage Example
 
+Start a cluster with `node_type = "cache.t4g.micro"`, the smallest ARM size, also in prod. The example takes larger types to show every input: `global`, `auto_scaling` and `durability` do not work with `t4g`.
+
 The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_cache` is a cluster with every input that fits a single primary: two replicas, backups, logs, alarms, settings, and a global datastore.
@@ -871,16 +877,16 @@ These cannot be combined: inputs of one type with the other type; `users` with `
 | `restore` | Fills a new cache from backups. serverless: snapshot_arns are ARNs of ElastiCache snapshots of this account and Region, or of RDB files in S3. cluster: snapshot_name is the name of an ElastiCache snapshot of this account and Region, or s3_arns are RDB files in S3, only with cluster_mode disabled. It counts only when the cache is made; later changes are ignored. | `object({...})` | `null` | No |
 | `public_access` | Only for type serverless. false (default): the cache has only private addresses in your VPC. true: it has an address on the internet, without subnets and security groups, so only the IAM login protects it. Needs Valkey 9 and only IAM users. A change stops the plan: it needs a new cache. | `bool` | `false` | No |
 | `usage_limits` | Only for type serverless. Limits for the size and the traffic. By default there are none, and the cache grows with the use and the bill. storage_gb: 1 to 5000. ecpu_per_second: 1000 to 15000000. max is the most you pay for: above it AWS removes items or slows down requests. min is always ready, and you pay for it also without traffic. To take away one number, see the README. | `object({...})` | `null` | No |
-| `node_type` | Only for type cluster. Size of every node, such as cache.t4g.small for tests and cache.r7g.large for steady traffic. A type with gd, such as cache.r7gd.xlarge, also keeps data on a disk (data tiering). Another size is in place for Valkey and Redis OSS; for Memcached, and between types with and without gd, the plan stops. Required, except with global.id. | `string` | `null` | No |
+| `node_type` | Only for type cluster. Size of every node. Start with cache.t4g.micro, the smallest ARM size, and take a larger one, such as cache.r7g.large, when the load needs it. A type with gd, such as cache.r7gd.xlarge, also keeps data on a disk (data tiering). Another size is in place for Valkey and Redis OSS; for Memcached, and between types with and without gd, the plan stops. Required, except with global.id. | `string` | `null` | No |
 | `cluster_mode` | Only for type cluster. Valkey and Redis OSS: disabled (default) keeps all data on one primary. enabled spreads it over shards, and the app needs a client for clusters. compatible is only the step between them for a running cache. There is no way back from enabled. | `string` | `"disabled"` | No |
 | `shards` | Only for type cluster. Number of shards with cluster_mode enabled, 1 to 500. The default is 1. More than 90 nodes in all need a higher quota. Can change at any time. With auto_scaling.shards it is only the number at the start. | `number` | `null` | No |
-| `replicas` | Only for type cluster. Copies of the primary, for each shard, 0 to 5, for reads and for a failure. The default is 1. With a replica the nodes are in several zones, and a replica takes over when the primary fails. 0 is for tests: a failure of the node empties the cache. With auto_scaling.replicas it is only the number at the start. | `number` | `null` | No |
-| `memcached` | Only for type cluster with Memcached. nodes: 1 to 60, over several zones; each one has another part of the items, so a lost node loses its part. tls: true (default) encrypts the connection; false when your client has no TLS, then everybody on the network path can read the items. A change of tls stops the plan. | `object({...})` | `null` | No |
+| `replicas` | Only for type cluster. Copies of the primary, for each shard, 0 to 5, for reads and for a failure. The default is 0: when the only node of a shard or its zone fails, the shard is down until AWS has a new node, and its content is gone. For high availability set 1 or more, with subnets in two or more zones: the nodes are then in several zones, and a replica takes over. With auto_scaling.replicas set it to min or more; it is only the number at the start. | `number` | `null` | No |
+| `memcached` | Only for type cluster with Memcached. nodes: 1 (default) to 60; each one has another part of the items, so a lost node loses its part, and with one node everything. More nodes are spread over several zones and need subnets in two or more zones. tls: true (default) encrypts the connection; false when your client has no TLS, then everybody on the network path can read the items. A change of tls stops the plan. | `object({...})` | `null` | No |
 | `port` | Only for type cluster. Port of every node. The default is 6379, or 11211 for Memcached. A change stops the plan: it needs a new cache. | `number` | `null` | No |
 | `parameters` | Only for type cluster. Settings of the engine, by name, such as { maxmemory-policy = "allkeys-lru" }. Most count at once, some only after a restart of the nodes: see the README. cluster-enabled is set by cluster_mode. | `map(string)` | `{}` | No |
 | `durability` | Only for type cluster. Valkey 9 keeps writes also in a log over several zones. sync: no confirmed write is lost, but writes are slower and each node costs more. async: up to 10 seconds can be lost. disabled: off. By default the module sends nothing, and AWS keeps it off. Needs cluster_mode enabled, a replica, and the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. A change stops the plan: see the README. | `string` | `null` | No |
 | `auto_scaling` | Only for type cluster. Changes the number of shards or replicas by itself, off by default. min and max: the limits. target_percent: the use that AWS aims at. shards.metric: cpu (default) or memory. scale_in = false never takes nodes away. wait_after_adding_seconds and wait_after_removing_seconds: how long AWS waits after a change, 600 by default. Needs cluster_mode enabled, a size of large, xlarge or 2xlarge, and no global datastore. Then shards and replicas are only the numbers at the start. schedules: another min and max at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. start and end, in UTC, limit a schedule to these dates. | `object({...})` | `{}` | No |
-| `global` | Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without. Setting or removing id later stops the plan. | `object({...})` | `null` | No |
+| `global` | Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without, and with cluster_mode enabled replicas of 1 or more. Setting or removing id later stops the plan. | `object({...})` | `null` | No |
 | `final_snapshot` | Only for type cluster. true (default): AWS makes a last backup with the name `<name of the cache>`-final-`<8 characters>` when the cache is deleted. It costs money until you delete it. Apply a change of this input before you delete the cache. Not for Memcached. | `bool` | `null` | No |
 | `maintenance_window` | Only for type cluster. Weekly time for updates in UTC, 1 to 24 hours, such as sun:03:00-sun:04:00. By default AWS picks an hour. Removing it later keeps the last window. | `string` | `null` | No |
 | `apply_immediately` | Only for type cluster. false (default): a new node_type or engine_version waits for the maintenance window. true: it starts at once. Set it to true also when you change logs or cluster_mode, go from or to replicas = 0, or change between users and user_group_id. | `bool` | `false` | No |
@@ -896,7 +902,7 @@ These cannot be combined: inputs of one type with the other type; `users` with `
 | `id` | Name of the cache, which is its ID in AWS. IAM users sign their token with it. | No |
 | `arn` | ARN of the cache: a serverless cache, a replication group, or a cluster for Memcached on nodes. | No |
 | `endpoint` | Address of the cache. For a cluster it is the primary, the configuration endpoint with cluster_mode, or the discovery endpoint for Memcached. Pass it with port to the environment variables of the app, for example in compute/lambda or compute/ecs. | No |
-| `reader_endpoint` | Address for reads, which may be a little old. serverless: use it with reader_port; null when AWS gives none. cluster: it spreads reads over the replicas; null with cluster_mode, where the client finds the replicas itself, and for Memcached. | No |
+| `reader_endpoint` | Address for reads, which may be a little old. serverless: use it with reader_port; null when AWS gives none. cluster: it spreads reads over the replicas, so without replicas use endpoint; null with cluster_mode, where the client finds the replicas itself, and for Memcached. | No |
 | `port` | Port of the cache. Pass it to the rule of the cache in network/security-group. | No |
 | `reader_port` | Port for reads: 6380, or 11212 for Memcached, with type serverless. Open it too in network/security-group: many clients connect to both ports. For a cluster it is the same as port. | No |
 | `user_names` | Label of users to the name that the app uses for the login, for its environment variables. Empty without users. | No |

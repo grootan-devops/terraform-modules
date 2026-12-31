@@ -10,7 +10,7 @@ With only the required inputs you get an encrypted stream that apps send to. It 
 | --- | --- |
 | Layer | `data` |
 | Create it | One for each kind of record and destination |
-| Price while idle | None. You pay for each GB |
+| Price while idle | None. You pay for each GB. Delivery into a VPC (`vpc` of a destination) costs by the hour and zone |
 
 ## Connects to
 

@@ -3,12 +3,12 @@
 Creates one MemoryDB cluster: a database in memory that speaks the language of Valkey or Redis OSS. Unlike a cache, it is safe as the main place of your
 data: AWS writes every change to a log in several zones before it answers. One cluster can also run in up to five Regions.
 
-With only the required inputs you get one shard with one replica in another zone, encrypted with your key and with TLS, users that log in with IAM,
+With only the required inputs you get one shard with one node, encrypted with your key and with TLS, users that log in with IAM,
 a snapshot each day for 7 days, and a last snapshot when the cluster is deleted. Alarms and alerts are off.
 
 > **Read this first.**
 >
-> - **You pay for every node and every hour, also without traffic**, and for the data you write. For tests use `db.t4g.small` with `replicas = 0`.
+> - **You pay for every node and every hour, also without traffic**, and for the data you write. For tests use `db.t4g.small`, and keep the default of no replicas.
 >   See [prices](https://aws.amazon.com/memorydb/pricing/).
 > - **MemoryDB has no deletion protection.** `terraform destroy` deletes the cluster. The last snapshot keeps the data. See [Deletion](#deletion).
 > - AWS cannot change the name, the key, data tiering or the network type of a cluster. The plan **stops** then, so that Terraform never deletes your data.
@@ -21,7 +21,7 @@ a snapshot each day for 7 days, and a last snapshot when the cluster is deleted.
 | --- | --- |
 | Layer | `data` |
 | Create it | One for each app that keeps its main data in memory. For a cache take `database/elasticache` |
-| Price while idle | Each node by the hour |
+| Price while idle | The one node by the hour, and each further node too |
 
 ## Connects to
 
@@ -44,12 +44,12 @@ a snapshot each day for 7 days, and a last snapshot when the cluster is deleted.
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `replicas` | `0` | `1` | `1` | `2` |
+| `replicas` | `0` | `0` | `0` | `0` |
 | `backup_retention_days` | `0` | `7` | `14` | `35` |
 | `final_snapshot` | `false` | `true` | `true` | `true` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`node_type` is `db.t4g.small` in dev and uat, and a size of the family `r7g` in preprod and prod. It has no switch against deletion: let only the pipeline delete in prod.
+`node_type` is `db.t4g.small` without replicas. If the only node of a shard fails, the shard takes no writes until AWS has a new node and has loaded the data from its log. No data is lost. Only when somebody asks for high availability or speed: `replicas` of 1 or 2 with subnets in two or more zones, and a size of the family `r7g`. It has no switch against deletion: let only the pipeline delete in prod.
 
 ## Architecture & Managed Resources
 
@@ -89,8 +89,9 @@ With the first cluster of an account, AWS also makes the role `AWSServiceRoleFor
 
 | You need | Use |
 | --- | --- |
-| Production | `db.r7g.large` or larger, `replicas = 1` or more, subnets in three zones |
-| A test or a small app | `db.t4g.small`, `replicas = 0` |
+| Steady traffic in production | `db.r7g.large` or larger |
+| High availability | `replicas = 1` or more, subnets in two or more zones, better three |
+| A test or a small app | `db.t4g.small`, no replicas (the default) |
 | More memory, or more writes | More `shards`, or a larger `node_type` |
 | More reads | More `replicas`. The app must read from replicas (`READONLY`), and can then get data that is a little old |
 | Much data, of which little is used each day | `db.r6gd` nodes: AWS keeps values that are not used on an SSD (data tiering). There is no switch, the node type decides |
@@ -355,7 +356,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | `NOPERM` | Error in the app, alarms `denied_commands` and `denied_keys` | The `access_string` of the user |
 | `MOVED` or `CROSSSLOT` | Error in the app | A client in cluster mode, and keys of one command with the same `{tag}` |
 | The memory is full | Alarm `memory`, then writes fail with `OOM` | More `shards`, a larger `node_type`, or a `maxmemory-policy` that removes keys |
-| A node fails | Alarm, message of `notification_topic_arn` | Nothing: a replica takes over in seconds. With `replicas = 0` the shard takes no writes until the node is back. No data is lost |
+| A node fails | Alarm, message of `notification_topic_arn` | Nothing to do. With `replicas = 0` (the default) the shard takes no writes until the new node is ready, with a replica it takes over in seconds. No data is lost |
 | No capacity in a zone (`InsufficientClusterCapacityFault`) | The apply fails | Another `node_type`, or more zones |
 | A subnet in a zone without MemoryDB | The apply fails | [Zones that work](https://docs.aws.amazon.com/memorydb/latest/devguide/subnetgroups.html): in `us-east-1` not `use1-az3` |
 | Not enough free addresses in a subnet | Scaling fails | Larger subnets |
@@ -408,7 +409,7 @@ See [MemoryDB quotas](https://docs.aws.amazon.com/memorydb/latest/devguide/quota
 | Alarms and alerts | `alarms`, `alerts` and `notification_topic_arn`, off by default |
 | IAM | One policy for each user, for this cluster only. The module needs no role |
 | Public access | Never. AWS has no public endpoint for a cluster |
-| High availability | One replica in another zone by default. `global` for other Regions |
+| High availability | Off by default: one node in each shard. `replicas = 1` or more turns it on. `global` for other Regions |
 | Secrets | None |
 | Cost | Each node costs money for each hour, also without traffic. One snapshot for each cluster is free. They end after 7 days, but the last one stays |
 
@@ -454,7 +455,7 @@ Off by default. `create = true` turns on every alarm with a default. Each looks 
 ### Sandbox test
 
 - Needs `us-east-1` with the zones `a` and `b`, and `us-west-2` with the zone `a`. If MemoryDB is not in one of them, change the zone in the file.
-- It runs two `db.t4g.small` nodes, then two to four `db.r7g.xlarge` nodes in two Regions. **They cost money while the test runs**, and it takes hours.
+- It runs one `db.t4g.small` node, then two, then two to four `db.r7g.xlarge` nodes in two Regions. **They cost money while the test runs**, and it takes hours.
 - It checks that AWS accepts the names, the key, the access string, the parameters and the alarms, that a second plan keeps the cluster, and that a second Region joins and follows a change of the shards.
   **It does not log in**, because that needs a client in the VPC.
 - Deleting the two Regions can fail once, see [Clusters in several Regions](#clusters-in-several-regions). Then delete the rest by hand.
@@ -507,7 +508,7 @@ These cannot be combined: `users` or `existing_users` with `open_access`, `param
 | `engine_version` | Version of the engine: 7.2 or later for valkey (AWS has 7.2 and 7.3), 7.0 or later for redis (7.0 and 7.1). A higher one is an upgrade in place, a lower one is refused by AWS. AWS installs patches itself, but never a new version. In a call with global.id it changes nothing: the call with global.create decides for all Regions. | `string` | **Required** | Yes |
 | `node_type` | Size of every node: db.r7g.*or db.r6g.* (large to 16xlarge), db.r6gd.* (xlarge to 8xlarge) with data tiering, db.t4g.small or db.t4g.medium for tests and small apps. A change is made in place, but to or from db.r6gd stops the plan. With global: db.r7g.xlarge or larger, and a change needs an AWS CLI command first, see the README. | `string` | **Required** | Yes |
 | `shards` | Number of shards, 1 by default. Each shard has a part of the data, so more shards give more memory and more writes. Can change while the cluster runs. AWS allows 90 nodes in a cluster before you ask for more. In a call with global.id it counts only for the start: the call with global.create changes it for all Regions. | `number` | `1` | No |
-| `replicas` | Copies of each shard in other zones, 0 to 5. They answer reads and take over when the primary fails. 1 by default. With 0 no data is lost when a node fails, but the shard takes no writes until AWS has a new node. You pay for every node and hour. | `number` | `1` | No |
+| `replicas` | Copies of each shard in other zones, 0 to 5. They answer reads and take over when the primary fails. 0 by default: when the only node of a shard fails, no data is lost, but the shard takes no writes until AWS has a new node. For high availability set 1 or more, with subnets in two or more zones. You pay for every node and hour. | `number` | `0` | No |
 | `subnet_ids` | Private subnets for the nodes, all in one VPC and in zones that MemoryDB supports. At least two in different zones with replicas. A change of the VPC needs a new cluster. | `list(string)` | **Required** | Yes |
 | `security_group_ids` | Your security groups for the nodes. They must allow TCP port 6379 from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |
 | `network_type` | Addresses of the nodes: ipv4 (default), ipv6 or dual_stack. The subnets must fit. A change stops the plan. | `string` | `"ipv4"` | No |

@@ -62,7 +62,7 @@ resource "aws_batch_job_definition" "this" {
 
           resources {
             limits = merge(
-              { cpu = tostring(eks_properties.value.vcpus), memory = "${eks_properties.value.memory_mib}Mi" },
+              { cpu = tostring(local.job_sizes[each.key].vcpus), memory = "${local.job_sizes[each.key].memory_mib}Mi" },
               eks_properties.value.gpus > 0 ? { "nvidia.com/gpu" = tostring(eks_properties.value.gpus) } : {},
             )
           }

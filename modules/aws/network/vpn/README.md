@@ -16,7 +16,7 @@ text and saves it in the state. CloudFormation reads the key from your secret by
 | --- | --- |
 | Layer | `network` |
 | Create it | One for each place where the VPN ends in AWS, with all offices in it |
-| Price while idle | Each connection by the hour |
+| Price while idle | Each connection by the hour, with the public IPv4 addresses of its tunnels. More for a transit gateway attachment, `vpn_concentrator`, `bandwidth = "large"` and `acceleration` |
 
 ## Connects to
 
@@ -587,7 +587,8 @@ virtual private gateway, 100 sites for each concentrator, 5 concentrators for ea
 and then creates a virtual private gateway on a VPC and a concentrator. How to run it:
 [module standard, file 07](../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
-- **It costs about 2 USD an hour**, most of it for the concentrator. If the run stops early, delete the concentrator first.
+- **It costs money by the hour**, most of it for the concentrator, see the [prices](https://aws.amazon.com/vpn/pricing/). If the run stops
+  early, delete the concentrator first.
 - The Region must support concentrators and have the zone `a` for your account.
 - The addresses of the devices are not real, so the tunnels stay down. Bringing up a tunnel, certificates, acceleration, large
   tunnels, Direct Connect and Cloud WAN are not tested.

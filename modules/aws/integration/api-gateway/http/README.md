@@ -50,7 +50,7 @@ with only one of them says so, and a wrong mix fails at plan.
 | --- | --- | --- | --- | --- |
 | `access_logs.create` | `true` | `true` | `true` | `true` |
 | `access_logs.retention_in_days` | `3` | `14` | `30` | `90` |
-| `detailed_metrics` | `false` | `false` | `true` | `true` |
+| `detailed_metrics` | `false` | `false` | `false` | `false` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
 The routes and who may call them are the same in every environment. A low `throttling` in dev and uat limits the cost of a loop. In every environment only CloudFront can put a web ACL in front, or take `rest`.

@@ -41,6 +41,7 @@ module "s3" {
 - Each layer of each environment has its own state. Never split or join an existing state silently: raise the trade-off first.
 - A stack holds module calls, variables, outputs, locals and supporting data sources. Connect modules through their documented
   outputs ("Connects to" in each README, or `modules/aws/catalog.json`). Values that differ between environments live in `env.hcl`.
+- More zones, copies, standbys and bigger sizes only when somebody asks for them: [fixed prices](change-a-project.md#fixed-prices).
 - Take the values for an environment from "Values by environment" in the README of the module. Security is not among them: it is the
   same everywhere.
 - New work adds module calls, not `resource` blocks. Existing direct resources stay as they are, and a capability no module provides is reported as

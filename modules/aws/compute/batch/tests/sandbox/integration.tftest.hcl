@@ -55,9 +55,9 @@ run "jobs" {
 
     job_definitions = {
       hello    = { image = "public.ecr.aws/docker/library/busybox:stable", command = ["echo", "hello"], volumes = { scratch = { path = "/tmp" } } }
-      sidecar  = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024, sidecars = { helper = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024 } } }
+      sidecar  = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024, architecture = "x86_64", sidecars = { helper = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024 } } }
       parallel = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "ec2", nodes = 2 }
-      cluster  = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "eks", user = "1000:3000", run_as_non_root = true, volumes = { cache = { path = "/cache", in_memory = true, size_gib = 1 } } }
+      cluster  = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "eks", user = "1000:3000", run_as_non_root = true, memory_mib = 2048, volumes = { cache = { path = "/cache", in_memory = true, size_gib = 1 } } }
     }
 
     schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", job_queue = "main", job_definition = "hello", environment = { FROM = "schedule" }, enabled = false } }
@@ -96,9 +96,9 @@ run "no_change" {
 
     job_definitions = {
       hello    = { image = "public.ecr.aws/docker/library/busybox:stable", command = ["echo", "hello"], volumes = { scratch = { path = "/tmp" } } }
-      sidecar  = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024, sidecars = { helper = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024 } } }
+      sidecar  = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024, architecture = "x86_64", sidecars = { helper = { image = "public.ecr.aws/docker/library/busybox:stable", vcpus = 0.5, memory_mib = 1024 } } }
       parallel = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "ec2", nodes = 2 }
-      cluster  = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "eks", user = "1000:3000", run_as_non_root = true, volumes = { cache = { path = "/cache", in_memory = true, size_gib = 1 } } }
+      cluster  = { image = "public.ecr.aws/docker/library/busybox:stable", runs_on = "eks", user = "1000:3000", run_as_non_root = true, memory_mib = 2048, volumes = { cache = { path = "/cache", in_memory = true, size_gib = 1 } } }
     }
 
     schedules = { yearly = { expression = "cron(0 0 1 1 ? *)", job_queue = "main", job_definition = "hello", environment = { FROM = "schedule" }, enabled = false } }

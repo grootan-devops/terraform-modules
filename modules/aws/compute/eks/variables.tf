@@ -306,12 +306,12 @@ variable "oidc_provider" {
 }
 
 variable "node_groups" {
-  description = "Groups of nodes by name, at least one. instance_types: one is easy to change later, several are good for spot. ami_type: null takes Amazon Linux 2023 for ARM or Intel as the first type needs. image_id is your own AMI, which then needs user_data that joins the cluster. user_data is MIME multi-part text for Amazon Linux and TOML for Bottlerocket, not a plain script. newest_image follows new images of Amazon Linux 2023. desired_size counts only at the start. labels and taints decide which pods run here. disk: encryption is customer_key, aws_key or off, null as the module. metadata: imdsv2_only and hop_limit, where 2 lets every pod use the rights of the node. snapshot_id fills the disk for containers of Bottlerocket with images from a snapshot, so that pods start faster. update_percent: how many nodes change at once, or update_count as a number. update_strategy MINIMAL ends old nodes before new ones start, for rare servers such as GPUs. force_update removes pods that refuse to move. repair replaces broken nodes, and repair_settings limits it: how many at once (parallel_), when to stop because too many are broken (stop_above_), and rules for single problems. capacity_reservation uses reserved room, by id or resource_group_arn. placement: group_name of a placement group, and tenancy dedicated for hardware of your own. cpu: cores and threads_per_core for software that is paid by core, and nested_virtualization for virtual machines in pods. cpu_credits is for t types, where standard never costs extra. warm_pool keeps prepared nodes, not with spot or image_id."
+  description = "Groups of nodes by name, at least one. min_size is 1: when the one node fails, its pods stop until a new node runs, and 2 or more turns high availability on. disk.size is in GiB: left out it is 20, for Windows 50, and with disk.snapshot_id the size of the snapshot; set it for an image of your own that is bigger. instance_types: one is easy to change later, several are good for spot. ami_type: null takes Amazon Linux 2023 for ARM or Intel as the first type needs. image_id is your own AMI, which then needs user_data that joins the cluster. user_data is MIME multi-part text for Amazon Linux and TOML for Bottlerocket, not a plain script. newest_image follows new images of Amazon Linux 2023. desired_size counts only at the start. labels and taints decide which pods run here. disk: encryption is customer_key, aws_key or off, null as the module. metadata: imdsv2_only and hop_limit, where 2 lets every pod use the rights of the node. snapshot_id fills the disk for containers of Bottlerocket with images from a snapshot, so that pods start faster. update_percent: how many nodes change at once, or update_count as a number. update_strategy MINIMAL ends old nodes before new ones start, for rare servers such as GPUs. force_update removes pods that refuse to move. repair replaces broken nodes, and repair_settings limits it: how many at once (parallel_), when to stop because too many are broken (stop_above_), and rules for single problems. capacity_reservation uses reserved room, by id or resource_group_arn. placement: group_name of a placement group, and tenancy dedicated for hardware of your own. cpu: cores and threads_per_core for software that is paid by core, and nested_virtualization for virtual machines in pods. cpu_credits is for t types, where standard never costs extra. warm_pool keeps prepared nodes, not with spot or image_id."
   type = map(object({
     instance_types      = list(string)
     subnet_ids          = optional(list(string), null)
     spot                = optional(bool, false)
-    min_size            = optional(number, 2)
+    min_size            = optional(number, 1)
     max_size            = optional(number, 4)
     desired_size        = optional(number, null)
     ami_type            = optional(string, null)
@@ -325,7 +325,7 @@ variable "node_groups" {
     key_name            = optional(string, null)
     detailed_monitoring = optional(bool, false)
     disk = optional(object({
-      size        = optional(number, 50)
+      size        = optional(number, null)
       type        = optional(string, "gp3")
       iops        = optional(number, null)
       throughput  = optional(number, null)
@@ -409,8 +409,8 @@ variable "node_groups" {
   }
 
   validation {
-    condition     = alltrue([for group in values(var.node_groups) : contains(["gp3", "io2"], group.disk.type) && group.disk.size >= 20 && group.disk.size <= 65536 && (group.disk.iops == null ? group.disk.type != "io2" : group.disk.iops >= (group.disk.type == "io2" ? 100 : 3000) && group.disk.iops <= (group.disk.type == "io2" ? 256000 : 80000)) && (group.disk.iops == null ? true : group.disk.iops <= (group.disk.type == "io2" ? 1000 : 500) * group.disk.size) && (group.disk.throughput == null ? true : group.disk.type == "gp3" && group.disk.throughput >= 125 && group.disk.throughput <= 2000 && group.disk.throughput <= 0.25 * coalesce(group.disk.iops, 3000))])
-    error_message = "node_groups disk must be gp3 or io2 with 20 to 65536 GiB. iops: 3000 to 80000 for gp3 and at most 500 for each GiB, and 100 to 256000 for io2 and at most 1000 for each GiB, where it is required. throughput: 125 to 2000 and at most a quarter of iops (3000 when left out), only for gp3."
+    condition     = alltrue([for group in values(var.node_groups) : contains(["gp3", "io2"], group.disk.type) && (group.disk.size == null ? true : group.disk.size >= 20 && group.disk.size <= 65536) && (group.disk.iops == null ? group.disk.type != "io2" : group.disk.iops >= (group.disk.type == "io2" ? 100 : 3000) && group.disk.iops <= (group.disk.type == "io2" ? 256000 : 80000)) && (group.disk.iops == null ? true : group.disk.iops <= (group.disk.type == "io2" ? 1000 : 500) * coalesce(group.disk.size, startswith(coalesce(group.ami_type, "-"), "WINDOWS") ? 50 : 20)) && (group.disk.throughput == null ? true : group.disk.type == "gp3" && group.disk.throughput >= 125 && group.disk.throughput <= 2000 && group.disk.throughput <= 0.25 * coalesce(group.disk.iops, 3000))])
+    error_message = "node_groups disk must be gp3 or io2 with 20 to 65536 GiB. iops: 3000 to 80000 for gp3 and at most 500 for each GiB, and 100 to 256000 for io2 and at most 1000 for each GiB, where it is required. Raise disk.size for more iops: left out it is 20 GiB, for Windows 50. throughput: 125 to 2000 and at most a quarter of iops (3000 when left out), only for gp3."
   }
 
   validation {

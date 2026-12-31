@@ -46,7 +46,7 @@ locals {
   node_disks = {
     for name, group in local.node_groups : name => concat(
       group.bottle ? [{ device = "/dev/xvda", size = null, snapshot = null }] : [],
-      [{ device = coalesce(group.disk.device_name, group.bottle ? "/dev/xvdb" : group.windows ? "/dev/sda1" : "/dev/xvda"), size = group.disk.size, snapshot = group.disk.snapshot_id }],
+      [{ device = coalesce(group.disk.device_name, group.bottle ? "/dev/xvdb" : group.windows ? "/dev/sda1" : "/dev/xvda"), size = group.disk.size != null ? group.disk.size : group.disk.snapshot_id != null ? null : group.windows ? 50 : 20, snapshot = group.disk.snapshot_id }],
     )
   }
 

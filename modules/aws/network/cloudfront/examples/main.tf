@@ -287,6 +287,8 @@ module "fixed" {
   static_ips  = { ip_count = 21 }
   ipv6        = false
 
+  edge_locations = "all" # fixed addresses need it
+
   origins = {
     api = { type = "web", domain_name = "fixed-origin.example.com" }
   }

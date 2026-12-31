@@ -15,7 +15,7 @@ accounts is done by [`security/ram`](../../../security/ram/README.md), never by 
 | --- | --- |
 | Layer | `account` |
 | Create it | One for each Region, in the account of the network team. All VPCs, offices and other Regions meet there |
-| Price while idle | None for the hub. Each attachment by the hour |
+| Price while idle | None for the hub. Each attachment by the hour, also of `peerings`, and with `encryption_support` each attached VPC |
 
 ## Connects to
 

@@ -304,6 +304,7 @@ module "glue" {
       script          = "${local.code}/gold.py"
       flex            = true
       queue           = true
+      workers         = 5
       worker_type     = "G.1X"
       glue_version    = "6.1"
       auto_scaling    = true

@@ -104,7 +104,7 @@ variable "instance_class" {
 }
 
 variable "instances" {
-  description = "The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance."
+  description = "The instances, by a label of yours: 1 to 16, one by default (a). AWS makes one the writer and the others readers. When the only instance fails, the cluster is down until AWS has it back. For high availability add a second entry: it reads, and takes over. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance."
   type = map(object({
     instance_class    = optional(string, null)
     promotion_tier    = optional(number, 1)
@@ -220,7 +220,7 @@ variable "reader_auto_scaling" {
   }
 
   validation {
-    condition     = var.reader_auto_scaling == null ? true : length(local.instances) >= 2 && !local.has_serverless
+    condition     = var.reader_auto_scaling == null || var.limitless != null ? true : length(local.instances) >= 2 && !local.has_serverless
     error_message = "reader_auto_scaling needs at least two entries in instances, because AWS measures the readers, and no db.serverless: a serverless reader grows by itself."
   }
 

@@ -39,7 +39,7 @@ resource "aws_redshiftserverless_workgroup" "this" {
 
   workgroup_name       = local.warehouse_name
   namespace_name       = aws_redshiftserverless_namespace.this[0].namespace_name
-  base_capacity        = local.serverless.price_performance == null ? local.serverless.base_capacity : null
+  base_capacity        = local.serverless.price_performance == null ? local.base_capacity : null
   max_capacity         = local.serverless.max_capacity
   subnet_ids           = var.subnet_ids
   security_group_ids   = var.security_group_ids

@@ -132,7 +132,7 @@ locals {
   }
 
   worker_types = {
-    for label, job in var.jobs : label => job.worker_type != null ? job.worker_type : job.type == "etl" && job.glue_version != "5.1" && !job.flex ? null : "G.1X"
+    for label, job in var.jobs : label => job.worker_type != null ? job.worker_type : job.type == "streaming" ? "G.025X" : job.glue_version != "5.1" && !job.flex ? null : "G.1X"
   }
 
   trigger_types = { for label, trigger in var.triggers : label => trigger.schedule != null ? "SCHEDULED" : trigger.event != null ? "EVENT" : trigger.after != null ? "CONDITIONAL" : "ON_DEMAND" }

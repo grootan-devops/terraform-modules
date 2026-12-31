@@ -231,6 +231,7 @@ variables {
   name               = "inbox"
   kms_key_arn        = "arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111"
   allowed_recipients = ["@example.com"]
+  connection         = { type = "open" }
 
   rules = [
     {
@@ -304,7 +305,6 @@ run "nulls" {
     blocked_sources          = null
     blocked_recipients       = null
     max_message_size_mb      = null
-    connection               = null
     tls                      = null
     fips                     = null
     enabled                  = null
@@ -332,7 +332,7 @@ run "null_fields" {
   command = apply
 
   variables {
-    connection = { type = null, password_secret_arn = null, ca_certificates = null, revocation_lists = null, vpc_endpoint = null, ip_type = null }
+    connection = { type = "open", password_secret_arn = null, ca_certificates = null, revocation_lists = null, vpc_endpoint = null, ip_type = null }
     archive    = { retention = null }
     relays     = { office = { server = "mail.example.net", port = null, login = null } }
     mail_logs  = { create = null, types = null, retention_in_days = null }
@@ -364,7 +364,7 @@ run "traffic" {
     tls                 = "1.3"
     enabled             = false
     tags                = { Team = "shop", Environment = "wrong" }
-    connection          = { ip_type = "dual_stack" }
+    connection          = { type = "open", ip_type = "dual_stack" }
   }
 
   assert {
@@ -1025,11 +1025,21 @@ run "wrong_type" {
   expect_failures = [var.connection]
 }
 
+run "no_type" {
+  command = plan
+
+  variables {
+    connection = { type = null }
+  }
+
+  expect_failures = [var.connection]
+}
+
 run "wrong_ip_type" {
   command = plan
 
   variables {
-    connection = { ip_type = "ipv6" }
+    connection = { type = "open", ip_type = "ipv6" }
   }
 
   expect_failures = [var.connection]
@@ -1049,7 +1059,7 @@ run "password_not_needed" {
   command = plan
 
   variables {
-    connection = { password_secret_arn = "arn:aws:secretsmanager:eu-central-1:111122223333:secret:x-AbCdEf" }
+    connection = { type = "open", password_secret_arn = "arn:aws:secretsmanager:eu-central-1:111122223333:secret:x-AbCdEf" }
   }
 
   expect_failures = [var.connection]
@@ -1079,7 +1089,7 @@ run "revocation_not_needed" {
   command = plan
 
   variables {
-    connection = { revocation_lists = "-----BEGIN X509 CRL-----" }
+    connection = { type = "open", revocation_lists = "-----BEGIN X509 CRL-----" }
   }
 
   expect_failures = [var.connection]
@@ -1109,7 +1119,7 @@ run "wrong_vpc_endpoint" {
   command = plan
 
   variables {
-    connection = { vpc_endpoint = { id = "vpc-0123456789abcdef0" } }
+    connection = { type = "open", vpc_endpoint = { id = "vpc-0123456789abcdef0" } }
   }
 
   expect_failures = [var.connection]
@@ -1119,7 +1129,7 @@ run "private_dual_stack" {
   command = plan
 
   variables {
-    connection = { ip_type = "dual_stack", vpc_endpoint = { id = "vpce-0123456789abcdef0" } }
+    connection = { type = "open", ip_type = "dual_stack", vpc_endpoint = { id = "vpce-0123456789abcdef0" } }
   }
 
   expect_failures = [var.connection]

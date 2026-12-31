@@ -163,8 +163,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = { for label, instance in aws_docdb_cluster_instance.this : label => "${instance.identifier} ${instance.availability_zone} ${instance.instance_class} ${instance.promotion_tier}" } == { a = "shop-prod-documents-a us-east-1a db.r8g.large 1", b = "shop-prod-documents-b us-east-1b db.r8g.large 1" }
-    error_message = "Two instances in two zones."
+    condition     = { for label, instance in aws_docdb_cluster_instance.this : label => "${instance.identifier} ${instance.availability_zone} ${instance.instance_class} ${instance.promotion_tier}" } == { a = "shop-prod-documents-a us-east-1a db.r8g.large 1" }
+    error_message = "One instance by default."
   }
 
   assert {
@@ -175,6 +175,38 @@ run "defaults" {
   assert {
     condition     = output.connection_url == "mongodb://shop-prod-documents.cluster-abc.us-east-1.docdb.amazonaws.com:27017/?tls=true&replicaSet=rs0&readPreference=secondaryPreferred&retryWrites=false"
     error_message = "The address must have TLS and no password."
+  }
+}
+
+run "two_instances" {
+  command = plan
+
+  variables {
+    instances = { a = {}, b = {} }
+    alarms    = { create = true }
+  }
+
+  assert {
+    condition     = { for label, instance in aws_docdb_cluster_instance.this : label => instance.availability_zone } == { a = "us-east-1a", b = "us-east-1b" }
+    error_message = "A second instance goes to another zone."
+  }
+
+  assert {
+    condition     = contains(keys(local.alarms), "replica_lag") && local.alarms["replica_lag"].threshold == 1000
+    error_message = "With a reader there is an alarm for its lag."
+  }
+}
+
+run "one_instance_has_no_lag_alarm" {
+  command = plan
+
+  variables {
+    alarms = { create = true }
+  }
+
+  assert {
+    condition     = length(aws_docdb_cluster_instance.this) == 1 && !contains(keys(local.alarms), "replica_lag") && contains(keys(local.alarms), "cpu")
+    error_message = "Without a reader there is no alarm for its lag."
   }
 }
 
@@ -224,7 +256,7 @@ run "every_feature" {
   }
 
   assert {
-    condition     = jsonencode({ for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.name => parameter.value }) == jsonencode({ tls = "tls1.3+", audit_logs = "ddl,dml_write", profiler = "enabled", profiler_threshold_ms = "200", ttl_monitor = "disabled", profiler_sampling_rate = "0.5" }) && aws_docdb_cluster_parameter_group.this.family == "docdb5.0" && one([for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.apply_method if parameter.name == "tls"]) == "pending-reboot"
+    condition     = jsonencode({ for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.name => parameter.value }) == jsonencode({ tls = "tls1.3+", audit_logs = "ddl,dml_write", profiler = "enabled", profiler_threshold_ms = "200", ttl_monitor = "disabled", profiler_sampling_rate = "0.5", default_collection_compression = "enabled" }) && aws_docdb_cluster_parameter_group.this.family == "docdb5.0" && one([for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.apply_method if parameter.name == "tls"]) == "pending-reboot"
     error_message = "Parameters of the module and yours."
   }
 
@@ -723,6 +755,76 @@ run "kms_key_missing_fails" {
   }
 
   expect_failures = [var.kms_key_arn]
+}
+
+run "compression_on_5" {
+  command = plan
+
+  variables {
+    engine_version = "5.0.0"
+  }
+
+  assert {
+    condition     = one([for parameter in aws_docdb_cluster_parameter_group.this.parameter : "${parameter.value} ${parameter.apply_method}" if parameter.name == "default_collection_compression"]) == "enabled immediate"
+    error_message = "On 5.0 new collections are compressed by default."
+  }
+}
+
+run "compression_off_by_the_caller" {
+  command = plan
+
+  variables {
+    engine_version = "5.0.0"
+    parameters     = { default_collection_compression = "disabled" }
+  }
+
+  assert {
+    condition     = one([for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.value if parameter.name == "default_collection_compression"]) == "disabled"
+    error_message = "Your value wins over the default."
+  }
+}
+
+run "compression_on_8_is_left_to_aws" {
+  command = plan
+
+  assert {
+    condition     = length([for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.name if parameter.name == "default_collection_compression"]) == 0
+    error_message = "On 8.0 AWS compresses new collections with zstd by itself."
+  }
+}
+
+run "compression_lz4_on_8" {
+  command = plan
+
+  variables {
+    parameters = { default_collection_compression = "lz4" }
+  }
+
+  assert {
+    condition     = one([for parameter in aws_docdb_cluster_parameter_group.this.parameter : parameter.value if parameter.name == "default_collection_compression"]) == "lz4"
+    error_message = "Your value reaches AWS."
+  }
+}
+
+run "compression_enabled_on_8_fails" {
+  command = plan
+
+  variables {
+    parameters = { default_collection_compression = "enabled" }
+  }
+
+  expect_failures = [var.parameters]
+}
+
+run "compression_zstd_on_5_fails" {
+  command = plan
+
+  variables {
+    engine_version = "5.0.0"
+    parameters     = { default_collection_compression = "zstd" }
+  }
+
+  expect_failures = [var.parameters]
 }
 
 run "parameters_tls_fails" {

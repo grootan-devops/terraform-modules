@@ -162,8 +162,7 @@ None known. Checked with provider 6.75.0 on 2026-12-23.
 ### Cost
 
 - AWS bills **each mirrored interface for each hour** while a session exists, also when the source is stopped or its
-  type is changed to an unsupported one. The pricing page counts interfaces and the user guide counts sessions. In the
-  pricing example of AWS one mirrored interface costs USD 0.015 an hour (us-east-2, read on 2026-12-23).
+  type is changed to an unsupported one. The pricing page counts interfaces and the user guide counts sessions.
 - Data transfer between zones, and the processing of the load balancer or endpoint.
 - The tool instances.
 

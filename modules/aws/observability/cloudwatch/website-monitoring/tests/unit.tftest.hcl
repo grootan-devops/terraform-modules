@@ -86,7 +86,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_synthetics_canary.this["home"].schedule[0].expression == "rate(5 minutes)" && aws_synthetics_canary.this["home"].schedule[0].duration_in_seconds == 0 && aws_synthetics_canary.this["home"].schedule[0].retry_config[0].max_retries == 0
+    condition     = aws_synthetics_canary.this["home"].schedule[0].expression == "rate(15 minutes)" && aws_synthetics_canary.this["home"].schedule[0].duration_in_seconds == 0 && aws_synthetics_canary.this["home"].schedule[0].retry_config[0].max_retries == 0
     error_message = "Schedule."
   }
 
@@ -455,8 +455,22 @@ run "alarm_defaults" {
   }
 
   assert {
-    condition     = local.alarms["home_failing"].threshold == 90 && local.alarms["home_failing"].period == 300 && local.alarms["home_failing"].evaluation_periods == 2 && local.alarms["home_failing"].treat_missing_data == "breaching" && local.alarms["home_failing"].warm_up_period_duration_in_minutes == 15
+    condition     = local.alarms["home_failing"].threshold == 90 && local.alarms["home_failing"].period == 900 && local.alarms["home_failing"].evaluation_periods == 2 && local.alarms["home_failing"].treat_missing_data == "breaching" && local.alarms["home_failing"].warm_up_period_duration_in_minutes == 30
     error_message = "A canary that no longer runs must alarm."
+  }
+}
+
+run "alarm_every_five_minutes" {
+  command = plan
+
+  variables {
+    alarms   = { create = true }
+    canaries = { home = { zip_file = "a.zip", schedule = "rate(5 minutes)" } }
+  }
+
+  assert {
+    condition     = aws_synthetics_canary.this["home"].schedule[0].expression == "rate(5 minutes)" && local.alarms["home_failing"].period == 300 && local.alarms["home_failing"].evaluation_periods == 2 && local.alarms["home_failing"].treat_missing_data == "breaching" && local.alarms["home_failing"].warm_up_period_duration_in_minutes == 15
+    error_message = "A shorter schedule shortens the alarm."
   }
 }
 

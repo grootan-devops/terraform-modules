@@ -55,7 +55,7 @@ Read each plan before you say yes. **An error here is a result:** send it to the
 ## 4. Try prod sizes
 
 Make the project again with `--envs prod` and another application, such as `sbxprod`, and apply only `plan` in each layer whose layers
-before exist. For `web-app` apply it for an hour: three zones, two database copies and `protect = true` are what dev never shows. To remove
+before exist. For `web-app` apply it for an hour: three zones and `protect = true` are what dev never shows. To remove
 it, set `protect = false`, apply, then destroy.
 
 ## 5. Remove everything

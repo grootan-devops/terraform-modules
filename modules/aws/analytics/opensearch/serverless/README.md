@@ -40,10 +40,10 @@ With only the required inputs you get an encrypted collection of the newest gene
 | --- | --- | --- | --- | --- |
 | `capacity.max_indexing` | `2` | `4` | `8` | `16` |
 | `capacity.max_search` | `2` | `4` | `8` | `16` |
-| `capacity.min_search` | `0` | `0` | `0` | `2` |
+| `capacity.min_search` | `0` | `0` | `0` | `0` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-With a minimum of 0 the first search after a quiet time is slow, so prod keeps two units ready.
+With a minimum of 0 the first search after a quiet time is slow. Only when somebody asks for quick answers: `min_search = 2`, which is paid all the time.
 
 ## Architecture & Managed Resources
 

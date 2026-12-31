@@ -1263,7 +1263,7 @@ run "group_defaults" {
   }
 
   assert {
-    condition     = aws_autoscaling_group.this["this"].min_size == 2 && aws_autoscaling_group.this["this"].max_size == 4 && aws_autoscaling_group.this["this"].health_check_type == "EC2" && aws_autoscaling_group.this["this"].default_instance_warmup == 120 && aws_autoscaling_group.this["this"].max_instance_lifetime == 0 && !aws_autoscaling_group.this["this"].protect_from_scale_in && !aws_autoscaling_group.this["this"].capacity_rebalance
+    condition     = aws_autoscaling_group.this["this"].min_size == 1 && aws_autoscaling_group.this["this"].max_size == 4 && aws_autoscaling_group.this["this"].health_check_type == "EC2" && aws_autoscaling_group.this["this"].default_instance_warmup == 120 && aws_autoscaling_group.this["this"].max_instance_lifetime == 0 && !aws_autoscaling_group.this["this"].protect_from_scale_in && !aws_autoscaling_group.this["this"].capacity_rebalance
     error_message = "The group must have its defaults."
   }
 
@@ -1948,6 +1948,30 @@ run "refuses_one_subnet" {
   }
 
   expect_failures = [var.group]
+}
+
+run "more_servers" {
+  command = plan
+
+  variables {
+    single = null
+    group  = { subnet_ids = ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"], min_size = 3 }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[0]
+    values = { availability_zone = "us-east-1a" }
+  }
+
+  override_data {
+    target = data.aws_subnet.this[1]
+    values = { availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this["this"].min_size == 3 && aws_autoscaling_group.this["this"].max_size == 4
+    error_message = "More servers when asked for."
+  }
 }
 
 run "refuses_min_above_max" {

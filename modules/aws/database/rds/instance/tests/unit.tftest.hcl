@@ -1646,8 +1646,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = !aws_db_instance.this.publicly_accessible && aws_db_instance.this.network_type == "IPV4" && aws_db_instance.this.multi_az && aws_db_instance.this.vpc_security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
-    error_message = "The database is private, in two zones, with your security group."
+    condition     = !aws_db_instance.this.publicly_accessible && aws_db_instance.this.network_type == "IPV4" && !aws_db_instance.this.multi_az && aws_db_instance.this.vpc_security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
+    error_message = "The database is private, one copy, with your security group."
   }
 
   assert {
@@ -1759,7 +1759,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_db_instance.this.identifier == "shop-prod-orders" && aws_db_instance.this.multi_az && aws_db_instance.this.deletion_protection && aws_db_instance.this.allocated_storage == 20 && aws_db_instance.this.backup_retention_period == 7 && aws_db_instance.this.iam_database_authentication_enabled && length(module.log_group) == 0
+    condition     = aws_db_instance.this.identifier == "shop-prod-orders" && !aws_db_instance.this.multi_az && aws_db_instance.this.deletion_protection && aws_db_instance.this.allocated_storage == 20 && aws_db_instance.this.backup_retention_period == 7 && aws_db_instance.this.iam_database_authentication_enabled && length(module.log_group) == 0
     error_message = "null must be the same as not set."
   }
 }
@@ -3628,6 +3628,19 @@ run "refuses_high_port" {
   expect_failures = [var.port]
 }
 
+run "second_zone" {
+  command = plan
+
+  variables {
+    multi_az = true
+  }
+
+  assert {
+    condition     = aws_db_instance.this.multi_az
+    error_message = "multi_az = true must keep a second copy in another zone."
+  }
+}
+
 run "refuses_zone_words" {
   command = plan
 
@@ -3643,6 +3656,7 @@ run "refuses_zone_with_multi_az" {
   command = plan
 
   variables {
+    multi_az          = true
     availability_zone = "us-east-1a"
   }
 
@@ -4803,6 +4817,7 @@ run "oracle" {
   providers = { aws = aws.oracle }
 
   variables {
+    multi_az       = true
     engine         = "oracle-ee"
     engine_version = "19"
     instance_class = "db.r7i.xlarge"
@@ -5524,6 +5539,7 @@ run "sql_server" {
   providers = { aws = aws.sql }
 
   variables {
+    multi_az       = true
     engine         = "sqlserver-se"
     engine_version = "16.00"
     instance_class = "db.r7i.xlarge"
@@ -5769,6 +5785,7 @@ run "sql_server_web" {
   providers = { aws = aws.sql }
 
   variables {
+    multi_az       = true
     engine         = "sqlserver-web"
     engine_version = "16.00"
     instance_class = "db.r7i.xlarge"
@@ -6679,6 +6696,7 @@ run "refuses_multi_az_express" {
   command = plan
 
   variables {
+    multi_az       = true
     engine         = "sqlserver-ex"
     engine_version = "16.00"
     instance_class = "db.t3.small"
@@ -6691,6 +6709,7 @@ run "refuses_multi_az_web_2019" {
   command = plan
 
   variables {
+    multi_az       = true
     engine         = "sqlserver-web"
     engine_version = "15.00"
     instance_class = "db.r7i.xlarge"
@@ -6703,6 +6722,7 @@ run "refuses_multi_az_without_backups" {
   command = plan
 
   variables {
+    multi_az              = true
     engine                = "sqlserver-se"
     engine_version        = "16.00"
     instance_class        = "db.r7i.xlarge"
@@ -6717,6 +6737,7 @@ run "refuses_multi_az_sql_replica" {
   command = plan
 
   variables {
+    multi_az       = true
     engine         = "sqlserver-ee"
     engine_version = "16.00"
     instance_class = "db.r7i.xlarge"
@@ -7505,6 +7526,7 @@ run "refuses_options_ssas_multi_az" {
   command = plan
 
   variables {
+    multi_az       = true
     engine         = "sqlserver-se"
     engine_version = "15.00"
     instance_class = "db.r7i.xlarge"

@@ -175,7 +175,7 @@ variable "subnet_ids" {
   }
 
   validation {
-    condition     = var.type != "cluster" ? true : length(var.subnet_ids) >= ((var.engine == "memcached" ? coalesce(try(var.memcached.nodes, null), 2) > 1 : coalesce(var.replicas, 1) > 0) ? 2 : 1) && length(var.subnet_ids) <= 20 && length(distinct(var.subnet_ids)) == length(var.subnet_ids)
+    condition     = var.type != "cluster" ? true : length(var.subnet_ids) >= ((var.engine == "memcached" ? coalesce(try(var.memcached.nodes, null), 1) > 1 : coalesce(var.replicas, 0) > 0) ? 2 : 1) && length(var.subnet_ids) <= 20 && length(distinct(var.subnet_ids)) == length(var.subnet_ids)
     error_message = "subnet_ids of a cluster needs 1 to 20 different subnets, and at least two in different zones with a replica or with more than one Memcached node. Got ${length(var.subnet_ids)}: ${jsonencode(var.subnet_ids)}."
   }
 }
@@ -413,7 +413,7 @@ variable "usage_limits" {
 }
 
 variable "node_type" {
-  description = "Only for type cluster. Size of every node, such as cache.t4g.small for tests and cache.r7g.large for steady traffic. A type with gd, such as cache.r7gd.xlarge, also keeps data on a disk (data tiering). Another size is in place for Valkey and Redis OSS; for Memcached, and between types with and without gd, the plan stops. Required, except with global.id."
+  description = "Only for type cluster. Size of every node. Start with cache.t4g.micro, the smallest ARM size, and take a larger one, such as cache.r7g.large, when the load needs it. A type with gd, such as cache.r7gd.xlarge, also keeps data on a disk (data tiering). Another size is in place for Valkey and Redis OSS; for Memcached, and between types with and without gd, the plan stops. Required, except with global.id."
   type        = string
   default     = null
 
@@ -460,8 +460,8 @@ variable "cluster_mode" {
   }
 
   validation {
-    condition     = var.cluster_mode != "compatible" || coalesce(var.replicas, 1) > 0
-    error_message = "cluster_mode compatible needs at least one replica, because AWS wants the automatic failover for this step."
+    condition     = var.cluster_mode != "compatible" || coalesce(var.replicas, 0) > 0
+    error_message = "cluster_mode compatible needs replicas = 1 or more, because AWS wants the automatic failover for this step."
   }
 
   validation {
@@ -497,7 +497,7 @@ variable "shards" {
 }
 
 variable "replicas" {
-  description = "Only for type cluster. Copies of the primary, for each shard, 0 to 5, for reads and for a failure. The default is 1. With a replica the nodes are in several zones, and a replica takes over when the primary fails. 0 is for tests: a failure of the node empties the cache. With auto_scaling.replicas it is only the number at the start."
+  description = "Only for type cluster. Copies of the primary, for each shard, 0 to 5, for reads and for a failure. The default is 0: when the only node of a shard or its zone fails, the shard is down until AWS has a new node, and its content is gone. For high availability set 1 or more, with subnets in two or more zones: the nodes are then in several zones, and a replica takes over. With auto_scaling.replicas set it to min or more; it is only the number at the start."
   type        = number
   default     = null
 
@@ -518,9 +518,9 @@ variable "replicas" {
 }
 
 variable "memcached" {
-  description = "Only for type cluster with Memcached. nodes: 1 to 60, over several zones; each one has another part of the items, so a lost node loses its part. tls: true (default) encrypts the connection; false when your client has no TLS, then everybody on the network path can read the items. A change of tls stops the plan."
+  description = "Only for type cluster with Memcached. nodes: 1 (default) to 60; each one has another part of the items, so a lost node loses its part, and with one node everything. More nodes are spread over several zones and need subnets in two or more zones. tls: true (default) encrypts the connection; false when your client has no TLS, then everybody on the network path can read the items. A change of tls stops the plan."
   type = object({
-    nodes = optional(number, 2)
+    nodes = optional(number, 1)
     tls   = optional(bool, true)
   })
   default = null
@@ -610,8 +610,8 @@ variable "durability" {
   }
 
   validation {
-    condition     = !contains(["sync", "async"], coalesce(var.durability, "disabled")) || var.cluster_mode == "enabled" && coalesce(var.replicas, 1) > 0 && !try(var.global.create, false) && can(regex("^cache\\.([mr][678]g|c[78]gn)\\.", var.node_type))
-    error_message = "durability needs cluster_mode enabled, at least one replica, no global datastore, and a node_type of the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. Got cluster_mode \"${var.cluster_mode}\" and node_type \"${coalesce(var.node_type, "null")}\"."
+    condition     = !contains(["sync", "async"], coalesce(var.durability, "disabled")) || var.cluster_mode == "enabled" && coalesce(var.replicas, 0) > 0 && !try(var.global.create, false) && can(regex("^cache\\.([mr][678]g|c[78]gn)\\.", var.node_type))
+    error_message = "durability needs cluster_mode enabled, replicas = 1 or more, no global datastore, and a node_type of the families m6g, m7g, m8g, r6g, r7g, r8g, c7gn or c8gn. Got cluster_mode \"${var.cluster_mode}\" and node_type \"${coalesce(var.node_type, "null")}\"."
   }
 }
 
@@ -671,8 +671,8 @@ variable "auto_scaling" {
   }
 
   validation {
-    condition     = var.auto_scaling.replicas == null ? true : try(var.auto_scaling.replicas.min >= 1 && var.auto_scaling.replicas.max <= 5 && var.auto_scaling.replicas.min <= var.auto_scaling.replicas.max && alltrue([for value in [var.auto_scaling.replicas.min, var.auto_scaling.replicas.max] : floor(value) == value]) && coalesce(var.replicas, 1) >= var.auto_scaling.replicas.min && coalesce(var.replicas, 1) <= var.auto_scaling.replicas.max, false)
-    error_message = "auto_scaling.replicas: min and max are whole numbers from 1 to 5, and replicas must be between them. Got ${jsonencode(var.auto_scaling.replicas)} and replicas ${coalesce(var.replicas, 1)}."
+    condition     = var.auto_scaling.replicas == null ? true : try(var.auto_scaling.replicas.min >= 1 && var.auto_scaling.replicas.max <= 5 && var.auto_scaling.replicas.min <= var.auto_scaling.replicas.max && alltrue([for value in [var.auto_scaling.replicas.min, var.auto_scaling.replicas.max] : floor(value) == value]) && coalesce(var.replicas, 0) >= var.auto_scaling.replicas.min && coalesce(var.replicas, 0) <= var.auto_scaling.replicas.max, false)
+    error_message = "auto_scaling.replicas: min and max are whole numbers from 1 to 5, and replicas must be between them, so set replicas to min or more. Got ${jsonencode(var.auto_scaling.replicas)} and replicas ${coalesce(var.replicas, 0)}."
   }
 
   validation {
@@ -702,7 +702,7 @@ variable "auto_scaling" {
 }
 
 variable "global" {
-  description = "Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without. Setting or removing id later stops the plan."
+  description = "Only for type cluster. Global datastore, off by default: a second cluster in another Region gets a copy of all writes. First call: create = true. Second call, with the provider of the other Region: id, the output global_id of the first call; this cluster can only be read. Needs a node_type of the size large or more, not t3 or t4g, and the same cluster_mode in both calls, both with replicas or both without, and with cluster_mode enabled replicas of 1 or more. Setting or removing id later stops the plan."
   type = object({
     create = optional(bool, false)
     id     = optional(string, null)
@@ -712,6 +712,11 @@ variable "global" {
   validation {
     condition     = var.type == "cluster" || var.global == null
     error_message = "global is only for type cluster. AWS does not offer it for a serverless cache."
+  }
+
+  validation {
+    condition     = var.global == null || var.cluster_mode != "enabled" || coalesce(var.replicas, 0) > 0
+    error_message = "global with cluster_mode enabled needs replicas = 1 or more: AWS keeps the automatic failover on, and a second cluster then needs a replica."
   }
 
   validation {

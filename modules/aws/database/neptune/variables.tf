@@ -108,12 +108,12 @@ variable "instance_class" {
 }
 
 variable "instances" {
-  description = "Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance."
+  description = "Instances of the cluster by your own label, 1 to 16. By default one, which writes and reads: when it fails, the database is down until AWS has made a new one. For high availability add a second entry: it goes to another zone, reads, and takes over. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance."
   type = map(object({
     instance_class = optional(string, null)
     promotion_tier = optional(number, 1)
   }))
-  default  = { a = {}, b = {} }
+  default  = { a = {} }
   nullable = false
 
   validation {

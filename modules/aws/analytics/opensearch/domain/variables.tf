@@ -77,7 +77,7 @@ variable "engine_version" {
 }
 
 variable "data_nodes" {
-  description = "Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk. The price includes more for disks above 170 GiB, see the README. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. More than 10 servers need master_nodes. A change moves the data to new servers without downtime, but count on no way back from or1, or2, om2 and oi2 to other types."
+  description = "Servers that hold the data: type (m7g.medium.search), count (1, with public_access one for each of its zones) and disk_gib for each one (10, the smallest that AWS takes, and 20 for or1, or2 and om2). A full disk blocks writes, so raise disk_gib with your data. With one, the search is down when it or its zone fails. For high availability set count to 2 or more, best 3: with a private domain it takes one zone for each server, up to the number of subnets. iops (3000) and mib_per_second (125) are the speed of the disk. The price includes more for disks above 170 GiB, see the README. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. More than 10 servers need master_nodes. A change moves the data to new servers without downtime, but count on no way back from or1, or2, om2 and oi2 to other types."
   type = object({
     type           = optional(string, "m7g.medium.search")
     count          = optional(number, null)
@@ -94,13 +94,13 @@ variable "data_nodes" {
   }
 
   validation {
-    condition     = coalesce(var.data_nodes.count, local.zone_count) >= local.zone_count && coalesce(var.data_nodes.count, local.zone_count) <= 1002 && floor(coalesce(var.data_nodes.count, local.zone_count)) == coalesce(var.data_nodes.count, local.zone_count)
-    error_message = "data_nodes.count must be a whole number, at least one for each of the ${local.zone_count} zones, and at most 1002. Got ${coalesce(var.data_nodes.count, local.zone_count)}."
+    condition     = coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones)) >= (var.public_access == null ? 1 : var.public_access.zones) && coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones)) <= 1002 && floor(coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones))) == coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones))
+    error_message = "data_nodes.count must be a whole number, at least 1 and one for each zone of public_access, and at most 1002. Got ${coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones))}. Set data_nodes.count, or lower public_access.zones."
   }
 
   validation {
-    condition     = !startswith(var.data_nodes.type, "t3.") || coalesce(var.data_nodes.count, local.zone_count) <= 10
-    error_message = "T3 allows at most 10 data nodes. Got ${coalesce(var.data_nodes.count, local.zone_count)}."
+    condition     = !startswith(var.data_nodes.type, "t3.") || coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones)) <= 10
+    error_message = "T3 allows at most 10 data nodes. Got ${coalesce(var.data_nodes.count, (var.public_access == null ? 1 : var.public_access.zones))}."
   }
 
   validation {
@@ -109,8 +109,8 @@ variable "data_nodes" {
   }
 
   validation {
-    condition     = coalesce(var.data_nodes.disk_gib, 50) >= (startswith(var.data_nodes.type, "o") ? 20 : 10) && coalesce(var.data_nodes.disk_gib, 50) <= 36864 && floor(coalesce(var.data_nodes.disk_gib, 50)) == coalesce(var.data_nodes.disk_gib, 50)
-    error_message = "data_nodes.disk_gib must be a whole number from 10 (20 for or1, or2 and om2) to 36864. Got ${coalesce(var.data_nodes.disk_gib, 50)}."
+    condition     = coalesce(var.data_nodes.disk_gib, (startswith(var.data_nodes.type, "o") ? 20 : 10)) >= (startswith(var.data_nodes.type, "o") ? 20 : 10) && coalesce(var.data_nodes.disk_gib, (startswith(var.data_nodes.type, "o") ? 20 : 10)) <= 36864 && floor(coalesce(var.data_nodes.disk_gib, (startswith(var.data_nodes.type, "o") ? 20 : 10))) == coalesce(var.data_nodes.disk_gib, (startswith(var.data_nodes.type, "o") ? 20 : 10))
+    error_message = "data_nodes.disk_gib must be a whole number from 10 (20 for or1, or2 and om2) to 36864. Got ${coalesce(var.data_nodes.disk_gib, (startswith(var.data_nodes.type, "o") ? 20 : 10))}."
   }
 
   validation {
@@ -144,10 +144,10 @@ variable "master_nodes" {
 }
 
 variable "coordinator_nodes" {
-  description = "Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Each needs at least the memory of a data node (up to 64 GiB), and all together 10 percent of their CPUs, or AWS stops the change. Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes."
+  description = "Own servers that take the requests and join the answers, for heavy searches: type (m7g.medium.search, like the data nodes; take the size of your data nodes when they are larger) and count (2). Each needs at least the memory of a data node (up to 64 GiB), and all together 10 percent of their CPUs, or AWS stops the change. Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes."
   type = object({
     enabled = optional(bool, true)
-    type    = optional(string, "m7g.large.search")
+    type    = optional(string, "m7g.medium.search")
     count   = optional(number, 2)
   })
   default = null
@@ -196,7 +196,7 @@ variable "standby" {
 
   validation {
     condition     = !var.standby || (local.zone_count == 3 && var.master_nodes != null && local.data_count % 3 == 0 && try(var.warm_nodes.count % 3 == 0, true))
-    error_message = "standby needs three zones, master_nodes, and data_nodes and warm_nodes in multiples of three. Got ${local.zone_count} zones and ${local.data_count} data nodes."
+    error_message = "standby needs three zones, master_nodes, and data_nodes and warm_nodes in multiples of three: set data_nodes.count to 3 or more, with three subnets or public_access.zones = 3. Got ${local.zone_count} zones and ${local.data_count} data nodes."
   }
 
   validation {
@@ -206,7 +206,7 @@ variable "standby" {
 }
 
 variable "subnets" {
-  description = "Private subnets by zone name, one for each zone, 1 to 3, such as { eu-west-1a = subnet-... }. subnet_ids_by_zone of network/vpc fits. Each needs three free addresses for each data node in it. Leave it out only with public_access. A domain cannot move between a VPC and the internet, or to another VPC."
+  description = "Private subnets by zone name, one for each zone, 1 to 3, such as { eu-west-1a = subnet-... }. subnet_ids_by_zone of network/vpc fits. The domain takes one zone for each data node, the first by zone name, so with the default of one server only the first subnet is used. Each used one needs three free addresses for each data node in it. Leave it out only with public_access. A domain cannot move between a VPC and the internet, or to another VPC."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -240,9 +240,9 @@ variable "security_group_ids" {
 }
 
 variable "public_access" {
-  description = "Put the domain on the internet in place of a VPC, in this number of zones (3). Everybody can then reach the address, and only the login protects the data. Null (default) keeps it private. It cannot be changed later."
+  description = "Put the domain on the internet in place of a VPC, in this number of zones (1), with at least one data node in each; 2 or 3 are high availability. Everybody can then reach the address, and only the login protects the data. Null (default) keeps it private. It cannot be changed later."
   type = object({
-    zones = optional(number, 3)
+    zones = optional(number, 1)
   })
   default = null
 

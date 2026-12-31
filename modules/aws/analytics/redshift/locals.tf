@@ -4,7 +4,10 @@ locals {
 
   is_cluster = var.type == "cluster"
 
-  serverless = var.serverless != null ? var.serverless : { base_capacity = 8, max_capacity = 32, price_performance = null, custom_domain = null }
+  serverless = var.serverless != null ? var.serverless : { base_capacity = null, max_capacity = 32, price_performance = null, custom_domain = null }
+
+  smallest_base_capacity_regions = ["ap-northeast-1", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "eu-north-1", "eu-west-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"]
+  base_capacity                  = coalesce(local.serverless.base_capacity, contains(local.smallest_base_capacity_regions, local.region) ? 4 : 8)
 
   cluster = var.cluster != null ? var.cluster : {
     node_type             = "rg.large"

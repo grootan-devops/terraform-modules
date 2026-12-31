@@ -335,7 +335,7 @@ module "orders_test_database" {
   name                  = "orders-copy"
   engine                = "postgres"
   engine_version        = "17"
-  instance_class        = "db.t4g.medium"
+  instance_class        = "db.t4g.micro"
   restore               = { source_instance = "shop-prod-orders", time = "2026-12-24T10:00:00Z" }
   storage               = { size_gb = 500 }
   multi_az              = false

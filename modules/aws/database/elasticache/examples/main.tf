@@ -383,6 +383,7 @@ module "carts_cache" {
   engine_version     = "9.1"
   node_type          = "cache.m7g.large"
   cluster_mode       = "enabled"
+  replicas           = 1
   durability         = "sync"
   subnet_ids         = module.vpc.subnet_ids["cache"]
   security_group_ids = [module.cache_security_group.id]

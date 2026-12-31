@@ -2,7 +2,7 @@
 
 Finds threats, such as a stolen key in use or a server that mines coins. It reads events of the account, the traffic of the VPCs and DNS, without anything to install.
 
-With only the required inputs GuardDuty is on, and **all paid extras are off**, also those that AWS turns on by itself in a new account.
+With only the required inputs GuardDuty is on, and the module turns the paid extras off, also those that AWS turns on by itself in a new account. **`ai_protection` and `ai_analyst` are the exception:** the module does not manage them until you set them, so in a new detector AWS turns them on where the Region has them. See [Plans](#plans).
 
 ## At a glance
 
@@ -76,7 +76,9 @@ flowchart LR
 | `rds_logins`, `rds_data_risk` | Strange logins to databases. To stop `rds_data_risk` set it to `false`: when it only goes, AWS keeps it on, and you pay |
 | `lambda_network` | Functions that talk to bad addresses |
 | `runtime_monitoring` | What happens inside servers and containers. `runtime_agents` lets AWS install the agent |
-| `ai_protection`, `ai_analyst` | Threats to AI apps, and help with a finding. Not in every Region: with `null` the module does not touch them |
+| `ai_protection`, `ai_analyst` | Threats to AI apps, and help with a finding. Not in every Region: with `null` (default) the module does not manage them, see below |
+
+**`ai_protection` and `ai_analyst` can be on although you did not ask.** The [API of AWS](https://docs.aws.amazon.com/guardduty/latest/APIReference/API_CreateDetector.html) turns on every feature that is not named when a detector is made, only Runtime Monitoring not. The module leaves this protection as AWS sets it. `ai_protection` is [paid by use](https://aws.amazon.com/guardduty/pricing/) after the free days. What `ai_analyst` costs, and that AWS really turns it on, is not confirmed. To turn one off set it to `false`, in a Region that has it. A detector that exists keeps what it has.
 
 Each one has 30 free days, then you pay by use: [prices](https://aws.amazon.com/guardduty/pricing/). To go back set it to `false`: it stops at once. **Taking the module out does not turn an extra off in accounts of the organization.**
 
@@ -162,7 +164,7 @@ The key of `findings_export` needs `guardduty.amazonaws.com` with `kms:GenerateD
 | Public access | None. |
 | High availability | Regional, run by AWS. |
 | Secrets | None. |
-| Cost | By the number of events. Paid extras are off. |
+| Cost | By the number of events. Paid extras are off, `ai_protection` and `ai_analyst` as AWS sets them, see [Plans](#plans). |
 
 ### Alerts
 

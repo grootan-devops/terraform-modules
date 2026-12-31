@@ -2,7 +2,7 @@
 
 Servers: either **one server** that keeps its address and its data disks, or a **group** that grows, shrinks and replaces its servers by itself.
 
-With only the required inputs and `single` you get one private server with the newest Amazon Linux 2023, an encrypted disk, login through Session Manager and protection against termination.
+With only the required inputs and `single` you get one private server with the newest Amazon Linux 2023, an encrypted disk, login through Session Manager and protection against termination. With `group` you get one server, four at most. When it fails, the app is down until the group has started a new one. `group.min_size = 2` or more turns high availability on.
 
 ## At a glance
 
@@ -10,7 +10,7 @@ With only the required inputs and `single` you get one private server with the n
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each kind of server. Take `compute/ecs` first: it needs no patches and no login |
-| Price while idle | Each running server and its disks |
+| Price while idle | Each running server and its disks. Also without a running server: `capacity_reservation` and public addresses. `placement.tenancy = "dedicated"` adds a fee by the hour for the Region |
 
 ## Connects to
 
@@ -42,10 +42,12 @@ With only the required inputs and `single` you get one private server with the n
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `detailed_monitoring` | `false` | `false` | `true` | `true` |
+| `detailed_monitoring` | `false` | `false` | `false` | `false` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-With `group`: `min_size` and `max_size` of 1 and 2 in dev, 2 and 3 in uat, 2 and 4 in preprod, 3 or more in prod, and `spot` only in dev and uat. With `single`: a `schedule` stops the server at night in dev, and `termination_protection = false` there. No SSH keys and no public address in any environment.
+With `group`: every environment starts with one server (`min_size = 1`, the default), and `max_size` is 2 in dev, 3 in uat, 4 or more in preprod and prod. `spot` only in dev and uat. High availability only when somebody asks: `min_size = 2` or more. With `single`: a `schedule` stops the server at night in dev, and `termination_protection = false` there. No SSH keys and no public address in any environment.
+
+`instance_type`: start with `t4g.nano`, the smallest ARM type, in every environment, also in prod. It has the [512 MiB that Amazon Linux 2023 needs at least](https://docs.aws.amazon.com/linux/al2023/ug/system-requirements.html): take `t4g.micro` or larger when memory is short. **Programs and images must be built for ARM64.** An Intel type, such as `t3.nano`, switches to Intel, and `image = {}` follows it. Leave `root_disk.size` out: the disk then has the size of the image, the smallest that it allows.
 
 ## Architecture & Managed Resources
 
@@ -312,7 +314,7 @@ With `encryption = "aws_key"` EBS uses the default key of the account, which `ac
 | Alarms | Off. See [Alarms](#alarms) and [Alerts](#alerts). |
 | IAM | A role with only Session Manager. Add rights with `managed_policy_arns` and `inline_policies`. |
 | Public access | None. `single.elastic_ip` or `group.public_ips` gives public addresses. |
-| High availability | A group runs in two zones or more. A single server is in one zone. |
+| High availability | **Off:** one server. A group has subnets in two zones or more, and starts a new server there when its one server fails. `group.min_size = 2` or more turns it on. A single server is in one zone. |
 | Secrets | None, and none is created. |
 | Cost | For each running second and each disk: [prices](https://aws.amazon.com/ec2/pricing/). See [Cost](#cost). |
 
@@ -433,7 +435,7 @@ Checked on 2026-12-27: no resource is deprecated in provider 6.75.0. The sandbox
 
 ## Usage Example
 
-The code: [`examples/main.tf`](examples/main.tf).
+The code: [`examples/main.tf`](examples/main.tf). Start with `instance_type = "t4g.nano"`, or `t4g.small` for a web app as `web` does. Both are ARM: build for ARM64, or take an Intel type such as `t3.small`.
 
 | Call | Shows |
 | --- | --- |
@@ -453,7 +455,7 @@ These cannot be combined: `single` and `group`, `role` and more policies, `spot`
 | `name` | Last part of every name. | `string` | `**Required**` | Yes |
 | `tags` | Extra tags, at most 46. | `map(string)` | `{}` | No |
 | `single` | `{ subnet_id, private_ip, elastic_ip = { existing = { allocation_id }, ipam_pool_id }, network_cards, source_dest_check = true, termination_protection = true, stop_protection = false, recovery = true, final_snapshots = true, replace_on_user_data = false, schedule = { start, stop, timezone = "UTC" } }`. Each network card: `{ index, subnet_id, security_group_ids, private_ip }`. | `object({...})` | `null` | This or `group` |
-| `group` | `{ subnet_ids, one_zone = false, min_size = 2, max_size = 4, desired_size, other_instance_types = [], public_ips = false, health_check_grace = 300, warmup_seconds = 120, max_age_days = 0, scale_in_protection = false, termination_policies = [], wait_for_capacity = "10m", bandwidth_weighting, license_arns = [], suspended_processes = [], on_abandoned_hook }`. | `object({...})` | `null` | This or `single` |
+| `group` | `{ subnet_ids, one_zone = false, min_size = 1, max_size = 4, desired_size, other_instance_types = [], public_ips = false, health_check_grace = 300, warmup_seconds = 120, max_age_days = 0, scale_in_protection = false, termination_policies = [], wait_for_capacity = "10m", bandwidth_weighting, license_arns = [], suspended_processes = [], on_abandoned_hook }`. | `object({...})` | `null` | This or `single` |
 | `instance_type` | Size of the server, such as `t4g.small`. | `string` | `**Required**` | Yes |
 | `image` | `{ id, ssm_parameter_name, owner_id }`. | `object({...})` | `{}` | No |
 | `user_data` | Script for the first start, at most 16 KB. No secrets. | `string` | `null` | No |

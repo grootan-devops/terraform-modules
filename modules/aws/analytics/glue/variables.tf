@@ -312,13 +312,13 @@ variable "connections" {
 }
 
 variable "jobs" {
-  description = "Spark jobs, by label. script is the file in S3, which your pipeline uploads. type is etl (default) or streaming. glue_version is 6.1 (default), 6.0 or 5.1. workers is the most that a run may use (5): with auto_scaling (true) AWS takes only as many as it needs. worker_type is null (default) for G.1X.GRAVITON with Arm, or G.1X with x86 for streaming, flex and 5.1; or G.1X, G.2X, R.1X and bigger, for streaming only G.025X, G.1X and G.2X. timeout_minutes ends a run (60; for streaming null lets AWS restart it after 7 days). late_after_minutes says when a run is late, for the event job_late of alerts. retries (0), concurrent_runs (1; AWS allows 4,000 until you ask for more), flex for cheaper runs that may start late, queue to wait for free capacity. bookmarks remembers which files were read. arguments are for your script and start with --. fixed_arguments are the same, but nobody can change them when a run starts. spark_conf are Spark settings. python_modules, python_files and jars add libraries. temp_folder and spark_ui_folder are S3 folders. scala_class is for a Scala script. table_format is iceberg (default), hudi, delta or none. connections are labels of connections. maintenance_window, such as Sun:10, is for streaming. access is what the role of the job may use, see the README. role = { arn } takes your own role, without access."
+  description = "Spark jobs, by label. script is the file in S3, which your pipeline uploads. type is etl (default) or streaming. glue_version is 6.1 (default), 6.0 or 5.1. workers is the most that a run may use (2, the smallest that AWS takes, at least 4 with --enable-lakeformation-fine-grained-access): with auto_scaling (true) AWS takes only as many as it needs. worker_type is null (default) for the smallest: G.1X.GRAVITON with Arm, G.1X with x86 for flex and 5.1, and G.025X with x86 for streaming; or G.1X, G.2X, R.1X and bigger, for streaming only G.025X, G.1X and G.2X. timeout_minutes ends a run (60; for streaming null lets AWS restart it after 7 days). late_after_minutes says when a run is late, for the event job_late of alerts. retries (0), concurrent_runs (1; AWS allows 4,000 until you ask for more), flex for cheaper runs that may start late, queue to wait for free capacity. bookmarks remembers which files were read. arguments are for your script and start with --. fixed_arguments are the same, but nobody can change them when a run starts. spark_conf are Spark settings. python_modules, python_files and jars add libraries. temp_folder and spark_ui_folder are S3 folders. scala_class is for a Scala script. table_format is iceberg (default), hudi, delta or none. connections are labels of connections. maintenance_window, such as Sun:10, is for streaming. access is what the role of the job may use, see the README. role = { arn } takes your own role, without access."
   type = map(object({
     script             = string
     description        = optional(string, null)
     type               = optional(string, "etl")
     glue_version       = optional(string, "6.1")
-    workers            = optional(number, 5)
+    workers            = optional(number, 2)
     worker_type        = optional(string, null)
     auto_scaling       = optional(bool, true)
     timeout_minutes    = optional(number, null)
@@ -397,6 +397,11 @@ variable "jobs" {
   validation {
     condition     = length([for label, item in var.jobs : label if !try(item.workers >= 2 && item.workers <= 299 && floor(item.workers) == item.workers && item.retries >= 0 && item.retries <= 10 && item.concurrent_runs >= 1 && floor(item.concurrent_runs) == item.concurrent_runs, false)]) == 0
     error_message = "jobs: workers must be 2 to 299, retries 0 to 10 and concurrent_runs a whole number from 1. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(item.workers >= 2 && item.workers <= 299 && floor(item.workers) == item.workers && item.retries >= 0 && item.retries <= 10 && item.concurrent_runs >= 1 && floor(item.concurrent_runs) == item.concurrent_runs, false)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.jobs : label if !try(lookup(merge(item.arguments, item.fixed_arguments), "--enable-lakeformation-fine-grained-access", "false") != "true" || item.workers >= 4, false)]) == 0
+    error_message = "jobs with --enable-lakeformation-fine-grained-access need workers = 4 or more, because AWS needs 4 for it, and left out workers is 2. Wrong: ${join(", ", [for label, item in var.jobs : label if !try(lookup(merge(item.arguments, item.fixed_arguments), "--enable-lakeformation-fine-grained-access", "false") != "true" || item.workers >= 4, false)])}."
   }
 
   validation {

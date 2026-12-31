@@ -240,7 +240,6 @@ module "client_vpn_dev" {
   client_cidr            = "172.18.0.0/22"
   ip_types               = { endpoint = "dual-stack", traffic = "dual-stack" }
   authentication         = { saml = { provider_arn = module.login.saml_provider_arns["vpn"] } }
-  allow_single_zone      = true
 
   vpc = {
     id                 = module.vpc.id

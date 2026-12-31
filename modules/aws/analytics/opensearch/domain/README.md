@@ -2,7 +2,10 @@
 
 A search engine for texts, logs and vectors, on servers that you choose, with dashboards.
 
-With only the required inputs you get a private, encrypted domain with one small server in each of your zones. Nobody gets in but your admin role, and there is no password.
+With only the required inputs you get a private, encrypted domain with one small server in one zone. Nobody gets in but your admin role, and there is no password.
+
+When this server or its zone fails, the search is down until AWS has a new one, and you may have to restore a snapshot, which AWS takes every hour.
+`data_nodes.count = 3` with three subnets turns high availability on.
 
 ## At a glance
 
@@ -16,7 +19,7 @@ With only the required inputs you get a private, encrypted domain with one small
 
 | Input | From | What for |
 | --- | --- | --- |
-| `subnets` | `network/vpc` `subnet_ids_by_zone` | A private tier, one subnet for each zone |
+| `subnets` | `network/vpc` `subnet_ids_by_zone` | A private tier, one subnet for each zone. The domain takes one zone for each data node, so one server uses only the first |
 | `security_group_ids` | `network/security-group` `id` | Only the groups of the apps may connect |
 | `admin_role_arn` | `security/iam/role` `arn` | Who may do everything |
 | `clients[*].principal_arns` | `security/iam/role` `arn` | Apps that read or write |
@@ -41,12 +44,14 @@ With only the required inputs you get a private, encrypted domain with one small
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `data_nodes.type` | `"t3.small.search"` | `"m7g.medium.search"` | `"r7g.large.search"` | `"r7g.large.search"` |
+| `data_nodes.type` | `"m7g.medium.search"` | `"m7g.medium.search"` | `"m7g.medium.search"` | `"m7g.medium.search"` |
 | `logs.create` | `true` | `true` | `true` | `true` |
 | `logs.retention_in_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-In dev and uat one zone with one or two servers, in preprod and prod three zones with `master_nodes`. `standby` only in prod. A domain cannot be paused: `analytics/opensearch/serverless` costs almost nothing in dev.
+Every environment starts with one server in one zone, so the search is down when the server or the zone fails. Only when somebody asks for high availability or speed: `data_nodes.count = 3` in three zones, `master_nodes`, `standby`, and a larger `data_nodes.type` such as `r7g.large.search`.
+
+Keep the default type and disk at first: `m7g.medium.search`, an ARM (Graviton) server, with 10 GiB. Take a larger type when the load needs it, and raise `data_nodes.disk_gib` with your data, because a full disk blocks writes. `t3.small.search` sounds smaller, but in some Regions, such as Mumbai, it costs more than `m7g.medium.search`: compare both on the [price page](https://aws.amazon.com/opensearch-service/pricing/) for your Region. AWS [does not recommend T3 for production](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/supported-instance-types.html). T3 also takes at most 10 servers, and no `standby`, `warm_nodes`, Auto-Tune or `connections`. A domain cannot be paused: `analytics/opensearch/serverless` costs almost nothing in dev.
 
 ## Architecture & Managed Resources
 
@@ -107,16 +112,18 @@ aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaw
 
 | You need | Set |
 | --- | --- |
-| To try it out | `data_nodes = { type = "t3.small.search", count = 1, disk_gib = 10 }` with one subnet |
-| Production | Three subnets, `master_nodes = {}`, and data nodes from `large` |
+| To try it out | Nothing: one server of the default type with the smallest disk, 10 GiB |
+| Production | A `data_nodes.type` that holds your load, such as from `large`. One server by default |
+| High availability | `data_nodes = { count = 3 }` with three subnets, and `master_nodes = {}` |
 | No break when a zone is lost | `standby = true` as well. It pays for a zone that waits |
 | Very many writes, such as logs | Data nodes of the types `or2` or `om2`. They keep a copy in S3. Count on [no way back](#lifecycle-and-recreation) |
 | Fast local disks | The types `i8g`, `i7i`, `r8gd` and similar. They take no disk settings |
 | Heavy searches that sum up much | `coordinator_nodes` with at least the memory of a data node: `r7g.large.search` for `r7g.large.search` |
 | Months of old logs | `warm_nodes`, with `cold = true` for the oldest |
 
-- **Two zones without `master_nodes`** stop when the wrong zone is lost. Take one zone, or three.
-- Copies protect the data only when the index has them: at least one for each index, and two with `standby`.
+- **Two zones without `master_nodes`** stop when the wrong zone is lost. `data_nodes.count = 2` gives two zones: take 1, or 3 and more.
+- **With one server** an index cannot have a copy. Set `number_of_replicas` to 0 in your indexes, or the cluster [stays yellow](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/handling-errors.html#handling-errors-yellow-cluster-status).
+- With two servers or more, copies protect the data only when the index has them: at least one for each index, and two with `standby`.
 - Data moves to `warm_nodes` through a policy inside OpenSearch (Index State Management), not by itself.
 - The price of a disk includes 250 MiB/s above 170 GiB, and 3 IOPS for each GiB above 1024 GiB. The module stays at 125 and 3000: set `mib_per_second` and `iops` yourself.
 
@@ -232,7 +239,7 @@ A key of `security/kms` needs nothing more for the data: whoever runs Terraform 
 | Alarms | Off. See [Alarms](#alarms). |
 | IAM | A role only for `cognito`, with your boundary and policies. |
 | Public access | None. `public_access` puts the domain on the internet. |
-| High availability | One server in each subnet, so three zones with three subnets. `standby` for 99.99 percent. |
+| High availability | Off: one server in one zone. `data_nodes.count = 3` with three subnets, or with `public_access.zones = 3`, turns it on. `standby` for 99.99 percent. |
 | Secrets | None. |
 | Cost | By server, hour and disk, always, and by each GB in S3 for warm and cold data and for `or1`, `or2`, `om2` and `oi2`: [prices](https://aws.amazon.com/opensearch-service/pricing/). |
 
@@ -241,7 +248,7 @@ A key of `security/kms` needs nothing more for the data: whoever runs Terraform 
 | Alarm | Fires at | What to do |
 | --- | --- | --- |
 | `cluster_red` | Red for 1 minute | A main shard has no server. Look for a full disk or a failed server |
-| `cluster_yellow` | Yellow for 5 minutes | Copies have no server. Add data nodes, or keep fewer copies |
+| `cluster_yellow` | Yellow for 5 minutes. Only with two or more data nodes | Copies have no server. Add data nodes, or keep fewer copies |
 | `writes_blocked` | 1 | Mostly a full disk. Delete old indexes or raise `disk_gib` |
 | `disk_space` | 25 percent of a disk left, 20 GiB with own disks (MiB) | The same, before writes stop |
 | `snapshot_failed` | 1 | Repair the cluster first |
@@ -284,14 +291,14 @@ These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
 | `domain_name` | Own name of the domain, 3 to 28 lowercase letters, digits and -. Null (default) is `<application>-<environment>-<name>`, which must then fit. A change is refused at plan, because it would delete the domain with its data. | `string` | `null` | No |
 | `engine_version` | Version of OpenSearch, such as 3.9 (default). AWS offers 3.1, 3.3, 3.5, 3.7 and 3.9. Only 3.x: for 2.x and Elasticsearch AWS ends the standard support in 2027 and then charges more. A higher version upgrades in place. A lower one is not possible: the apply fails and the domain stays. | `string` | `"3.9"` | No |
-| `data_nodes` | Servers that hold the data: type (m7g.medium.search), count (one for each zone) and disk_gib for each one (50). iops (3000) and mib_per_second (125) are the speed of the disk. The price includes more for disks above 170 GiB, see the README. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. More than 10 servers need master_nodes. A change moves the data to new servers without downtime, but count on no way back from or1, or2, om2 and oi2 to other types. | `object({...})` | `{}` | No |
+| `data_nodes` | Servers that hold the data: type (m7g.medium.search), count (1, with public_access one for each of its zones) and disk_gib for each one (10, the smallest that AWS takes, and 20 for or1, or2 and om2). A full disk blocks writes, so raise disk_gib with your data. With one, the search is down when it or its zone fails. For high availability set count to 2 or more, best 3: with a private domain it takes one zone for each server, up to the number of subnets. iops (3000) and mib_per_second (125) are the speed of the disk. The price includes more for disks above 170 GiB, see the README. Types with own disks (i4i, i7i, i8g, i8ge, im4gn, oi2, r7gd, r8gd) take no disk settings. More than 10 servers need master_nodes. A change moves the data to new servers without downtime, but count on no way back from or1, or2, om2 and oi2 to other types. | `object({...})` | `{}` | No |
 | `master_nodes` | Own servers that lead the domain and hold no data: type (m7g.medium.search) and count, 3 (default) or 5. Null (default) lets the data nodes do it. Take them for production, and for standby, coordinator_nodes and warm_nodes, which need them. | `object({...})` | `null` | No |
-| `coordinator_nodes` | Own servers that take the requests and join the answers, for heavy searches: type (m7g.large.search) and count (2). Each needs at least the memory of a data node (up to 64 GiB), and all together 10 percent of their CPUs, or AWS stops the change. Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes. | `object({...})` | `null` | No |
+| `coordinator_nodes` | Own servers that take the requests and join the answers, for heavy searches: type (m7g.medium.search, like the data nodes; take the size of your data nodes when they are larger) and count (2). Each needs at least the memory of a data node (up to 64 GiB), and all together 10 percent of their CPUs, or AWS stops the change. Null (default) lets the data nodes do it. To take them away again set enabled = false first: when the input only goes, AWS keeps them, and you pay. Needs master_nodes. | `object({...})` | `null` | No |
 | `warm_nodes` | Cheaper servers for old data, which lies in S3: type (ultrawarm1.medium.search) and count (2). ultrawarm1 types hold data that is only read, and allow cold = true, the cheapest place for data that nobody searches. oi2 types up to 8xlarge can also write, and need data nodes of the types or1, or2, om2 or oi2. Null (default) is off. Needs master_nodes. Your index policies move the data. | `object({...})` | `null` | No |
 | `standby` | Keep one of three zones ready but idle, so that the loss of a zone is not felt: 99.99 percent in place of 99.9. Needs three subnets, master_nodes and data nodes in multiples of three. Each index then needs two copies. | `bool` | `false` | No |
-| `subnets` | Private subnets by zone name, one for each zone, 1 to 3, such as { eu-west-1a = subnet-... }. subnet_ids_by_zone of network/vpc fits. Each needs three free addresses for each data node in it. Leave it out only with public_access. A domain cannot move between a VPC and the internet, or to another VPC. | `map(string)` | `{}` | No |
+| `subnets` | Private subnets by zone name, one for each zone, 1 to 3, such as { eu-west-1a = subnet-... }. subnet_ids_by_zone of network/vpc fits. The domain takes one zone for each data node, the first by zone name, so with the default of one server only the first subnet is used. Each used one needs three free addresses for each data node in it. Leave it out only with public_access. A domain cannot move between a VPC and the internet, or to another VPC. | `map(string)` | `{}` | No |
 | `security_group_ids` | Security groups of the domain, 1 to 5. They must allow port 443 from your apps and people. Needed with subnets. Make them with network/security-group. | `list(string)` | `[]` | No |
-| `public_access` | Put the domain on the internet in place of a VPC, in this number of zones (3). Everybody can then reach the address, and only the login protects the data. Null (default) keeps it private. It cannot be changed later. | `object({...})` | `null` | No |
+| `public_access` | Put the domain on the internet in place of a VPC, in this number of zones (1), with at least one data node in each; 2 or 3 are high availability. Everybody can then reach the address, and only the login protects the data. Null (default) keeps it private. It cannot be changed later. | `object({...})` | `null` | No |
 | `ip_type` | Addresses of the domain: ipv4 (default) or dualstack, which adds IPv6. There is no way back from dualstack: the apply then fails and the domain stays. | `string` | `"ipv4"` | No |
 | `tls_policy` | Oldest TLS that clients may use. The default takes TLS 1.2 with forward secrecy and TLS 1.3. | `string` | `"Policy-Min-TLS-1-2-PFS-2023-10"` | No |
 | `custom_domain` | Own name for the domain, such as search.example.com, with the ARN of its certificate from security/acm in this Region. Point a CNAME record at the output endpoint. | `object({...})` | `null` | No |
@@ -349,7 +356,7 @@ These cannot be combined: `subnets` and `public_access`; `saml` and `cognito`; `
 
 ### Sandbox test
 
-`tests/sandbox` makes a key and a domain with one server, two logs and alarms, then changes disk, logs and policy. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
+`tests/sandbox` makes a key and a domain with one server, two logs and alarms, then changes disk, logs and policy, and at the end adds master and coordinator nodes. How to run it: [module standard, file 07](../../../../../docs/module-standard/07-verification-and-rollout.md#run-the-sandbox-test).
 
 - Pass `-var` for `sandbox_region`, `sandbox_zone`, `sandbox_subnet_id`, `sandbox_security_group_id` and `sandbox_principal_arn`, an IAM role.
 - It takes about an hour, and needs the service-linked role.

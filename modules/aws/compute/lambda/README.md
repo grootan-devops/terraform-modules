@@ -10,7 +10,7 @@ With only the required inputs you get a function on `arm64` with 128 MB, a small
 | --- | --- |
 | Layer | `app` |
 | Create it | One for each function |
-| Price while idle | None. `provisioned_concurrency` and a capacity provider have a price by the hour |
+| Price while idle | None. `provisioned_concurrency`, a capacity provider and `pollers` have a price by the hour, and `snap_start` for Python and .NET one for each stored snapshot |
 
 ## Connects to
 
@@ -330,7 +330,7 @@ Which rights the disks of a capacity provider need on your key is not in the AWS
 
 ### Cost
 
-You pay for each call and for memory by time, [prices](https://aws.amazon.com/lambda/pricing/). These cost money also without calls: `provisioned_concurrency`, `capacity_provider` and `pollers`. These cost extra by use: `snap_start` for Python and .NET, `durable`, `tenant_isolation`, `ephemeral_storage` above 512, `tracing`, `insights_layer_arn`, `application_signals_layer_arn` and `metrics`.
+You pay for each call and for memory by time, [prices](https://aws.amazon.com/lambda/pricing/). These cost money also without calls: `provisioned_concurrency`, `capacity_provider`, `pollers` and the stored snapshots of `snap_start` for Python and .NET. These cost extra by use: `durable`, `tenant_isolation`, `ephemeral_storage` above 512, `tracing`, `insights_layer_arn`, `application_signals_layer_arn` and `metrics`.
 
 Lambda Insights writes to the log group `/aws/lambda-insights`, which AWS makes without an end date and without your key. Set both there once for the account.
 

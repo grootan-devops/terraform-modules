@@ -10,7 +10,7 @@ With only the required inputs you get a workgroup whose settings nobody can chan
 | --- | --- |
 | Layer | `data` |
 | Create it | One for each team or app that asks questions with SQL |
-| Price while idle | None. You pay for the data that a query reads |
+| Price while idle | None. You pay for the data that a query reads. `capacity` has a price by the hour |
 
 ## Connects to
 

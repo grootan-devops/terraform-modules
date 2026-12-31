@@ -63,8 +63,8 @@ run "defaults" {
   command = apply
 
   assert {
-    condition     = aws_dax_cluster.this.cluster_name == "shop-prod-orders" && aws_dax_cluster.this.node_type == "dax.r7i.large" && aws_dax_cluster.this.replication_factor == 3 && aws_dax_cluster.this.security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
-    error_message = "Three nodes with the base name, your node type and your security group."
+    condition     = aws_dax_cluster.this.cluster_name == "shop-prod-orders" && aws_dax_cluster.this.node_type == "dax.r7i.large" && aws_dax_cluster.this.replication_factor == 1 && aws_dax_cluster.this.security_group_ids == toset(["sg-0a1b2c3d4e5f60001"])
+    error_message = "One node with the base name, your node type and your security group."
   }
 
   assert {
@@ -157,7 +157,7 @@ run "nulls" {
   }
 
   assert {
-    condition     = aws_dax_cluster.this.cluster_name == "shop-prod-orders" && aws_dax_cluster.this.replication_factor == 3 && length(module.role) == 1 && length(output.alarm_arns) == 0 && alltrue([for parameter in aws_dax_parameter_group.this.parameters : parameter.value == "300000"])
+    condition     = aws_dax_cluster.this.cluster_name == "shop-prod-orders" && aws_dax_cluster.this.replication_factor == 1 && length(module.role) == 1 && length(output.alarm_arns) == 0 && alltrue([for parameter in aws_dax_parameter_group.this.parameters : parameter.value == "300000"])
     error_message = "null must be the same as not set."
   }
 }
@@ -243,18 +243,30 @@ run "names" {
   }
 }
 
-run "one_node" {
+run "one_subnet" {
   command = apply
 
   variables {
     node_type  = "dax.t3.small"
-    node_count = 1
     subnet_ids = ["subnet-0a1b2c3d"]
   }
 
   assert {
     condition     = aws_dax_cluster.this.replication_factor == 1 && aws_dax_cluster.this.node_type == "dax.t3.small"
-    error_message = "One node works with one subnet."
+    error_message = "By default there is one node, and one subnet is enough for it."
+  }
+}
+
+run "three_nodes" {
+  command = apply
+
+  variables {
+    node_count = 3
+  }
+
+  assert {
+    condition     = aws_dax_cluster.this.replication_factor == 3 && length(aws_dax_subnet_group.this.subnet_ids) == 3
+    error_message = "Three nodes turn on high availability."
   }
 }
 

@@ -3,11 +3,12 @@
 Creates one database on Amazon RDS, with any of its engines: PostgreSQL, MySQL, MariaDB, Oracle, SQL Server or Db2. AWS runs, patches and backs up the server.
 Read replicas, a copy of the backups in another Region, a proxy, roles, logs, alarms and data feeds to Redshift are optional parts of the same call.
 
-With only the required inputs you get a private database in two zones, encrypted with your KMS key. It accepts only encrypted connections. Backups stay for 7 days, the disk has
+With only the required inputs you get a private database, one copy in one zone, encrypted with your KMS key. It accepts only encrypted connections. Backups stay for 7 days, the disk has
 20 GB and grows by itself to 40 GB, and nobody can delete the database by accident. With PostgreSQL, MySQL and MariaDB, apps can log in with their IAM role.
 
-> **You pay for every hour, also when nobody uses the database**, and twice for `multi_az`. For tests use `db.t4g.micro` with
-> `multi_az = false`. See [prices](https://aws.amazon.com/rds/pricing/). For a database that can stop when idle, look at `database/rds/aurora`.
+When the database or its zone fails, it is down until AWS has it back or you restore it. `multi_az = true` turns high availability on.
+
+> **You pay for every hour, also when nobody uses the database**, and twice for `multi_az`. For tests use `db.t4g.micro`. See [prices](https://aws.amazon.com/rds/pricing/). For a database that can stop when idle, look at `database/rds/aurora`.
 > Oracle, SQL Server and Db2 also cost a license, see [Licenses](#licenses).
 
 ## At a glance
@@ -49,17 +50,17 @@ With only the required inputs you get a private database in two zones, encrypted
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `multi_az` | `false` | `false` | `true` | `true` |
+| `multi_az` | `false` | `false` | `false` | `false` |
 | `backup_retention_days` | `1` | `7` | `14` | `35` |
 | `deletion_protection` | `false` | `true` | `true` | `true` |
 | `final_snapshot` | `false` | `true` | `true` | `true` |
-| `insights` | `"standard"` | `"standard"` | `"advanced"` | `"advanced"` |
+| `insights` | `"standard"` | `"standard"` | `"standard"` | `"standard"` |
 | `updates.immediately` | `true` | `true` | `false` | `false` |
 | `logs.create` | `true` | `true` | `true` | `true` |
 | `logs.retention_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`instance_class`: `db.t4g.micro` in dev, `db.t4g.medium` in uat, and the same size of the family `r8g` or `m8g` in preprod and prod. It never pauses: stop it at night in dev, or take `database/rds/aurora`, which pauses by itself. In prod add `backup_copy`. The engine version and `parameters` are the same everywhere.
+`instance_class`: `db.t4g.micro` at first in every environment, also in prod (Oracle, SQL Server and Db2 have no ARM: the smallest class that AWS offers for the edition), and a larger one, such as of the family `r8g` or `m8g`, when the load needs it. Every environment starts with one copy: when it or its zone fails, the database is down until AWS has it back or you restore it. `multi_az = true` only when somebody asks for high availability. It never pauses: stop it at night in dev, or take `database/rds/aurora`, which pauses by itself. In prod add `backup_copy`. The engine version and `parameters` are the same everywhere.
 
 ## Architecture & Managed Resources
 
@@ -117,8 +118,9 @@ flowchart LR
 
 | You need | Use |
 | --- | --- |
-| Production | `db.m8g`, `db.r8g` or another current class, for Oracle, SQL Server and Db2 `db.m7i` or `db.r7i`. `multi_az = true` |
-| A test or a small app | `instance_class = "db.t4g.micro"`, `multi_az = false`. The free editions are `sqlserver-ex` and `db2-ce` |
+| Production | `db.m8g`, `db.r8g` or another current class, for Oracle, SQL Server and Db2 `db.m7i` or `db.r7i` |
+| High availability | `multi_az = true` |
+| A test or a small app | `instance_class = "db.t4g.micro"`. The free editions are `sqlserver-ex` and `db2-ce` |
 | A test that leaves nothing behind | Also `deletion_protection = false` and `final_snapshot = false` |
 | More reads | `replicas`. Apps must use the other address, and what they read can be some seconds old |
 | Safety against the loss of a Region | `backup_copy` (cheaper, hours to restore), or a second call with `replica_of` (dearer, minutes) |
@@ -878,7 +880,7 @@ The key policy needs these statements, as the complete example shows. The first 
 | Alarms and alerts | `alarms` and `alerts`, off by default |
 | IAM | The proxy has a role of its own, see [Proxy](#proxy). One role for enhanced monitoring, only for this database and one log group. `managed_policy_arns`, `permissions_boundary_arn` or an own `role` |
 | Public access | Off. `public_access` turns it on |
-| High availability | A second copy in another zone by default. `multi_az = false` saves half of the price, and then a failed zone means an outage until AWS has it back or you restore |
+| High availability | Off: one copy. A failed zone means an outage until AWS has it back or you restore. `multi_az = true` adds a second copy in another zone, for twice the price of the server and the storage |
 | Secrets | Only the ARNs of your secrets. Read at plan and apply, never saved. The secret of `domain` is read only by AWS |
 | Cost | Price for each hour and GB. Performance data is free for 7 days. Off by default: replicas, copies, proxy, integrations, advanced insights, enhanced monitoring, logs |
 
@@ -959,6 +961,8 @@ deprecated in the provider, and all versions in the table above were in standard
 
 ## Usage Example
 
+Start with `instance_class = "db.t4g.micro"`, the smallest ARM size, also in prod. The larger classes in the example are there to show what a larger database can have.
+
 The code: [`examples/main.tf`](examples/main.tf).
 
 1. `orders_database` is PostgreSQL with a replica, a copy of the backups, a proxy with its own security group, an import from S3, a feed to Redshift, logs, alarms and alerts.
@@ -999,7 +1003,7 @@ Standard Edition with your IBM license, the port for TLS and the time zone of Be
 | `engine` | Database engine: postgres, mysql, mariadb, oracle-ee, oracle-ee-cdb, oracle-se2, oracle-se2-cdb, sqlserver-ee, sqlserver-se, sqlserver-web, sqlserver-ex, sqlserver-dev-ee, sqlserver-dev-se, db2-ae, db2-se or db2-ce. The README has a table. Can never change here. For a replica or a restore, write the engine of the source. | `string` | **Required** | Yes |
 | `engine_version` | Major version, such as 18 for postgres, 8.4 for mysql, 11.8 for mariadb, 19 for Oracle, 16.00 for SQL Server and 12.1 for Db2. AWS then picks the minor version and keeps it up to date. A full version such as 17.7 needs updates.auto_minor = false. SQL Server with your own media needs the full name of your engine version. Versions at the end of their support are refused. A higher major version is an upgrade, see updates. | `string` | **Required** | Yes |
 | `license_model` | Who brings the license, for Oracle, SQL Server and Db2. Required where you have a choice: oracle-se2 and oracle-se2-cdb (license-included or bring-your-own-license), sqlserver-ee and sqlserver-se (license-included or bring-your-own-media), db2-ae and db2-se (bring-your-own-license or marketplace-license). The other engines have only one, see the README. Not with replica_of, which has the one of its source. | `string` | `null` | No |
-| `instance_class` | Size of the database, such as db.r8g.large or db.m8g.large. db.t4g.* is for tests and small apps. Oracle, SQL Server and Db2 run only on Intel and AMD, such as db.r7i.large or db.t3.medium. A change stops the database for some minutes, in the maintenance window by default. | `string` | **Required** | Yes |
+| `instance_class` | Size of the database. Start with db.t4g.micro, the smallest ARM size, and take a larger one, such as db.m8g.large or db.r8g.large, when the load needs it. Oracle, SQL Server and Db2 run only on Intel and AMD, such as db.r7i.large or db.t3.medium. A change stops the database for some minutes, in the maintenance window by default. | `string` | **Required** | Yes |
 | `database_name` | Name of a first database that AWS makes. Letters, digits and _, starting with a letter. By default MySQL, MariaDB and Db2 have none, PostgreSQL has only postgres, and Oracle has ORCL. For Oracle it is the SID, at most 8 letters and digits, or the name of the first tenant database of a -cdb engine. For Db2 at most 8. Not for SQL Server: make databases with SQL. Only for a new database: it can never change. Not with restore and replica_of. | `string` | `null` | No |
 | `master_user` | Main user of the database: name (1 to 16 letters, digits and _, can never change), secret_arn (a secret of yours in Secrets Manager that already has a value: the password alone, or JSON with the key password), secret_version_id (default: the current value), password_version (raise it to send a new password). The password never gets into the state. Required for a new database, optional with restore, not allowed with replica_of, and with restore not for oracle.multi_tenant. | `object({...})` | `null` | No |
 | `restore` | Fills a new database from a backup. Exactly one of snapshot_id (name or ARN of a snapshot), source_instance (name of a database in this account and Region), source_resource_id (its ID db-..., also when it is deleted) and automated_backup_arn (also a copy from another Region, output backup_copy_arn). time (UTC, such as 2026-12-24T10:00:00Z) is for the last three, default the newest. Users, databases and the KMS key come from the backup. Only for a new database: later changes are ignored. | `object({...})` | `null` | No |
@@ -1008,7 +1012,7 @@ Standard Edition with your IBM license, the port for TLS and the time zone of Be
 | `security_group_ids` | Your security groups for the database and its replicas. They must allow the port from the apps. The module opens nothing itself. | `list(string)` | **Required** | Yes |
 | `port` | Port of the database, 1150 to 65535. By default 5432 for postgres, 3306 for mysql and mariadb, 1521 for Oracle, 1433 for SQL Server and 50000 for Db2. A change restarts the database at once. | `number` | `null` | No |
 | `public_access` | Gives the database and its replicas a public IP address. Off by default. Then it can be reached from the internet, as far as your security groups allow it. All subnets must be public. Never allow 0.0.0.0/0 there. | `bool` | `false` | No |
-| `multi_az` | Keeps a second copy in another zone, which takes over when the first one fails. It costs as much as the first one and serves no reads. On by default. Not for sqlserver-ex and sqlserver-dev-se, and for sqlserver-web only with 16.00: set it to false there. | `bool` | `true` | No |
+| `multi_az` | true keeps a second copy in another zone, which takes over when the first one fails. It costs as much as the first one and serves no reads. Off by default: when the only copy or its zone fails, the database is down until AWS has it back or you restore it. Not for sqlserver-ex and sqlserver-dev-se, and for sqlserver-web only with 16.00. | `bool` | `false` | No |
 | `availability_zone` | Zone of the database, such as us-east-1a, only with multi_az = false. By default AWS picks one. Can never change. | `string` | `null` | No |
 | `storage` | Disk of the database and its replicas. size_gb: 20 to 65536, can only grow. max_size_gb: AWS grows the disk by itself up to here, default twice the size, 0 never. type: gp3 (default), io2 or io1 for much and steady load, from 100 GB. iops: required for io2 and io1; for gp3 only from 400 GB (Oracle 200 GB, SQL Server any size), 12000 to 64000. throughput (MiB/s): only gp3 from the same size, 500 to 4000. SQL Server has other limits, see the README. dedicated_log_volume: own disk of 1000 GB for the transaction log, only io2 and io1 of postgres, mysql and mariadb, costs extra. | `object({...})` | `{}` | No |
 | `encryption` | Encryption of the disk, backups, replicas, performance data and logs: customer_key uses kms_key_arn, aws_key uses the key of AWS for RDS. Always on. Can never change for a running database. | `string` | `"customer_key"` | No |

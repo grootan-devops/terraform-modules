@@ -66,7 +66,7 @@ run "defaults" {
   state_key = "all"
 
   assert {
-    condition     = aws_cloudfront_distribution.this[0].enabled && aws_cloudfront_distribution.this[0].is_ipv6_enabled && aws_cloudfront_distribution.this[0].http_version == "http2and3" && aws_cloudfront_distribution.this[0].default_root_object == "index.html" && aws_cloudfront_distribution.this[0].price_class == "PriceClass_All" && aws_cloudfront_distribution.this[0].viewer_certificate[0].cloudfront_default_certificate
+    condition     = aws_cloudfront_distribution.this[0].enabled && aws_cloudfront_distribution.this[0].is_ipv6_enabled && aws_cloudfront_distribution.this[0].http_version == "http2and3" && aws_cloudfront_distribution.this[0].default_root_object == "index.html" && aws_cloudfront_distribution.this[0].price_class == "PriceClass_100" && aws_cloudfront_distribution.this[0].viewer_certificate[0].cloudfront_default_certificate
     error_message = "A site with the name of AWS."
   }
 
@@ -888,17 +888,42 @@ run "static_ips_fails" {
   command = plan
 
   variables {
-    static_ips = { ip_count = 5 }
+    edge_locations = "all"
+    static_ips     = { ip_count = 5 }
   }
 
   expect_failures = [var.static_ips]
+}
+
+run "static_ips_without_all_edge_locations_fails" {
+  command = plan
+
+  variables {
+    static_ips = { ip_count = 21 }
+  }
+
+  expect_failures = [var.static_ips]
+}
+
+run "all_edge_locations" {
+  command = plan
+
+  variables {
+    edge_locations = "all"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this[0].price_class == "PriceClass_All"
+    error_message = "All edge locations when asked for."
+  }
 }
 
 run "static_ips_of_an_existing_list_with_ipv6" {
   command = plan
 
   variables {
-    static_ips = { existing = { id = "aip_1" } }
+    edge_locations = "all"
+    static_ips     = { existing = { id = "aip_1" } }
   }
 
   assert {

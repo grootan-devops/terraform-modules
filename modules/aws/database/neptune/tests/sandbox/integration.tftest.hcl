@@ -174,8 +174,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(distinct([for instance in aws_neptune_cluster_instance.this : instance.availability_zone])) == 2 && length([for instance in aws_neptune_cluster_instance.this : instance if instance.writer]) == 1
-    error_message = "AWS must put the two instances into two zones, and one of them must write."
+    condition     = length(aws_neptune_cluster_instance.this) == 1 && aws_neptune_cluster_instance.this["a"].writer
+    error_message = "AWS must make one instance, and it must write."
   }
 }
 
@@ -196,6 +196,7 @@ run "no_change" {
 
 run "everything" {
   variables {
+    instances           = { a = {}, b = {} }
     subnet_ids          = run.setup_vpc.subnet_ids["graph"]
     security_group_ids  = [run.setup_security_group.id]
     kms_key_arn         = run.setup_kms.arn
@@ -223,6 +224,11 @@ run "everything" {
   assert {
     condition     = output.arn == run.defaults.arn && length(output.custom_endpoints) == 2 && length(output.alarm_arns) == 10
     error_message = "AWS must change the same cluster and accept every part."
+  }
+
+  assert {
+    condition     = length(distinct([for instance in aws_neptune_cluster_instance.this : instance.availability_zone])) == 2
+    error_message = "AWS must put the second instance into another zone."
   }
 
   assert {

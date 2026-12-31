@@ -17,7 +17,7 @@ output "endpoint" {
 }
 
 output "reader_endpoint" {
-  description = "Address for reads, which may be a little old. serverless: use it with reader_port; null when AWS gives none. cluster: it spreads reads over the replicas; null with cluster_mode, where the client finds the replicas itself, and for Memcached."
+  description = "Address for reads, which may be a little old. serverless: use it with reader_port; null when AWS gives none. cluster: it spreads reads over the replicas, so without replicas use endpoint; null with cluster_mode, where the client finds the replicas itself, and for Memcached."
   type        = string
   value       = local.serverless ? try(aws_elasticache_serverless_cache.this[0].reader_endpoint[0].address, null) : local.memcached || local.sharded_engine ? null : aws_elasticache_replication_group.this[0].reader_endpoint_address
 }

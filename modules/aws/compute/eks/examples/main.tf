@@ -157,7 +157,7 @@ module "cluster" {
 
   node_groups = {
     main = {
-      instance_types = ["m7g.large"]
+      instance_types = ["t4g.medium"]
       min_size       = 2
       max_size       = 6
       newest_image   = true

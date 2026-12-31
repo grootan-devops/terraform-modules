@@ -2,7 +2,7 @@
 
 A data warehouse for SQL on much data. `type` chooses how it runs: `serverless`, which you pay only while queries run, or `cluster`, with nodes that you choose.
 
-With only the required inputs you get an encrypted, private serverless warehouse that takes only TLS, starts each query with 8 units of compute, never uses more than 32, and stops a query after 4 hours.
+With only the required inputs you get an encrypted, private serverless warehouse that takes only TLS, starts each query with 4 units of compute, the smallest (8 in Regions without 4), never uses more than 32, and stops a query after 4 hours.
 
 ## At a glance
 
@@ -46,14 +46,14 @@ With only the required inputs you get an encrypted, private serverless warehouse
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `serverless.base_capacity` | `4` | `8` | `8` | `32` |
+| `serverless.base_capacity` | `4` | `4` | `4` | `4` |
 | `serverless.max_capacity` | `8` | `16` | `64` | `128` |
 | `max_query_seconds` | `900` | `3600` | `14400` | `14400` |
 | `logs.create` | `true` | `true` | `true` | `true` |
 | `logs.retention_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-These values are for `type = "serverless"`, best also for prod when nobody asks at night. `usage_limits` with `action = "stop"` in dev stops a surprise on the bill.
+These values are for `type = "serverless"`, best also for prod when nobody asks at night. `usage_limits` with `action = "stop"` in dev stops a surprise on the bill. A `base_capacity` of 4 is only in some Regions: elsewhere leave it out, and the module takes 8. Take more only when somebody asks for faster queries.
 
 ## Architecture & Managed Resources
 
@@ -129,7 +129,7 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 - **`serverless.max_capacity` is your brake**: AWS never uses more units at the same time. It does not limit the hours.
 - **`usage_limits` limits the hours.** `{ type = "compute", amount = 40, period = "daily", action = "stop" }` refuses queries after 40 RPU-hours until the next day.
 - **Zero-ETL uses compute each time it loads changes**, at least 60 seconds: from RDS and Aurora one load after the other, from DynamoDB every 15 minutes. A longer time in seconds costs less: `ALTER DATABASE orders INTEGRATION SET REFRESH_INTERVAL 3600;`.
-- `base_capacity = 4` is the smallest size. It exists only in [some Regions](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-capacity.html), for up to 32 TB and about 100 columns in a table.
+- **`serverless.base_capacity` left out is 4, the smallest size, where AWS offers it, and 8 elsewhere.** AWS offers 4 only in [these Regions](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-capacity.html), for up to 32 TB and about 100 columns in a table, and without vacuum boost. For more data or faster queries set 8 or more. A warehouse that went beyond 4 does not come back to 4 by itself.
 - `price_performance` lets AWS choose the size. The console turns it on for new workgroups; the module keeps it off until you set it.
 
 ### Nodes of a cluster
@@ -141,6 +141,8 @@ Start with `serverless`. All other inputs and all outputs are the same. An input
 | `rg.4xlarge` | 2 to 64, at most 32 for a new cluster | 128 TB |
 | `rg.12xlarge` | 2 to 128 | 128 TB |
 | `ra3.large`, `ra3.xlplus`, `ra3.4xlarge`, `ra3.16xlarge` | 1 to 16, 1 to 32, 2 to 64, 2 to 128. A new cluster: at most 16 `ra3.xlplus` or 32 `ra3.4xlarge` | 1 to 128 TB |
+
+A cluster has one `rg.large` node by default, the cheapest type. When it fails, the warehouse is closed until AWS has replaced it: `cluster = { multi_az = true, nodes = 2 }` turns high availability on.
 
 `rg` is the newer family. Take `ra3` only in [Regions without rg](https://docs.aws.amazon.com/redshift/latest/mgmt/managing-cluster-considerations.html#rg-regions), such as China. The older `dc2` and `ds2` are not accepted.
 
@@ -346,7 +348,7 @@ These cannot be combined: `serverless` with type `cluster`, and `cluster` or `al
 | `name` | Last part of the name `<application>-<environment>-<name>`. Lowercase letters, digits and -. Cannot change for a running warehouse. | `string` | `**Required**` | Yes |
 | `warehouse_name` | Own name of the warehouse, for when `<application>-<environment>-<name>` is longer than 63 characters. Cannot change for a running warehouse. | `string` | `null` | No |
 | `tags` | Additional tags. At most 46. The governance tags Application, Environment, Name and ManagedBy always win. | `map(string)` | `{}` | No |
-| `serverless` | Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts, 4 (few Regions, small data), 8 (default) to 512 in steps of 8, or to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint. | `object({...})` | `null` | No |
+| `serverless` | Only for type serverless. Compute in RPU, one is 16 GB of memory: base_capacity is where each query starts: left out it is 4, the smallest, in the Regions where AWS offers 4, and 8 in all others. You can set 4 (few Regions, up to 32 TB of data), 8 to 512 in steps of 8, or up to 1024 in steps of 32. max_capacity is the most that AWS adds under load (32). price_performance lets AWS choose the size in place of base_capacity: 1 is the cheapest, 25, 50, 75, and 100 the fastest. custom_domain is an own host name: name, and certificate_arn of its certificate in this Region; make a CNAME record from it to endpoint. | `object({...})` | `null` | No |
 | `cluster` | Only for type cluster. node_type (rg.large) and nodes (1) are the size; you pay for each node and hour. multi_az (false): nodes in two zones at the same time, twice the price. change_zone (true): AWS may move the cluster to another zone. schedules, by label, pause and resume it by the clock in UTC, not with multi_az: action, schedule such as `cron(0 20 ? * MON-FRI *)`, enabled, and start_time and end_time such as 2027-01-31T00:00:00Z, between which it counts. schedule_role: managed_policy_arns and permissions_boundary_arn of the role for that. endpoint_accounts, by label: account_id and vpc_ids (all) that may make a private entrance. maintenance_window such as sun:03:00-sun:04:00. backup_retention_days (7) of automatic snapshots, manual_snapshot_days (-1, for ever) of new snapshots that somebody makes by hand outside of this module, backup_schedule such as ["rate(12 hours)"], backup_copy to another Region: region, kms_key_arn there, retention_days (7), and manual_snapshot_days there for the copies of snapshots made by hand (for ever when left out). final_snapshot (true) makes `<warehouse>-final` on delete. restore makes a new cluster from a snapshot: snapshot_id or snapshot_arn, cluster, owner_account. | `object({...})` | `null` | No |
 | `database_name` | Name of the first database: lowercase letters, digits and _, at most 64. Make more databases with SQL. Cannot change for a running warehouse. | `string` | `"analytics"` | No |
 | `master_user` | Main user: name (cannot change later), secret_arn (your secret in Secrets Manager, as JSON with the key password, or only the password), secret_version_id (default: the newest) and password_version (raise it to send a new password). The password needs 8 to 64 characters with an uppercase letter, a lowercase letter and a digit, and is never in the state. Required, except with cluster.restore. | `object({...})` | `null` | Without `cluster.restore` |

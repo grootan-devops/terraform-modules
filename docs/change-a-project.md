@@ -17,7 +17,7 @@ steps with an AI tool. Everything here also works without it.
    [module guide](aws-module-guide.md), or [`catalog.json`](../modules/aws/catalog.json). "At a glance" in its README says what it
    costs while nobody uses it. Each module needs a need: one that stands for nothing that somebody asked for only costs money and work.
    A service without a module is not an option: take what the module guide names in its place, or
-   [report it](../CONTRIBUTING.md).
+   [report it](../CONTRIBUTING.md). Before you take it, look up its [fixed price](#fixed-prices).
 2. **Pick the layer.** "At a glance" names it, see [layers of a project](module-standard/01-layers.md#layers-of-a-project). Data never
    goes into the layer `app`. When two modules would need each other's layer, put both into the earlier one.
 3. **Write the call** in `stacks/<layer>/main.tf`, with the same `?ref=` as the others. Take each part from the right place:
@@ -44,8 +44,9 @@ steps with an AI tool. Everything here also works without it.
      with all its old versions.
 5. **Give the rights and the key**, see [below](#keys-and-rights).
 6. **Put the values that differ** into **every** `env.hcl`, with the same names in the same order. Take them from "Values by environment"
-   in the README. A value that belongs to the code goes into `project.hcl`. Security is the same everywhere.
-7. **Check it**, see [Check a project](#check-a-project).
+   in the README. A value that belongs to the code goes into `project.hcl`. Security is the same everywhere. More zones, copies, standbys and
+   bigger sizes go in only when somebody asks for them, see [Fixed prices](#fixed-prices).
+7. **Review the [fixed prices](#fixed-prices) once more, and check it**, see [Check a project](#check-a-project).
 
 **No way around a module.** No `resource` block, no module from somewhere else, no copy, no override file, and no `provisioner`,
 `null_resource` or script that fixes what a module does. No `awscc` and no Cloud Control in a project:
@@ -53,8 +54,32 @@ steps with an AI tool. Everything here also works without it.
 be set, also one that replaces a default. Is a setting of AWS missing? Search its name in the README of the module first: it may say why it
 was left out, and what to take in its place. A bug or a real gap goes [to DevOps](../CONTRIBUTING.md).
 
-**The processor of an image** must be the one that you set in each module that runs it. The defaults differ, see
+**The processor of an image** must be the one that you set in each module that runs it. The default is `arm64`, see
 ["Which one" of compute](../modules/aws/compute/README.md#which-one): keep one value in `project.hcl`.
+
+### Fixed prices
+
+A fixed price is paid also when nobody uses the resource. For each module and each option that you add:
+
+1. **Have a reason.** Take something with a fixed price only for a need, or because somebody asked for it.
+2. **High availability is off, in every environment, also in prod:** one copy, one gateway, no standby, the cheapest and smallest size. More
+   zones, copies, bigger sizes and more speed come only when somebody asks for them. Subnets in several zones stay: they are free, and AWS often
+   requires them.
+3. **Say once, in plain words, what prod then lacks**, in the README of the project: when a zone or the one copy fails, the app stops
+   until it is back. Say there how to turn on more.
+4. **Share before you add.** Take one that serves many, see [What to create only once](aws-module-guide.md#what-to-create-only-once).
+5. **See whether there is a fixed price:** "Price while idle" in "At a glance" of the README says what has one. It names no amount.
+6. **Look up the current AWS price** for your Region and for the size that you really take, on the price page of AWS. Never take it from
+   memory. Multiply it by the number that one environment has, over all calls of the module.
+7. **A high price needs a yes, or the OK of DevOps.** The levels of the skill
+   [`aws-tf-module-consumer`](https://github.com/grootan-devops/ai-skills/tree/main/aws-tf-module-consumer) say from where, and what to
+   do. A common service is no exception.
+8. **A price that you cannot find counts as high.** Ask DevOps, and never call it cheap.
+9. **Before you finish, review all fixed prices of the project once more.** Is each one needed? Can it be smaller or shared? Report the
+   sum for each environment, price times number, and name the prices that you did not find apart.
+
+**Never save on security, encryption, backups, point-in-time recovery or deletion protection.** Where to save, see
+[Save money](#save-money).
 
 ### Keys and rights
 
@@ -135,7 +160,8 @@ python3 <library>/blueprints/new.py add <project> --envs prod@us-east-1 --accoun
 - The command copies the nearest environment. Between two levels, a setting gets another value only where the blueprint has another one
   for the new level, so your runtime or image stays. Without `made_from` in `project.hcl` it copies the sizes too.
 - Every domain gets the name of the environment, the network gets its own address range, and each switch in `second_step` starts turned off.
-- Go through **all** values that it prints, also those marked "your own setting". Then [check the project](#check-a-project).
+- Go through **all** values that it prints, also those marked "your own setting". Keep more zones, copies, standbys and bigger sizes only
+  where somebody asked for them, also in prod, see [Fixed prices](#fixed-prices). Then [check the project](#check-a-project).
 - A project with places, such as `many-accounts`, takes no `add`: copy a folder in `envs/`, change its `env.hcl`, and leave only the layers
   that it names in `layers`.
 
@@ -224,13 +250,13 @@ Two things that often do not fit:
 
 The names of tables, buckets and queues in the report are invented. It shows which rights a role has, not on which of two tables.
 
-## Save money in dev
+## Save money
 
-**Security is never a choice of an environment**, also when it costs a little in dev. Save on these:
+**Security is never a choice of an environment**, also when it costs a little. In every environment, also in prod, save on these:
 
 - Sizes, numbers of copies, zones, days and schedules.
 - **What costs by the hour counts most:** NAT gateways, load balancers, VPN attachments, and copies that always run.
-- **Let the app sleep:** destroy the layer `app` when nobody works, and the data stays. After the next apply, release your code again where a
+- **Let the app sleep** where it may, such as in dev: destroy the layer `app` when nobody works, and the data stays. After the next apply, release your code again where a
   pipeline brings it. Or make a switch in `env.hcl` that takes these modules away with `count`.
 - **Never turn off point-in-time recovery.** Keep fewer days.
 - Never a network that dev shares with prod.

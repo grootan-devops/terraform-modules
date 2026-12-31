@@ -5,6 +5,7 @@ variables {
   environment        = "dev"
   name               = "inbox"
   allowed_recipients = ["@sesin-sbx.example.com"]
+  connection         = { type = "open" }
 }
 
 run "setup_kms" {

@@ -42,7 +42,6 @@ run "setup_security_group" {
 
 run "one_node" {
   variables {
-    node_count         = 1
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]
     tables             = { orders = { arn = "arn:aws:dynamodb:us-east-1:${split(":", run.setup_vpc.arn)[4]}:table/dax-sbx-orders", indexes = ["by-customer"] } }
@@ -68,7 +67,6 @@ run "no_change" {
   command = plan
 
   variables {
-    node_count         = 1
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]
     tables             = { orders = { arn = "arn:aws:dynamodb:us-east-1:${split(":", run.setup_vpc.arn)[4]}:table/dax-sbx-orders", indexes = ["by-customer"] } }
@@ -83,7 +81,6 @@ run "no_change" {
 run "changes_in_place" {
   variables {
     description        = "changed"
-    node_count         = 1
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]
     item_ttl_seconds   = 0
@@ -125,7 +122,6 @@ run "more_nodes" {
 run "back_again" {
   variables {
     description        = "changed"
-    node_count         = 1
     subnet_ids         = run.setup_vpc.subnet_ids["cache"]
     security_group_ids = [run.setup_security_group.id]
     tables             = { orders = { arn = "arn:aws:dynamodb:us-east-1:${split(":", run.setup_vpc.arn)[4]}:table/dax-sbx-orders" } }

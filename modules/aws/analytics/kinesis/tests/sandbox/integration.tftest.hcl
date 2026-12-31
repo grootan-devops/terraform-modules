@@ -56,15 +56,15 @@ run "shared_with_consumers" {
   }
 
   assert {
-    condition     = output.arn == run.stream.arn && length(output.consumer_arns) == 2 && length(output.alarm_arns) == 8
+    condition     = output.arn == run.stream.arn && length(output.consumer_arns) == 2 && length(output.alarm_arns) == 10
     error_message = "AWS must accept both policies, the consumers and the alarms on the same stream."
   }
 }
 
-run "aws_key_and_provisioned" {
+run "aws_key_and_on_demand" {
   variables {
     encryption = "aws_key"
-    capacity   = { mode = "provisioned", shards = 4 }
+    capacity   = { mode = "on_demand" }
   }
 
   assert {

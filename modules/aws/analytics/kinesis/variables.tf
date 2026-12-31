@@ -82,9 +82,9 @@ variable "kms_key_arn" {
 }
 
 variable "capacity" {
-  description = "How the stream grows. mode on_demand (default) follows the load and is paid by use. warm_mib_per_second keeps it ready for a known peak, and works only when the account has On-demand Advantage. mode provisioned has a fixed number of shards, each for 1 MB per second in and 2 MB out, paid per hour. AWS allows two changes of mode in 24 hours."
+  description = "How the stream grows. mode provisioned (default) has a fixed number of shards, 1 when left out, each for 1 MB or 1,000 records per second in and 2 MB per second out, paid per hour. More than that is refused until you add shards. mode on_demand follows the load and is paid by use; only with it warm_mib_per_second keeps the stream ready for a known peak, which also needs On-demand Advantage in the account. AWS allows two changes of mode in 24 hours."
   type = object({
-    mode                = optional(string, "on_demand")
+    mode                = optional(string, "provisioned")
     shards              = optional(number, null)
     warm_mib_per_second = optional(number, null)
   })
@@ -97,13 +97,13 @@ variable "capacity" {
   }
 
   validation {
-    condition     = (var.capacity.mode == "provisioned") == (var.capacity.shards != null) && (var.capacity.shards == null ? true : var.capacity.shards >= 1 && var.capacity.shards <= 10000 && floor(var.capacity.shards) == var.capacity.shards)
-    error_message = "capacity.shards must be a whole number from 1 to 10000 with provisioned, and must be left out with on_demand. Got mode ${var.capacity.mode} and shards ${jsonencode(var.capacity.shards)}."
+    condition     = var.capacity.shards == null ? true : var.capacity.mode == "provisioned" && var.capacity.shards >= 1 && var.capacity.shards <= 10000 && floor(var.capacity.shards) == var.capacity.shards
+    error_message = "capacity.shards must be a whole number from 1 to 10000 and works only with mode provisioned: leave it out with on_demand. Got mode ${var.capacity.mode} and shards ${jsonencode(var.capacity.shards)}."
   }
 
   validation {
     condition     = var.capacity.warm_mib_per_second == null ? true : var.capacity.mode == "on_demand" && var.capacity.warm_mib_per_second >= 1 && var.capacity.warm_mib_per_second <= 10240 && floor(var.capacity.warm_mib_per_second) == var.capacity.warm_mib_per_second
-    error_message = "capacity.warm_mib_per_second must be a whole number from 1 to 10240, and works only with on_demand. Got ${jsonencode(var.capacity.warm_mib_per_second)} with ${var.capacity.mode}."
+    error_message = "capacity.warm_mib_per_second must be a whole number from 1 to 10240, and works only with on_demand: set capacity.mode = \"on_demand\". Got ${jsonencode(var.capacity.warm_mib_per_second)} with ${var.capacity.mode}."
   }
 }
 
@@ -165,7 +165,7 @@ variable "consumers" {
 
   validation {
     condition     = length(var.consumers) <= (var.capacity.mode == "on_demand" ? 50 : 20)
-    error_message = "consumers allows at most 20 entries, or 50 with on_demand and On-demand Advantage. Got ${length(var.consumers)}."
+    error_message = "consumers allows at most 20 entries. Up to 50 need capacity.mode = \"on_demand\" and On-demand Advantage in the account. Got ${length(var.consumers)} with ${var.capacity.mode}."
   }
 
   validation {
@@ -195,7 +195,7 @@ variable "allow" {
 }
 
 variable "alarms" {
-  description = "CloudWatch alarms, off by default: set create = true. Keys: iterator_age (half of retention_hours, in milliseconds), write_throttles, read_throttles and failed_records (1 in each of 5 minutes), put_success and get_success (0.99), write_capacity and read_capacity (80 percent, only with provisioned), and <label>_behind for each of consumers (half of retention_hours, in milliseconds)."
+  description = "CloudWatch alarms, off by default: set create = true. Keys: iterator_age (half of retention_hours, in milliseconds), write_throttles, read_throttles and failed_records (1 in each of 5 minutes), put_success and get_success (0.99), write_capacity and read_capacity (80 percent of all shards, only with provisioned), and <label>_behind for each of consumers (half of retention_hours, in milliseconds)."
   type = object({
     create        = optional(bool, false)
     sns_topic_arn = optional(string, null)

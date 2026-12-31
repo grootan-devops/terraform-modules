@@ -764,7 +764,21 @@ run "one_subnet" {
   command = plan
 
   variables {
-    vpc = { id = "vpc-0123456789abcdef0", subnet_ids = { a = "subnet-0123456789abcdef0" }, security_group_ids = ["sg-0123456789abcdef0"] }
+    vpc    = { id = "vpc-0123456789abcdef0", subnet_ids = { a = "subnet-0123456789abcdef0" }, security_group_ids = ["sg-0123456789abcdef0"] }
+    routes = { offices = { cidr = "10.50.0.0/16" } }
+  }
+
+  assert {
+    condition     = length(aws_ec2_client_vpn_network_association.this) == 1 && length(aws_ec2_client_vpn_route.this) == 1
+    error_message = "One subnet in one zone is enough, with one route."
+  }
+}
+
+run "no_subnet" {
+  command = plan
+
+  variables {
+    vpc = { id = "vpc-0123456789abcdef0", subnet_ids = {}, security_group_ids = ["sg-0123456789abcdef0"] }
   }
 
   expect_failures = [var.vpc]
@@ -837,6 +851,20 @@ run "one_zone" {
   variables {
     vpc             = null
     transit_gateway = { id = "tgw-0123456789abcdef0", availability_zones = ["eu-central-1a"] }
+  }
+
+  assert {
+    condition     = length(aws_ec2_client_vpn_endpoint.this.transit_gateway_configuration[0].availability_zones) == 1
+    error_message = "One zone is enough on a transit gateway."
+  }
+}
+
+run "no_zone" {
+  command = plan
+
+  variables {
+    vpc             = null
+    transit_gateway = { id = "tgw-0123456789abcdef0", availability_zones = [] }
   }
 
   expect_failures = [var.transit_gateway]
@@ -1186,19 +1214,4 @@ run "bad_alarm_topic" {
   }
 
   expect_failures = [var.alarms]
-}
-
-run "one_zone_only_when_asked" {
-  command = plan
-
-  variables {
-    transit_gateway   = null
-    allow_single_zone = true
-    vpc               = { id = "vpc-0123456789abcdef0", subnet_ids = { a = "subnet-0123456789abcdef0" }, security_group_ids = ["sg-0123456789abcdef0"] }
-  }
-
-  assert {
-    condition     = length(var.vpc.subnet_ids) == 1
-    error_message = "One zone is enough for dev."
-  }
 }

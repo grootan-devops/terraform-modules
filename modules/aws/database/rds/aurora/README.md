@@ -3,9 +3,12 @@
 Creates one Aurora cluster in one Region, with PostgreSQL or MySQL. All instances share one storage that keeps the data in three zones and grows
 by itself. A second call in another Region makes a global database.
 
-With only the required inputs you get two private serverless instances, a writer and a reader. They grow with the load up to 4 ACU (about 8 GiB of
-memory each) and pause after 5 minutes without a connection. The data is encrypted with your key, TLS is forced, backups go back 7 days, IAM login
+With only the required inputs you get one private serverless instance. It grows with the load up to 4 ACU (about 8 GiB of
+memory) and pauses after 5 minutes without a connection. The data is encrypted with your key, TLS is forced, backups go back 7 days, IAM login
 works, and nobody can delete the cluster by accident.
+
+When the only instance fails, the cluster is down until AWS has it back, mostly within 10 minutes. When its zone fails, it can be down until the
+zone is back or you add an instance in another one. The data is safe. A second entry in `instances` turns high availability on.
 
 > **The first connection after a pause waits about 15 seconds, and 30 seconds or more after a day.** Give the app a longer connection timeout and let
 > it try again. For a database that must always answer at once, set `serverless = { min_capacity = 0.5 }` or more, or use a fixed `instance_class`.
@@ -47,17 +50,17 @@ works, and nobody can delete the cluster by accident.
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `instances` | `{ one = {} }` | `{ one = {}, two = {} }` | `{ one = {}, two = {} }` | `{ one = {}, two = {} }` |
-| `serverless.min_capacity` | `0` | `0` | `0.5` | `2` |
+| `instances` | `{ one = {} }` | `{ one = {} }` | `{ one = {} }` | `{ one = {} }` |
+| `serverless.min_capacity` | `0` | `0` | `0` | `0` |
 | `serverless.max_capacity` | `2` | `4` | `8` | `16` |
 | `backup_retention_days` | `1` | `7` | `14` | `35` |
 | `deletion_protection` | `false` | `true` | `true` | `true` |
 | `final_snapshot` | `false` | `true` | `true` | `true` |
-| `insights` | `"standard"` | `"standard"` | `"advanced"` | `"advanced"` |
+| `insights` | `"standard"` | `"standard"` | `"standard"` | `"standard"` |
 | `updates.immediately` | `true` | `true` | `false` | `false` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-IAM login, TLS and encryption are the same in every environment. `insights = "advanced"` needs at least 2 ACU to work well: raise `min_capacity` in preprod when you test the load. `alerts` from uat on.
+IAM login, TLS and encryption are the same in every environment. `insights = "advanced"` needs at least 2 ACU to work well: raise `min_capacity` while you test the load. Every environment starts with one instance that pauses: when it or its zone fails, the cluster is down until AWS has it back or you add one in another zone. Only when somebody asks for high availability or speed: a second entry in `instances`, and `min_capacity` of 0.5 or more. `alerts` from uat on.
 
 ## Architecture & Managed Resources
 
@@ -107,11 +110,12 @@ flowchart LR
 
 | You need | Use |
 | --- | --- |
-| A database for tests, or one that is often idle | The defaults, with `instances = { a = {} }` for one instance |
+| A database for tests, or one that is often idle | The defaults: one instance that pauses |
+| High availability | A second entry, `instances = { a = {}, b = {} }`, and `min_capacity` of 0.5 or more |
 | A small database that always answers at once | `serverless = { min_capacity = 0.5 }` |
-| Steady load | A fixed `instance_class`, such as `db.r8g.large` |
-| More reads, and the load changes | Serverless readers, or `reader_auto_scaling` with fixed instances |
-| Reports that must not slow down the app | One instance with `promotion_tier = 15`, and an entry in `endpoints` for it |
+| Steady load | A fixed `instance_class`: `db.t4g.medium`, the smallest ARM size, at first, and a larger one, such as `db.r8g.large`, when the load needs it |
+| More reads, and the load changes | More entries in `instances` as serverless readers, or `reader_auto_scaling` with two or more fixed instances |
+| Reports that must not slow down the app | One more instance with `promotion_tier = 15`, and an entry in `endpoints` for it |
 | A copy of production for a test | `restore = { source_cluster_id = "...", clone = true }` |
 | To undo a mistake | `restore` into a second cluster, to the second before it |
 | A copy in another Region | `global`, see [Several Regions](#several-regions) |
@@ -153,8 +157,9 @@ password that AWS does not take, every plan stops, also for other changes.
 - **AWS decides who is the writer**: at the start the first one that is ready, later the one with the lowest `promotion_tier` when the writer
   fails. Terraform does not care which one it is, so a failover changes nothing in the plan. To choose:
   `aws rds failover-db-cluster --db-cluster-identifier <name> --target-db-instance-identifier <instance>`.
-- **Zones:** AWS picks "an appropriate zone" for each instance. If you must be sure, name them with `availability_zone`. With one instance, a
-  failure means a wait of some minutes until AWS has made a new one. The data is safe in both cases.
+- **Zones:** AWS picks "an appropriate zone" for each instance. If you must be sure, name them with `availability_zone`. With one instance, the
+  default, a failure means a wait of some minutes until AWS has it back, and after the loss of its zone you may have to add an instance in another
+  zone. The data is safe in both cases.
 - Renaming a label makes a new instance and deletes the old one. Add the new one first, in an apply of its own.
 - `db.t3` and `db.t4g` are for tests. A global database, the Data API and the activity stream do not work with them.
 
@@ -183,6 +188,7 @@ A reader with `promotion_tier` 0 or 1, like the default 1, pauses and grows toge
 
 ### Reader auto scaling
 
+- It needs two or more entries in `instances`, a writer and a reader, of a fixed class.
 - AWS adds readers with names like `application-autoscaling-...`. **Terraform does not know them.** The next plan is empty, and AWS removes only
   readers that it made itself. They get the tags of the writer, but `alerts` do not name them.
 - A new reader has the class of the writer. So give the writer and its replacements the same class.
@@ -682,7 +688,7 @@ The key must let IAM policies of the account decide, as `security/kms` does. The
 | Alarms and alerts | `alarms` and `alerts`, both off by default |
 | IAM | IAM login on. Roles only with Enhanced Monitoring and with `proxy`: `managed_policy_arns`, `permissions_boundary_arn` or your own `role` |
 | Public access | Off. `public_access` turns it on, `data_api` opens an AWS address that needs IAM |
-| High availability | Two instances, data in three zones. `global` for another Region |
+| High availability | Off: one instance, the data in three zones. A second entry in `instances` adds a reader that takes over. `global` for another Region |
 | Secrets | Only the ARN of your secret, read without a trace in the state |
 | Cost | Serverless instances pause. Storage, backups above the size of the data, and all options cost money. A paused cluster still pays for storage |
 
@@ -729,7 +735,7 @@ Rules on the default event bus, for the cluster and the instances in `instances`
 
 - Runs in `us-east-1` and `eu-west-1`. It makes four clusters, which cost money while the test runs. That can take two hours.
 - It creates networks, keys, a secret with a test password, and removes everything. The keys stay for 7 days, as waiting for deletion.
-- It checks the defaults and that a second plan keeps the cluster, all options in a running cluster, a global database from a running cluster and its second Region,
+- It checks a cluster with two instances and that a second plan keeps it, all options in a running cluster, a global database from a running cluster and its second Region,
   MySQL with its logs, and a clone.
 - The MySQL cluster has a second small instance, for reader auto scaling with waiting times and schedules. One reader is the least and the most, and the schedules start in 2035, so AWS adds no reader
   and the test does not show that readers come and go.
@@ -815,7 +821,7 @@ module "catalog_database" {
 | `engine` | aurora-postgresql or aurora-mysql. Cannot change for a running cluster. | `string` | **Required** | Yes |
 | `engine_version` | Full version, such as 17.7 for aurora-postgresql, 8.4.mysql_aurora.8.4.7 or 8.0.mysql_aurora.3.10.0 for aurora-mysql, or 16.11-limitless together with limitless. A higher one upgrades in place, with a short outage. In a global database the call with global.create upgrades all clusters; give every call the same version. If AWS already runs a newer minor version, nothing happens. | `string` | **Required** | Yes |
 | `instance_class` | Size of the instances: db.serverless grows and shrinks with the load, or a fixed class such as db.r8g.large. db.t3 and db.t4g are for tests. A change restarts the instance. | `string` | `"db.serverless"` | No |
-| `instances` | The instances, by a label of yours: 1 to 16, two by default (a and b). AWS makes one the writer and the others readers, and changes that when the writer fails. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
+| `instances` | The instances, by a label of yours: 1 to 16, one by default (a). AWS makes one the writer and the others readers. When the only instance fails, the cluster is down until AWS has it back. For high availability add a second entry: it reads, and takes over. instance_class: for this one only. promotion_tier: 0 to 15, the lowest becomes the writer first; serverless readers in 0 and 1 have the size of the writer. availability_zone: AWS picks one if not set; a change makes a new instance. | `map(object({...}))` | `null` | No |
 | `serverless` | Limits for every db.serverless instance, in ACU (about 2 GiB of memory each), in steps of 0.5. min_capacity 0 pauses an instance without connections after pause_after_seconds (300 to 86400, 300 by default); the next connection waits about 15 seconds. 0.5 or more never pauses. Older versions cannot pause, and the plan says so. | `object({...})` | `null` | No |
 | `limitless` | Aurora PostgreSQL Limitless Database: one database whose tables are spread over many instances that AWS manages. Off by default. min_capacity (16) to max_capacity (16 to 6144) in ACU for all of them together; the minimum always runs and costs money. standby_copies: 0, 1 or 2 more copies in other zones, each costs the full compute again. Only for a new cluster, forever. The module then turns on io_optimized, insights with 31 days, enhanced_monitoring and the PostgreSQL log, because AWS needs them. | `object({...})` | `null` | No |
 | `reader_auto_scaling` | AWS adds and removes readers, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the CPU to keep, as the average of all readers. New readers have the class of the writer. wait_after_adding_seconds and wait_after_removing_seconds: how long AWS waits after it added or removed a reader, 300 by default. Not with db.serverless. schedules: another min and max number of readers at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours, and only between start and end when you set them. | `object({...})` | `null` | No |

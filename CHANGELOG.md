@@ -16,6 +16,24 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - `environment` also takes `sandbox`, `test`, `qa`, `uat` and `preprod` in every AWS module.
 - `blueprints/`: whole projects with values for dev, uat, preprod and prod: `web-app`, `serverless-api`, `worker`, `data-lake`, `ai-agent`, and `account` for what an
   AWS account needs once. `blueprints/new.py` makes a project from one of them.
+- High availability and extra speed are off in every environment of the blueprints, also in prod, and in "Values by environment" of the modules: one copy, one
+  instance, one NAT gateway, private endpoints in one zone and small sizes. `env.hcl` and the README of each blueprint say how to turn them on.
+- **Breaking:** high availability is off by default in these modules too: `database/dax` makes one node (`node_count`, not 3), `database/documentdb` and
+  `database/neptune` one instance (`instances`, not two), `database/memorydb` no replica (`replicas`, not 1), and `network/client-vpn` takes one subnet, or one
+  zone of a transit gateway. The README of each says what happens when the only copy fails, and which value turns high availability on.
+- **Breaking:** cheaper defaults: `compute/ecs` (`services[*].copies.min`), `compute/eks` (`node_groups[*].min_size`) and `compute/ec2` (`group.min_size`) start
+  one, not two. A node disk of `compute/eks` is 20 GiB, not 50 (Windows stays 50), and the disk of a managed server of `compute/ecs` 30 GiB, not 80. `network/cloudfront` takes `edge_locations = "cheapest"`, not `"all"`:
+  `static_ips` needs `"all"` set. The README of each says what happens when the only copy fails, and which value turns high availability on.
+- **Breaking:** the databases and the search start with one copy and the smallest size too: `database/rds/instance` has `multi_az = false`, `database/rds/aurora`
+  one instance, `database/elasticache` no replica (`replicas`) and one Memcached node, and `analytics/opensearch/domain` one data node in one zone
+  (`data_nodes.count`, and `public_access.zones` 1, not 3) with a 10 GiB disk, not 50, and coordinator nodes of `m7g.medium.search`. The README of each says
+  what happens when the only copy fails, and which value turns high availability on.
+- **Breaking:** `compute/batch` starts on ARM with the smallest size: a job has `architecture = "arm64"` on Fargate (build the images for ARM, or set `x86_64`),
+  0.25 vCPU (1 on `ec2`) and 512 MiB, not 1 and 2048, and servers take `instance_types = ["default_arm64"]` (`["default_x86_64"]` for Intel). The disk of an
+  `eks` server is 20 GiB, not 30, and `gpu = true` needs `instance_types` with GPUs.
+- **Breaking:** more cheaper defaults: `analytics/kinesis` has 1 provisioned shard, not `on_demand`, and refuses more until you add shards;
+  `integration/ses/receiving` needs `connection.type`; `analytics/glue` jobs take 2 workers, not 5, and a streaming job `G.025X`; `analytics/redshift` starts at
+  4 RPU where AWS offers it, and 8 elsewhere; canaries of `cloudwatch/website-monitoring` run every 15 minutes, not 5, and their alarm follows.
 - Other accounts, Regions and organizations: `cross-account-observability` takes logs of other accounts and organizations (`log_receivers`) and copies the logs of an
   organization (`central_logs`), `cloudwatch/export` delivers logs between accounts, `vpc-endpoint` reaches OpenSearch and Redshift of other accounts,
   `load-balancer` lets a Global Accelerator of another account in, `detective` accepts an invitation, and `iam/role` limits a service to organizations.
@@ -53,7 +71,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
   - **Alarms and alerts that never came:** `security/cloudtrail` hears a sign-in as root in the three Regions where AWS records it (`alert_regions`), `analytics/glue` (`batch_time`), `analytics/opensearch/ingestion` (`refused_senders`), `compute/eks` (`waiting_pods`),
     `network/load-balancer` (`no_healthy_target` without any target), `security/guardduty` (new event `scan_stopped`), `integration/sns` takes the configuration set of SES as a publisher.
   - **Backups:** `storage/backup` `air_gapped` makes a real second backup, and `reports_role_arn` lets the reports into a bucket.
-  - `compute/lambda`: a release by a pipeline no longer brings the first code back. `network/waf` protects Amplify apps with `scope = "cloudfront"`. `network/client-vpn` `allow_single_zone` for dev. `observability/cloudwatch/cross-account-observability` takes a stream in another Region.
+  - `compute/lambda`: a release by a pipeline no longer brings the first code back. `network/waf` protects Amplify apps with `scope = "cloudfront"`. `observability/cloudwatch/cross-account-observability` takes a stream in another Region.
   - **READMEs that led to an error:** who calls a function gets `alias_arn`, zero-ETL from Aurora and RDS, proxies with secrets of your own key, log buckets with `ready`, and names for CloudFront origins.
 - **A second round of the audit** read each module to the last line, with every input, README, example and sandbox test, and compared limits, prices and events with AWS. About 300 findings are fixed. The most important:
   - **Things that did not work:** `analytics/opensearch/ingestion` read nothing from Kinesis without `fan_out`, and read files from S3 several times. A search over `connections` of `analytics/opensearch/domain` was refused. `analytics/glue` started
@@ -183,7 +201,7 @@ changed, and AWS builds many resources again.** Read the README of a module befo
 - `compute/lambda-web`: new module for web apps and APIs on Lambda Web Functions, with releases, split traffic, IAM or public endpoints, a way into the VPC, logs and alarms.
 - `compute/lambda-microvm`: new module with the image, roles, network connector and limited policy for apps that start Lambda MicroVMs on demand.
 - **Breaking:** `network/waf` is new from scratch. Three free rule sets of AWS block by default. `association_arns` is a map, and your own rules are in one rule group. The web ACL is made again.
-- **Breaking:** `database/documentdb` is new from scratch: serverless, copies in other Regions, restore, clones and alerts. The password comes from a secret of yours. The default is two instances, not three.
+- **Breaking:** `database/documentdb` is new from scratch: serverless, copies in other Regions, restore, clones and alerts. The password comes from a secret of yours. The default is one instance, not three, and new collections are compressed, also on 5.0.
 - **Breaking:** the database modules create no security group any more. Give them yours in `security_group_ids`.
 - Logs are off by default and kept for 3 days. Only VPC flow logs are on, and logs that AWS always writes.
 - Alarms and alerts are optional and off by default.

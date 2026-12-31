@@ -16,6 +16,8 @@ locals {
   region     = data.aws_region.current.region
   key_arn    = one(data.aws_kms_key.this[*].arn)
 
+  arm_types           = "^(default_arm64|(a1|[a-z]+[0-9]+g[a-z-]*|p6e-gb[0-9a-z-]*)([.].*)?)$"
+  server_processors   = { for label, environment in var.compute_environments : label => anytrue([for type in environment.instance_types : can(regex(local.arm_types, type))]) ? "arm64" : "x86_64" if environment.runs_on != "fargate" }
   server_environments = { for label, environment in var.compute_environments : label => environment if environment.runs_on != "fargate" }
   server_kinds        = toset([for environment in values(local.server_environments) : environment.runs_on])
   environment_kinds   = { for label, environment in var.compute_environments : label => environment.runs_on == "fargate" && environment.spot ? "fargate_spot" : environment.runs_on }
@@ -54,6 +56,8 @@ locals {
     "32"   = [61440, 122880, 249856]
   }
 
+  job_sizes = { for label, job in var.job_definitions : label => { vcpus = coalesce(job.vcpus, job.runs_on == "ec2" ? 1 : 0.25), memory_mib = coalesce(job.memory_mib, 512) } }
+
   ecs_jobs       = { for label, job in var.job_definitions : label => job if job.runs_on != "eks" }
   shapes         = { for label, job in var.job_definitions : label => job.runs_on == "eks" ? "eks" : job.nodes > 1 ? "nodes" : length(job.sidecars) > 0 ? "ecs" : "container" }
   task_trust     = { "ecs-tasks.amazonaws.com" = { source_accounts = [local.account_id] } }
@@ -64,7 +68,7 @@ locals {
 
   container_specs = {
     for label, job in local.ecs_jobs : label => concat(
-      [{ name = "main", essential = true, image = job.image, command = job.command, vcpus = job.vcpus, memory_mib = job.memory_mib, gpus = job.gpus, user = job.user, read_only = job.readonly_root_filesystem, environment = job.environment, secrets = job.secrets, volumes = job.volumes }],
+      [{ name = "main", essential = true, image = job.image, command = job.command, vcpus = local.job_sizes[label].vcpus, memory_mib = local.job_sizes[label].memory_mib, gpus = job.gpus, user = job.user, read_only = job.readonly_root_filesystem, environment = job.environment, secrets = job.secrets, volumes = job.volumes }],
       [for name, sidecar in job.sidecars : { name = name, essential = sidecar.essential, image = sidecar.image, command = sidecar.command, vcpus = sidecar.vcpus, memory_mib = sidecar.memory_mib, gpus = 0, user = sidecar.user, read_only = sidecar.readonly_root_filesystem, environment = sidecar.environment, secrets = sidecar.secrets, volumes = {} }],
     )
   }
@@ -109,7 +113,7 @@ locals {
         executionRoleArn     = local.execution_role_arn
         ephemeralStorage     = job.ephemeral_storage_gib == null ? null : { sizeInGiB = job.ephemeral_storage_gib }
         networkConfiguration = job.runs_on == "fargate" ? { assignPublicIp = job.public_ip ? "ENABLED" : "DISABLED" } : null
-        runtimePlatform      = job.runs_on == "fargate" ? { cpuArchitecture = upper(job.architecture), operatingSystemFamily = "LINUX" } : null
+        runtimePlatform      = job.runs_on == "fargate" ? { cpuArchitecture = upper(coalesce(job.architecture, "arm64")), operatingSystemFamily = "LINUX" } : null
         enableExecuteCommand = job.execute_command ? true : null
         volumes = [
           for name, volume in job.volumes : {

@@ -369,7 +369,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_eks_node_group.this["main"].ami_type == "AL2023_ARM_64_STANDARD" && aws_eks_node_group.this["main"].capacity_type == "ON_DEMAND" && aws_eks_node_group.this["main"].scaling_config[0].min_size == 2 && aws_eks_node_group.this["main"].scaling_config[0].max_size == 4 && aws_eks_node_group.this["main"].scaling_config[0].desired_size == 2 && aws_eks_node_group.this["main"].version == "1.36" && aws_eks_node_group.this["main"].node_repair_config[0].enabled && aws_eks_node_group.this["main"].update_config[0].max_unavailable_percentage == 33
+    condition     = aws_eks_node_group.this["main"].ami_type == "AL2023_ARM_64_STANDARD" && aws_eks_node_group.this["main"].capacity_type == "ON_DEMAND" && aws_eks_node_group.this["main"].scaling_config[0].min_size == 1 && aws_eks_node_group.this["main"].scaling_config[0].max_size == 4 && aws_eks_node_group.this["main"].scaling_config[0].desired_size == 1 && aws_eks_node_group.this["main"].version == "1.36" && aws_eks_node_group.this["main"].node_repair_config[0].enabled && aws_eks_node_group.this["main"].update_config[0].max_unavailable_percentage == 33
     error_message = "The nodes must have their defaults."
   }
 
@@ -379,8 +379,8 @@ run "defaults" {
   }
 
   assert {
-    condition     = aws_launch_template.node["main"].instance_type == "m7g.large" && length(aws_launch_template.node["main"].block_device_mappings) == 1 && aws_launch_template.node["main"].block_device_mappings[0].device_name == "/dev/xvda" && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].encrypted == "true" && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].kms_key_id == var.kms_key_arn && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].volume_type == "gp3"
-    error_message = "The disk must be gp3 and encrypted."
+    condition     = aws_launch_template.node["main"].instance_type == "m7g.large" && length(aws_launch_template.node["main"].block_device_mappings) == 1 && aws_launch_template.node["main"].block_device_mappings[0].device_name == "/dev/xvda" && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].encrypted == "true" && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].kms_key_id == var.kms_key_arn && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].volume_type == "gp3" && aws_launch_template.node["main"].block_device_mappings[0].ebs[0].volume_size == 20
+    error_message = "The disk must be gp3, encrypted and 20 GiB."
   }
 
   assert {
@@ -600,6 +600,11 @@ run "everything" {
   }
 
   assert {
+    condition     = aws_launch_template.node["windows"].block_device_mappings[0].ebs[0].volume_size == 50 && aws_launch_template.node["bottle"].block_device_mappings[1].ebs[0].volume_size == 20
+    error_message = "Windows takes 50 GiB, and the disk for containers of Bottlerocket 20."
+  }
+
+  assert {
     condition     = jsonencode(local.cluster_policies) == jsonencode(["arn:aws:iam::aws:policy/AmazonEKSClusterPolicy", "arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"])
     error_message = "With Windows the cluster role must give addresses to the pods."
   }
@@ -770,6 +775,30 @@ run "default_of_finished_pods" {
     condition     = aws_eks_cluster.this.kube_controller_manager_config[0].pod_gc_controller_config[0].terminated_pod_gc_threshold == 12500
     error_message = "The default must be possible with every tier, to go back to standard."
   }
+}
+
+run "more_nodes" {
+  command   = apply
+  state_key = "more_nodes"
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], min_size = 3 } }
+  }
+
+  assert {
+    condition     = aws_eks_node_group.this["main"].scaling_config[0].min_size == 3 && aws_eks_node_group.this["main"].scaling_config[0].desired_size == 3
+    error_message = "More nodes when asked for."
+  }
+}
+
+run "refuses_iops_above_the_default_size" {
+  command = plan
+
+  variables {
+    node_groups = { main = { instance_types = ["m7g.large"], disk = { iops = 16000 } } }
+  }
+
+  expect_failures = [var.node_groups]
 }
 
 run "fast_disk" {

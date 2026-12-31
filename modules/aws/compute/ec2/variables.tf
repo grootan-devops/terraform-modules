@@ -129,11 +129,11 @@ variable "single" {
 }
 
 variable "group" {
-  description = "Servers in an Auto Scaling group with a launch template. Set this or single. subnet_ids: in at least two zones, except with one_zone. desired_size null leaves the number to the scaling. other_instance_types may be used too, in this order. public_ips gives each server a changing public address. warmup_seconds: how long a new server needs before it counts. max_age_days replaces older servers, 0 is off. scale_in_protection keeps servers when the group shrinks. termination_policies: which server goes first. wait_for_capacity: how long Terraform waits for healthy servers, 0 does not wait. bandwidth_weighting gives more of the bandwidth to the network (vpc-1) or the disks (ebs-1). license_arns count the servers in License Manager. suspended_processes pauses parts of the group while you look for a problem. on_abandoned_hook = retain keeps a server whose terminate hook ends with ABANDON, until you end it by hand, and terminate turns that off again."
+  description = "Servers in an Auto Scaling group with a launch template. Set this or single. subnet_ids: in at least two zones, except with one_zone. min_size is 1: when the one server fails, the app is down until a new one runs, and 2 or more turns high availability on. desired_size null leaves the number to the scaling. other_instance_types may be used too, in this order. public_ips gives each server a changing public address. warmup_seconds: how long a new server needs before it counts. max_age_days replaces older servers, 0 is off. scale_in_protection keeps servers when the group shrinks. termination_policies: which server goes first. wait_for_capacity: how long Terraform waits for healthy servers, 0 does not wait. bandwidth_weighting gives more of the bandwidth to the network (vpc-1) or the disks (ebs-1). license_arns count the servers in License Manager. suspended_processes pauses parts of the group while you look for a problem. on_abandoned_hook = retain keeps a server whose terminate hook ends with ABANDON, until you end it by hand, and terminate turns that off again."
   type = object({
     subnet_ids           = list(string)
     one_zone             = optional(bool, false)
-    min_size             = optional(number, 2)
+    min_size             = optional(number, 1)
     max_size             = optional(number, 4)
     desired_size         = optional(number, null)
     other_instance_types = optional(list(string), [])

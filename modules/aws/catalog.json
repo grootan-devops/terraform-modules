@@ -1540,7 +1540,7 @@
    "summary": "A place to run SQL on files in S3, on tables of the Glue catalog and on S3 Tables, without a server. One call makes one workgroup with its limits, saved queries, alarms and the IAM policies for the people and apps that use it.",
    "layer": "data",
    "create": "One for each team or app that asks questions with SQL",
-   "price_while_idle": "None. You pay for the data that a query reads",
+   "price_while_idle": "None. You pay for the data that a query reads. `capacity` has a price by the hour",
    "required": [
     "application",
     "environment",
@@ -1685,7 +1685,7 @@
    "summary": "One stream that collects records and delivers them by itself: to S3, Iceberg tables, Redshift, OpenSearch, Splunk or an HTTPS address. There are no servers and no code to run.",
    "layer": "data",
    "create": "One for each kind of record and destination",
-   "price_while_idle": "None. You pay for each GB",
+   "price_while_idle": "None. You pay for each GB. Delivery into a VPC (`vpc` of a destination) costs by the hour and zone",
    "required": [
     "application",
     "bucket",
@@ -2061,9 +2061,9 @@
     },
     "jobs[*].workers": {
      "dev": "2",
-     "uat": "5",
-     "preprod": "10",
-     "prod": "10"
+     "uat": "2",
+     "preprod": "2",
+     "prod": "2"
     },
     "jobs[*].flex": {
      "dev": "true",
@@ -2085,7 +2085,7 @@
    "summary": "A stream for live data: many apps write records, and several apps read the same records, each at its own pace. Records stay for 24 hours or longer, so a reader can stop and catch up.",
    "layer": "data",
    "create": "One for each kind of event that several apps read",
-   "price_while_idle": "`on_demand`: each stream by the hour. `provisioned`: each shard by the hour",
+   "price_while_idle": "`on_demand`: each stream by the hour. `provisioned`: each shard by the hour, more with `consumers` or longer `retention_hours`. `shard_metrics` by the month",
    "required": [
     "application",
     "environment",
@@ -2337,7 +2337,7 @@
      "from": [
       "network/vpc.subnet_ids_by_zone"
      ],
-     "for": "A private tier, one subnet for each zone"
+     "for": "A private tier, one subnet for each zone. The domain takes one zone for each data node, so one server uses only the first"
     },
     {
      "input": "security_group_ids",
@@ -2438,10 +2438,10 @@
    },
    "values": {
     "data_nodes.type": {
-     "dev": "\"t3.small.search\"",
+     "dev": "\"m7g.medium.search\"",
      "uat": "\"m7g.medium.search\"",
-     "preprod": "\"r7g.large.search\"",
-     "prod": "\"r7g.large.search\""
+     "preprod": "\"m7g.medium.search\"",
+     "prod": "\"m7g.medium.search\""
     },
     "logs.create": {
      "dev": "true",
@@ -2641,8 +2641,8 @@
     "units.min": {
      "dev": "1",
      "uat": "1",
-     "preprod": "2",
-     "prod": "2"
+     "preprod": "1",
+     "prod": "1"
     },
     "units.max": {
      "dev": "1",
@@ -2653,8 +2653,8 @@
     "persistent_buffer": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "logs.create": {
      "dev": "true",
@@ -2813,7 +2813,7 @@
      "dev": "0",
      "uat": "0",
      "preprod": "0",
-     "prod": "2"
+     "prod": "0"
     },
     "alarms.create": {
      "dev": "false",
@@ -3268,9 +3268,9 @@
    "values": {
     "serverless.base_capacity": {
      "dev": "4",
-     "uat": "8",
-     "preprod": "8",
-     "prod": "32"
+     "uat": "4",
+     "preprod": "4",
+     "prod": "4"
     },
     "serverless.max_capacity": {
      "dev": "8",
@@ -3515,7 +3515,7 @@
    "summary": "Servers: either **one server** that keeps its address and its data disks, or a **group** that grows, shrinks and replaces its servers by itself.",
    "layer": "app",
    "create": "One for each kind of server. Take `compute/ecs` first: it needs no patches and no login",
-   "price_while_idle": "Each running server and its disks",
+   "price_while_idle": "Each running server and its disks. Also without a running server: `capacity_reservation` and public addresses. `placement.tenancy = \"dedicated\"` adds a fee by the hour for the Region",
    "required": [
     "application",
     "environment",
@@ -3709,8 +3709,8 @@
     "detailed_monitoring": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "alarms.create": {
      "dev": "false",
@@ -4033,8 +4033,8 @@
     "cluster.container_insights": {
      "dev": "\"off\"",
      "uat": "\"basic\"",
-     "preprod": "\"enhanced\"",
-     "prod": "\"enhanced\""
+     "preprod": "\"basic\"",
+     "prod": "\"basic\""
     },
     "cluster.log_retention_in_days": {
      "dev": "3",
@@ -4044,9 +4044,9 @@
     },
     "services[*].copies.min": {
      "dev": "1",
-     "uat": "2",
-     "preprod": "2",
-     "prod": "3"
+     "uat": "1",
+     "preprod": "1",
+     "prod": "1"
     },
     "services[*].copies.max": {
      "dev": "2",
@@ -4074,7 +4074,7 @@
    "summary": "A Kubernetes cluster with everything that AWS runs for it: the control plane, groups of nodes, add-ons, rights for people and rights for apps.",
    "layer": "app",
    "create": "One for each environment, for all its apps. Only when you need Kubernetes itself: `compute/ecs` is simpler and has no price for the cluster",
-   "price_while_idle": "The control plane by the hour, and the nodes",
+   "price_while_idle": "The control plane by the hour, and the nodes. More by the hour for `capabilities`, a `control_plane.tier` above `standard`, `extended_support` and dedicated `placement.tenancy` of nodes",
    "required": [
     "access",
     "application",
@@ -4314,7 +4314,7 @@
    "summary": "One function that runs your code when something happens: with its role, its logs, a fixed address for callers and everything that starts it.",
    "layer": "app",
    "create": "One for each function",
-   "price_while_idle": "None. `provisioned_concurrency` and a capacity provider have a price by the hour",
+   "price_while_idle": "None. `provisioned_concurrency`, a capacity provider and `pollers` have a price by the hour, and `snap_start` for Python and .NET one for each stored snapshot",
    "required": [
     "application",
     "environment",
@@ -4837,7 +4837,7 @@
    "summary": "Creates one DAX cluster: a cache in your VPC in front of DynamoDB tables. Apps use the DAX client in place of the DynamoDB client and read items they already read before in microseconds, without a call to the table.",
    "layer": "data",
    "create": "One for all DynamoDB tables that an app reads very often",
-   "price_while_idle": "Each node by the hour",
+   "price_while_idle": "The one node by the hour, and each further node too",
    "required": [
     "application",
     "environment",
@@ -4917,8 +4917,8 @@
     "node_count": {
      "dev": "1",
      "uat": "1",
-     "preprod": "3",
-     "prod": "3"
+     "preprod": "1",
+     "prod": "1"
     },
     "alarms.create": {
      "dev": "false",
@@ -4934,7 +4934,7 @@
    "summary": "A database for documents (JSON) that apps use with the MongoDB drivers. AWS runs the servers and the storage.",
    "layer": "data",
    "create": "One for the databases of several small apps of an environment, or one for each app with much load",
-   "price_while_idle": "Each instance by the hour, and the storage",
+   "price_while_idle": "The one instance by the hour and the storage, and each further instance too",
    "required": [
     "application",
     "engine_version",
@@ -5054,9 +5054,9 @@
    "values": {
     "instances": {
      "dev": "{ a = {} }",
-     "uat": "{ a = {}, b = {} }",
-     "preprod": "{ a = {}, b = {} }",
-     "prod": "{ a = {}, b = {} }"
+     "uat": "{ a = {} }",
+     "preprod": "{ a = {} }",
+     "prod": "{ a = {} }"
     },
     "serverless.max_capacity": {
      "dev": "2",
@@ -5097,8 +5097,8 @@
     "performance_insights": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "alarms.create": {
      "dev": "false",
@@ -5484,7 +5484,7 @@
     "id": "Name of the cache, which is its ID in AWS. IAM users sign their token with it.",
     "arn": "ARN of the cache: a serverless cache, a replication group, or a cluster for Memcached on nodes.",
     "endpoint": "Address of the cache. For a cluster it is the primary, the configuration endpoint with cluster_mode, or the discovery endpoint for Memcached. Pass it with port to the environment variables of the app, for example in compute/lambda or compute/ecs.",
-    "reader_endpoint": "Address for reads, which may be a little old. serverless: use it with reader_port; null when AWS gives none. cluster: it spreads reads over the replicas; null with cluster_mode, where the client finds the replicas itself, and for Memcached.",
+    "reader_endpoint": "Address for reads, which may be a little old. serverless: use it with reader_port; null when AWS gives none. cluster: it spreads reads over the replicas, so without replicas use endpoint; null with cluster_mode, where the client finds the replicas itself, and for Memcached.",
     "port": "Port of the cache. Pass it to the rule of the cache in network/security-group.",
     "reader_port": "Port for reads: 6380, or 11212 for Memcached, with type serverless. Open it too in network/security-group: many clients connect to both ports. For a cluster it is the same as port.",
     "user_names": "Label of users to the name that the app uses for the login, for its environment variables. Empty without users.",
@@ -5684,7 +5684,7 @@
    "summary": "Creates one MemoryDB cluster: a database in memory that speaks the language of Valkey or Redis OSS. Unlike a cache, it is safe as the main place of your data: AWS writes every change to a log in several zones before it answers. One cluster can also run in up to five Regions.",
    "layer": "data",
    "create": "One for each app that keeps its main data in memory. For a cache take `database/elasticache`",
-   "price_while_idle": "Each node by the hour",
+   "price_while_idle": "The one node by the hour, and each further node too",
    "required": [
     "application",
     "engine_version",
@@ -5790,9 +5790,9 @@
    "values": {
     "replicas": {
      "dev": "0",
-     "uat": "1",
-     "preprod": "1",
-     "prod": "2"
+     "uat": "0",
+     "preprod": "0",
+     "prod": "0"
     },
     "backup_retention_days": {
      "dev": "0",
@@ -5820,7 +5820,7 @@
    "summary": "Creates one Neptune cluster: a graph database that you ask with Gremlin, openCypher or SPARQL. The size is serverless or fixed. It also gives a private endpoint, IAM policies and alarms to graphs of Neptune Analytics, which you make with the AWS CLI.",
    "layer": "data",
    "create": "One for all apps that use the same graph",
-   "price_while_idle": "Each instance by the hour, and the storage. Also serverless never pauses",
+   "price_while_idle": "The one instance by the hour and the storage, and each further instance too. Also serverless never pauses. A graph of `analytics_graphs`, made outside the module, costs by the hour",
    "required": [
     "application",
     "engine_version",
@@ -5980,9 +5980,9 @@
    "values": {
     "instances": {
      "dev": "{ a = {} }",
-     "uat": "{ a = {}, b = {} }",
-     "preprod": "{ a = {}, b = {} }",
-     "prod": "{ a = {}, b = {} }"
+     "uat": "{ a = {} }",
+     "preprod": "{ a = {} }",
+     "prod": "{ a = {} }"
     },
     "serverless.max_capacity": {
      "dev": "2.5",
@@ -6215,15 +6215,15 @@
    "values": {
     "instances": {
      "dev": "{ one = {} }",
-     "uat": "{ one = {}, two = {} }",
-     "preprod": "{ one = {}, two = {} }",
-     "prod": "{ one = {}, two = {} }"
+     "uat": "{ one = {} }",
+     "preprod": "{ one = {} }",
+     "prod": "{ one = {} }"
     },
     "serverless.min_capacity": {
      "dev": "0",
      "uat": "0",
-     "preprod": "0.5",
-     "prod": "2"
+     "preprod": "0",
+     "prod": "0"
     },
     "serverless.max_capacity": {
      "dev": "2",
@@ -6252,8 +6252,8 @@
     "insights": {
      "dev": "\"standard\"",
      "uat": "\"standard\"",
-     "preprod": "\"advanced\"",
-     "prod": "\"advanced\""
+     "preprod": "\"standard\"",
+     "prod": "\"standard\""
     },
     "updates.immediately": {
      "dev": "true",
@@ -6473,8 +6473,8 @@
     "multi_az": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "backup_retention_days": {
      "dev": "1",
@@ -6497,8 +6497,8 @@
     "insights": {
      "dev": "\"standard\"",
      "uat": "\"standard\"",
-     "preprod": "\"advanced\"",
-     "prod": "\"advanced\""
+     "preprod": "\"standard\"",
+     "prod": "\"standard\""
     },
     "updates.immediately": {
      "dev": "true",
@@ -6921,8 +6921,8 @@
     "detailed_metrics": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "alarms.create": {
      "dev": "false",
@@ -7143,8 +7143,8 @@
     "detailed_metrics": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "xray_tracing": {
      "dev": "false",
@@ -8038,10 +8038,11 @@
    "summary": "Receives mail with Amazon SES Mail Manager: an SMTP endpoint, a list of who gets mail, and rules that store, forward or refuse each mail. It does not use the older receipt rules of SES (API v1).",
    "layer": "app",
    "create": "One for all addresses and domains that get mail",
-   "price_while_idle": "The endpoint by the month, a high price also without mail",
+   "price_while_idle": "With `open` or `certificate` the endpoint by the month, a high price also without mail. With `password` none",
    "required": [
     "allowed_recipients",
     "application",
+    "connection",
     "environment",
     "name",
     "rules"
@@ -8053,7 +8054,6 @@
     "archive",
     "blocked_recipients",
     "blocked_sources",
-    "connection",
     "enabled",
     "encryption",
     "fips",
@@ -9295,7 +9295,7 @@
    "summary": "A VPN for people, run by AWS. A person signs in on their device and reaches networks of a VPC, or everything behind a transit gateway. With only the required inputs you get an endpoint that people can sign in to, with **no access to any network**: you add one authorization rule for each network and group. Connection logs and alarms are off.",
    "layer": "network",
    "create": "One for all people and all networks of an account. Rules decide who reaches what",
-   "price_while_idle": "Each network connection by the hour, also without users",
+   "price_while_idle": "Each network connection by the hour, also without users. One subnet or zone is one connection",
    "required": [
     "application",
     "authentication",
@@ -9306,7 +9306,6 @@
    ],
    "optional": [
     "alarms",
-    "allow_single_zone",
     "authorization_rules",
     "client_connect",
     "client_route_enforcement",
@@ -9375,7 +9374,7 @@
      "from": [
       "network/vpc.subnet_ids_by_zone"
      ],
-     "for": "One subnet for each zone that must work"
+     "for": "One subnet is enough. One more for each further zone that must work"
     },
     {
      "input": "vpc.security_group_ids",
@@ -9452,7 +9451,7 @@
    "summary": "Brings a website, an app or an API close to its visitors, over HTTPS, and keeps copies of files all over the world. One module makes a normal site, or one setup for many customers.",
    "layer": "app",
    "create": "One for each website or app with its own names",
-   "price_while_idle": "None. You pay for requests and traffic",
+   "price_while_idle": "None. You pay for requests and traffic. `static_ips` by the hour and `extra_metrics` by the month cost also without traffic",
    "required": [
     "application",
     "environment",
@@ -9630,8 +9629,8 @@
     "edge_locations": {
      "dev": "\"cheapest\"",
      "uat": "\"cheapest\"",
-     "preprod": "\"all\"",
-     "prod": "\"all\""
+     "preprod": "\"cheapest\"",
+     "prod": "\"cheapest\""
     },
     "logs.create": {
      "dev": "true",
@@ -9648,8 +9647,8 @@
     "extra_metrics": {
      "dev": "false",
      "uat": "false",
-     "preprod": "true",
-     "prod": "true"
+     "preprod": "false",
+     "prod": "false"
     },
     "alarms.create": {
      "dev": "false",
@@ -9828,7 +9827,7 @@
    "summary": "One module for every load balancer of AWS. `type` says which one: `application` for websites and APIs, `network` for databases and other TCP or UDP, `gateway` for firewall appliances. It also makes target groups without a load balancer.",
    "layer": "app",
    "create": "One for several apps of an environment, with a rule for each name or path",
-   "price_while_idle": "Each load balancer by the hour",
+   "price_while_idle": "Each load balancer by the hour, also its public IPv4 addresses, `reserved_capacity_units` and `trust_stores`",
    "required": [
     "application",
     "environment",
@@ -10038,7 +10037,7 @@
    "summary": "Blocks or reports DNS queries of your VPCs. You write rule groups and rules, and say which VPC each group filters. A rule matches your own domains, a domain list that AWS manages, or a threat that AWS detects, such as DNS tunneling.",
    "layer": "network",
    "create": "One set of rule groups for all VPCs of a Region",
-   "price_while_idle": "Your own domain lists by the month. Else you pay for queries",
+   "price_while_idle": "Your own domain lists by the month, and `threat` rules by the hour for each VPC. Else you pay for queries",
    "required": [
     "application",
     "environment",
@@ -10757,7 +10756,7 @@
    "summary": "Creates a transit gateway, the hub that connects VPCs, offices, remote users and other Regions, and **all routing inside it**. One table in the code shows who can reach whom.",
    "layer": "account",
    "create": "One for each Region, in the account of the network team. All VPCs, offices and other Regions meet there",
-   "price_while_idle": "None for the hub. Each attachment by the hour",
+   "price_while_idle": "None for the hub. Each attachment by the hour, also of `peerings`, and with `encryption_support` each attached VPC",
    "required": [
     "application",
     "environment",
@@ -11124,14 +11123,14 @@
     "nat.mode": {
      "dev": "\"single_zone\"",
      "uat": "\"single_zone\"",
-     "preprod": "\"regional\"",
-     "prod": "\"regional\""
+     "preprod": "\"single_zone\"",
+     "prod": "\"single_zone\""
     },
     "nat.zone": {
      "dev": "\"<zone>\"",
      "uat": "\"<zone>\"",
-     "preprod": null,
-     "prod": null
+     "preprod": "\"<zone>\"",
+     "prod": "\"<zone>\""
     },
     "gateway_endpoints.s3.enabled": {
      "dev": "true",
@@ -11319,7 +11318,7 @@
    "summary": "Offers your service behind a Network or Gateway Load Balancer to other VPCs and accounts through AWS PrivateLink. The consumers create an endpoint with `network/vpc-endpoint`. No VPC peering, no routes and no overlapping address problems.",
    "layer": "app",
    "create": "One for each service that you offer to other VPCs or accounts",
-   "price_while_idle": "None for you, only the load balancer. Who connects pays for the endpoint",
+   "price_while_idle": "None for you, only the load balancer, and by the hour each other Region of `supported_regions` from which an endpoint is connected. Who connects pays for the endpoint",
    "required": [
     "application",
     "environment",
@@ -11411,7 +11410,7 @@
    "summary": "VPC Lattice is a network service of AWS that lets apps call HTTP services, and open private databases, in other VPCs and accounts by name, without connecting the networks to each other. Use it when several teams, VPCs or accounts share single services or databases, and use peering, a transit gateway or a load balancer when you need whole networks or visitors from the internet.",
    "layer": "app",
    "create": "One service network for each environment. Each team adds its own services to it",
-   "price_while_idle": "Each service by the hour. A resource gateway has no fixed price for you",
+   "price_while_idle": "Each service and each resource in a service network by the hour. A resource gateway has no fixed price for you",
    "required": [
     "application",
     "environment",
@@ -11701,7 +11700,7 @@
    "summary": "Connects offices and data centres to AWS over encrypted tunnels. One call is one place where the VPN ends in AWS, with a map of connections, so ten offices need one call. Each connection has two tunnels.",
    "layer": "network",
    "create": "One for each place where the VPN ends in AWS, with all offices in it",
-   "price_while_idle": "Each connection by the hour",
+   "price_while_idle": "Each connection by the hour, with the public IPv4 addresses of its tunnels. More for a transit gateway attachment, `vpn_concentrator`, `bandwidth = \"large\"` and `acceleration`",
    "required": [
     "application",
     "connections",
@@ -14941,7 +14940,7 @@
    "summary": "A shared file system for servers, containers and functions. Many can read and write the same files at the same time, over several zones.",
    "layer": "data",
    "create": "One for the files that several servers, containers or functions of an app share. For one user of the files take a bucket",
-   "price_while_idle": "Storage, and the daily backup",
+   "price_while_idle": "Storage, and the daily backup. `throughput` in the mode `provisioned` has a fixed price",
    "required": [
     "application",
     "environment",

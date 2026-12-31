@@ -107,12 +107,12 @@ variable "instance_class" {
 }
 
 variable "instances" {
-  description = "Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; 1 is the default. {} only with global.id: a copy of the data without any instance."
+  description = "Instances of the cluster by your own label, 1 to 16. By default one, which writes and reads: when it fails, the database is down until AWS has made a new one. For high availability add a second entry: it goes to another zone, reads, and takes over. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; 1 is the default. {} only with global.id: a copy of the data without any instance."
   type = map(object({
     instance_class = optional(string, null)
     promotion_tier = optional(number, 1)
   }))
-  default  = { a = {}, b = {} }
+  default  = { a = {} }
   nullable = false
 
   validation {
@@ -306,7 +306,7 @@ variable "io_optimized" {
 }
 
 variable "parameters" {
-  description = "More parameters of DocumentDB by name: change_stream_log_retention_duration (seconds, 3600 to 604800), default_collection_compression, planner_version, profiler_sampling_rate (0 to 1) and ttl_monitor. Those for TLS and logs have their own inputs. They count at once."
+  description = "More parameters of DocumentDB by name: change_stream_log_retention_duration (seconds, 3600 to 604800), default_collection_compression (compression of new collections: enabled or disabled on 5.0, where the module sets enabled; zstd, lz4 or disabled on 8.0, where AWS uses zstd), planner_version, profiler_sampling_rate (0 to 1) and ttl_monitor. Those for TLS and logs have their own inputs. They count at once."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -314,6 +314,11 @@ variable "parameters" {
   validation {
     condition     = length(setsubtract(keys(var.parameters), ["change_stream_log_retention_duration", "default_collection_compression", "planner_version", "profiler_sampling_rate", "ttl_monitor"])) == 0
     error_message = "parameters takes change_stream_log_retention_duration, default_collection_compression, planner_version, profiler_sampling_rate and ttl_monitor. For tls use minimum_tls, and for audit_logs, profiler and profiler_threshold_ms use logs. Got ${join(", ", keys(var.parameters))}."
+  }
+
+  validation {
+    condition     = try(contains(startswith(var.engine_version, "5.") ? ["enabled", "disabled"] : ["zstd", "lz4", "disabled"], var.parameters["default_collection_compression"]), !contains(keys(var.parameters), "default_collection_compression"))
+    error_message = "parameters: default_collection_compression must be enabled or disabled on 5.0, and zstd, lz4 or disabled on 8.0. Got ${jsonencode(var.parameters)} with engine_version ${var.engine_version}."
   }
 
   validation {

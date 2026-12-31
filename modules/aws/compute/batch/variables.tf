@@ -54,7 +54,7 @@ variable "tags" {
 }
 
 variable "compute_environments" {
-  description = "Where jobs run, by your own label. runs_on: fargate (no servers), ec2 (own servers) or eks (own servers in eks_cluster). subnet_ids: in two zones, or one_zone = true. max_vcpus: the limit for all jobs together, also of the cost. spot = true is cheaper, but AWS can stop a job at any time. enabled = false takes no new jobs. The rest is only for ec2 and eks: instance_types (types, families, default_x86_64 or default_arm64), min_vcpus (always running, always paid), gpu, detailed_monitoring (numbers of each server every minute, which costs money), image_id, root_disk, user_data in the MIME multi-part format, placement_group, max_price_percent (of the normal price, for spot), public_ips allows subnets that give public addresses, and update says what happens to running jobs when the servers are replaced."
+  description = "Where jobs run, by your own label. runs_on: fargate (no servers), ec2 (own servers) or eks (own servers in eks_cluster). subnet_ids: in two zones, or one_zone = true. max_vcpus: the limit for all jobs together, also of the cost. spot = true is cheaper, but AWS can stop a job at any time. enabled = false takes no new jobs. The rest is only for ec2 and eks: instance_types (types, families, default_arm64 or default_x86_64; left out it is default_arm64, ARM servers, so build the images for ARM), min_vcpus (always running, always paid), gpu (needs instance_types with GPUs), detailed_monitoring (numbers of each server every minute, which costs money), image_id, root_disk (size left out: 30 GiB on ec2 and 20 GiB on eks, the size of the image of AWS), user_data in the MIME multi-part format, placement_group, max_price_percent (of the normal price, for spot), public_ips allows subnets that give public addresses, and update says what happens to running jobs when the servers are replaced."
   type = map(object({
     runs_on             = optional(string, "fargate")
     subnet_ids          = list(string)
@@ -64,7 +64,7 @@ variable "compute_environments" {
     enabled             = optional(bool, true)
     one_zone            = optional(bool, false)
     public_ips          = optional(bool, false)
-    instance_types      = optional(set(string), ["default_x86_64"])
+    instance_types      = optional(set(string), ["default_arm64"])
     min_vcpus           = optional(number, 0)
     gpu                 = optional(bool, false)
     detailed_monitoring = optional(bool, false)
@@ -74,7 +74,7 @@ variable "compute_environments" {
     max_price_percent   = optional(number, null)
     root_disk = optional(object({
       device_name = optional(string, "/dev/xvda")
-      size        = optional(number, 30)
+      size        = optional(number, null)
       iops        = optional(number, 3000)
       throughput  = optional(number, 125)
     }), {})
@@ -116,8 +116,8 @@ variable "compute_environments" {
   }
 
   validation {
-    condition     = length([for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.detailed_monitoring && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_x86_64"])))]) == 0
-    error_message = "compute_environments on fargate have no servers: leave out instance_types, min_vcpus, gpu, detailed_monitoring, public_ips, image_id, user_data, placement_group and max_price_percent. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.detailed_monitoring && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_x86_64"])))])}."
+    condition     = length([for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.detailed_monitoring && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_arm64"])))]) == 0
+    error_message = "compute_environments on fargate have no servers: leave out instance_types, min_vcpus, gpu, detailed_monitoring, public_ips, image_id, user_data, placement_group and max_price_percent. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(item.runs_on != "fargate" || (item.min_vcpus == 0 && !item.gpu && !item.detailed_monitoring && !item.public_ips && item.image_id == null && item.user_data == null && item.placement_group == null && item.max_price_percent == null && item.instance_types == toset(["default_arm64"])))])}."
   }
 
   validation {
@@ -126,8 +126,13 @@ variable "compute_environments" {
   }
 
   validation {
-    condition     = length([for label, item in var.compute_environments : label if !(length(setintersection(item.instance_types, ["default_x86_64", "default_arm64"])) < 2)]) == 0
-    error_message = "compute_environments instance_types cannot mix x86 and ARM. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(length(setintersection(item.instance_types, ["default_x86_64", "default_arm64"])) < 2)])}."
+    condition     = length([for label, item in var.compute_environments : label if !(length(distinct([for type in item.instance_types : can(regex(local.arm_types, type))])) <= 1)]) == 0
+    error_message = "compute_environments instance_types cannot mix x86 and ARM. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(length(distinct([for type in item.instance_types : can(regex(local.arm_types, type))])) <= 1)])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.compute_environments : label if !(!item.gpu || item.image_id != null || !anytrue([for type in item.instance_types : can(regex(local.arm_types, type))]))]) == 0
+    error_message = "compute_environments with gpu = true need instance_types with x86 GPUs, such as g6 or p5: the default is ARM without GPUs, and the GPU image of AWS does not run on Graviton. Only an image_id of your own may use ARM. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(!item.gpu || item.image_id != null || !anytrue([for type in item.instance_types : can(regex(local.arm_types, type))]))])}."
   }
 
   validation {
@@ -146,8 +151,8 @@ variable "compute_environments" {
   }
 
   validation {
-    condition     = length([for label, item in var.compute_environments : label if !(can(regex("^/dev/[a-z0-9/]+$", item.root_disk.device_name)) && item.root_disk.size >= 30 && item.root_disk.size <= 65536 && item.root_disk.iops >= 3000 && item.root_disk.iops <= 80000 && item.root_disk.throughput >= 125 && item.root_disk.throughput <= 2000)]) == 0
-    error_message = "compute_environments root_disk takes device_name /dev/..., size 30 to 65536, iops 3000 to 80000 and throughput 125 to 2000. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(can(regex("^/dev/[a-z0-9/]+$", item.root_disk.device_name)) && item.root_disk.size >= 30 && item.root_disk.size <= 65536 && item.root_disk.iops >= 3000 && item.root_disk.iops <= 80000 && item.root_disk.throughput >= 125 && item.root_disk.throughput <= 2000)])}."
+    condition     = length([for label, item in var.compute_environments : label if !(can(regex("^/dev/[a-z0-9/]+$", item.root_disk.device_name)) && coalesce(item.root_disk.size, item.runs_on == "eks" ? 20 : 30) >= (item.runs_on == "eks" ? 20 : 30) && coalesce(item.root_disk.size, 30) <= 65536 && item.root_disk.iops >= 3000 && item.root_disk.iops <= 80000 && item.root_disk.throughput >= 125 && item.root_disk.throughput <= 2000)]) == 0
+    error_message = "compute_environments root_disk takes device_name /dev/..., size from 30 (from 20 with runs_on eks) to 65536, iops 3000 to 80000 and throughput 125 to 2000. Invalid: ${join(", ", [for label, item in var.compute_environments : label if !(can(regex("^/dev/[a-z0-9/]+$", item.root_disk.device_name)) && coalesce(item.root_disk.size, item.runs_on == "eks" ? 20 : 30) >= (item.runs_on == "eks" ? 20 : 30) && coalesce(item.root_disk.size, 30) <= 65536 && item.root_disk.iops >= 3000 && item.root_disk.iops <= 80000 && item.root_disk.throughput >= 125 && item.root_disk.throughput <= 2000)])}."
   }
 
   validation {
@@ -235,6 +240,11 @@ variable "job_queues" {
   }
 
   validation {
+    condition     = length([for label, item in var.job_queues : label if !(length(distinct([for key in item.compute_environments : local.server_processors[key] if contains(keys(local.server_processors), key)])) <= 1)]) == 0
+    error_message = "job_queues cannot mix x86 and ARM servers. instance_types left out is default_arm64: give all environments of the queue the same processor. Invalid: ${join(", ", [for label, item in var.job_queues : label if !(length(distinct([for key in item.compute_environments : local.server_processors[key] if contains(keys(local.server_processors), key)])) <= 1)])}."
+  }
+
+  validation {
     condition     = length([for label, item in var.job_queues : label if !(item.priority >= 0 && item.priority <= 1000 && floor(item.priority) == item.priority)]) == 0
     error_message = "job_queues priority must be a whole number from 0 to 1000. Invalid: ${join(", ", [for label, item in var.job_queues : label if !(item.priority >= 0 && item.priority <= 1000 && floor(item.priority) == item.priority)])}."
   }
@@ -251,15 +261,15 @@ variable "job_queues" {
 }
 
 variable "job_definitions" {
-  description = "What runs, by your own label. runs_on must match the environment. vcpus and memory_mib: for fargate only the pairs of the README. environment: no secrets. secrets: variable to the ARN of a secret or an SSM parameter. volumes: empty space by default, in memory with in_memory (only eks), or efs. run_as_non_root: Kubernetes refuses to start the container as root (only eks). sidecars: more containers of the same job. nodes above 1 runs one job on several servers at once, only on ec2. timeout_seconds = 0 is no limit. retry_rules: up to 5, the first match counts. role, managed_policy_arns and inline_policies are the rights of your code. For eks, service_account gives the rights. See the README for each field."
+  description = "What runs, by your own label. runs_on must match the environment. vcpus and memory_mib: left out they are the smallest size, 0.25 vCPU (1 on ec2, which takes whole ones) and 512 MiB; for fargate only the pairs of the README. architecture: arm64 or x86_64, and the image must be built for it. Left out, a fargate job runs on arm64, and a job on ec2 or eks follows the instance_types of its environment. environment: no secrets. secrets: variable to the ARN of a secret or an SSM parameter. volumes: empty space by default, in memory with in_memory (only eks), or efs. run_as_non_root: Kubernetes refuses to start the container as root (only eks). sidecars: more containers of the same job. nodes above 1 runs one job on several servers at once, only on ec2. timeout_seconds = 0 is no limit. retry_rules: up to 5, the first match counts. role, managed_policy_arns and inline_policies are the rights of your code. For eks, service_account gives the rights. See the README for each field."
   type = map(object({
     image                    = string
     runs_on                  = optional(string, "fargate")
     command                  = optional(list(string), [])
-    vcpus                    = optional(number, 1)
-    memory_mib               = optional(number, 2048)
+    vcpus                    = optional(number, null)
+    memory_mib               = optional(number, null)
     gpus                     = optional(number, 0)
-    architecture             = optional(string, "x86_64")
+    architecture             = optional(string, null)
     user                     = optional(string, null)
     run_as_non_root          = optional(bool, false)
     readonly_root_filesystem = optional(bool, true)
@@ -314,8 +324,13 @@ variable "job_definitions" {
   }
 
   validation {
-    condition     = length([for label, item in var.job_definitions : label if !(contains(["fargate", "ec2", "eks"], item.runs_on) && contains(["x86_64", "arm64"], item.architecture))]) == 0
-    error_message = "job_definitions runs_on must be fargate, ec2 or eks, and architecture x86_64 or arm64. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(contains(["fargate", "ec2", "eks"], item.runs_on) && contains(["x86_64", "arm64"], item.architecture))])}."
+    condition     = length([for label, item in var.job_definitions : label if !(contains(["fargate", "ec2", "eks"], item.runs_on) && contains(["x86_64", "arm64"], coalesce(item.architecture, "arm64")))]) == 0
+    error_message = "job_definitions runs_on must be fargate, ec2 or eks, and architecture x86_64 or arm64. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(contains(["fargate", "ec2", "eks"], item.runs_on) && contains(["x86_64", "arm64"], coalesce(item.architecture, "arm64")))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on == "fargate" || item.architecture == null || length([for environment in values(var.compute_environments) : environment if environment.runs_on == item.runs_on]) == 0 ? true : contains([for key, processor in local.server_processors : processor if var.compute_environments[key].runs_on == item.runs_on], item.architecture))]) == 0
+    error_message = "job_definitions architecture must be the processor of an environment with the same runs_on, and instance_types left out is default_arm64. Set instance_types of the environment, such as default_x86_64, or leave architecture out. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on == "fargate" || item.architecture == null || length([for environment in values(var.compute_environments) : environment if environment.runs_on == item.runs_on]) == 0 ? true : contains([for key, processor in local.server_processors : processor if var.compute_environments[key].runs_on == item.runs_on], item.architecture))])}."
   }
 
   validation {
@@ -324,13 +339,13 @@ variable "job_definitions" {
   }
 
   validation {
-    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on != "fargate" || contains(lookup(local.fargate_sizes, tostring(sum(concat([item.vcpus], [for sidecar in values(item.sidecars) : sidecar.vcpus]))), []), sum(concat([item.memory_mib], [for sidecar in values(item.sidecars) : sidecar.memory_mib]))))]) == 0
-    error_message = "job_definitions on fargate need a pair of vcpus and memory_mib that Fargate offers, together with all sidecars. See the README. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on != "fargate" || contains(lookup(local.fargate_sizes, tostring(sum(concat([item.vcpus], [for sidecar in values(item.sidecars) : sidecar.vcpus]))), []), sum(concat([item.memory_mib], [for sidecar in values(item.sidecars) : sidecar.memory_mib]))))])}."
+    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on != "fargate" || contains(lookup(local.fargate_sizes, tostring(sum(concat([coalesce(item.vcpus, 0.25)], [for sidecar in values(item.sidecars) : sidecar.vcpus]))), []), sum(concat([coalesce(item.memory_mib, 512)], [for sidecar in values(item.sidecars) : sidecar.memory_mib]))))]) == 0
+    error_message = "job_definitions on fargate need a pair of vcpus and memory_mib that Fargate offers, together with all sidecars. Left out they are 0.25 and 512, and 0.25 vCPU takes at most 2048: for more memory set vcpus too. See the README. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on != "fargate" || contains(lookup(local.fargate_sizes, tostring(sum(concat([coalesce(item.vcpus, 0.25)], [for sidecar in values(item.sidecars) : sidecar.vcpus]))), []), sum(concat([coalesce(item.memory_mib, 512)], [for sidecar in values(item.sidecars) : sidecar.memory_mib]))))])}."
   }
 
   validation {
-    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on == "fargate" || (item.vcpus > 0 && item.memory_mib >= 4 && (item.runs_on == "eks" ? floor(item.vcpus * 4) == item.vcpus * 4 : floor(item.vcpus) == item.vcpus && alltrue([for sidecar in values(item.sidecars) : sidecar.vcpus >= 1 && floor(sidecar.vcpus) == sidecar.vcpus && sidecar.memory_mib >= 4]))))]) == 0
-    error_message = "job_definitions need whole vcpus on ec2, steps of 0.25 on eks, and at least 4 MiB of memory. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on == "fargate" || (item.vcpus > 0 && item.memory_mib >= 4 && (item.runs_on == "eks" ? floor(item.vcpus * 4) == item.vcpus * 4 : floor(item.vcpus) == item.vcpus && alltrue([for sidecar in values(item.sidecars) : sidecar.vcpus >= 1 && floor(sidecar.vcpus) == sidecar.vcpus && sidecar.memory_mib >= 4]))))])}."
+    condition     = length([for label, item in var.job_definitions : label if !(item.runs_on == "fargate" || (coalesce(item.vcpus, 1) > 0 && coalesce(item.memory_mib, 512) >= 4 && (item.runs_on == "eks" ? floor(coalesce(item.vcpus, 0.25) * 4) == coalesce(item.vcpus, 0.25) * 4 : floor(coalesce(item.vcpus, 1)) == coalesce(item.vcpus, 1) && alltrue([for sidecar in values(item.sidecars) : sidecar.vcpus >= 1 && floor(sidecar.vcpus) == sidecar.vcpus && sidecar.memory_mib >= 4]))))]) == 0
+    error_message = "job_definitions need whole vcpus on ec2, steps of 0.25 on eks, and at least 4 MiB of memory. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(item.runs_on == "fargate" || (coalesce(item.vcpus, 1) > 0 && coalesce(item.memory_mib, 512) >= 4 && (item.runs_on == "eks" ? floor(coalesce(item.vcpus, 0.25) * 4) == coalesce(item.vcpus, 0.25) * 4 : floor(coalesce(item.vcpus, 1)) == coalesce(item.vcpus, 1) && alltrue([for sidecar in values(item.sidecars) : sidecar.vcpus >= 1 && floor(sidecar.vcpus) == sidecar.vcpus && sidecar.memory_mib >= 4]))))])}."
   }
 
   validation {
@@ -354,8 +369,8 @@ variable "job_definitions" {
   }
 
   validation {
-    condition     = length([for label, item in var.job_definitions : label if !(length([for volume in values(item.volumes) : volume if volume.in_memory]) == 0 || (item.runs_on == "eks" && sum([for volume in values(item.volumes) : volume.in_memory ? volume.size_gib : 0]) * 1024 <= item.memory_mib))]) == 0
-    error_message = "job_definitions volumes with in_memory are only for eks, and their size_gib together must fit into memory_mib, because it counts as memory of the container. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(length([for volume in values(item.volumes) : volume if volume.in_memory]) == 0 || (item.runs_on == "eks" && sum([for volume in values(item.volumes) : volume.in_memory ? volume.size_gib : 0]) * 1024 <= item.memory_mib))])}."
+    condition     = length([for label, item in var.job_definitions : label if !(length([for volume in values(item.volumes) : volume if volume.in_memory]) == 0 || (item.runs_on == "eks" && sum([for volume in values(item.volumes) : volume.in_memory ? volume.size_gib : 0]) * 1024 <= coalesce(item.memory_mib, 512)))]) == 0
+    error_message = "job_definitions volumes with in_memory are only for eks, and their size_gib together must fit into memory_mib (512 when left out), because it counts as memory of the container. Invalid: ${join(", ", [for label, item in var.job_definitions : label if !(length([for volume in values(item.volumes) : volume if volume.in_memory]) == 0 || (item.runs_on == "eks" && sum([for volume in values(item.volumes) : volume.in_memory ? volume.size_gib : 0]) * 1024 <= coalesce(item.memory_mib, 512)))])}."
   }
 
   validation {
@@ -451,6 +466,11 @@ variable "schedules" {
   }
 
   validation {
+    condition     = length([for label, item in var.schedules : label if !(try(var.job_definitions[item.job_definition].runs_on == "fargate" || var.job_definitions[item.job_definition].architecture == null ? true : local.server_processors[var.job_queues[item.job_queue].compute_environments[0]] == var.job_definitions[item.job_definition].architecture, true))]) == 0
+    error_message = "schedules job_definition on ec2 or eks has another architecture than the servers of its job_queue. Set instance_types of the environment (left out: default_arm64), or leave architecture out. Invalid: ${join(", ", [for label, item in var.schedules : label if !(try(var.job_definitions[item.job_definition].runs_on == "fargate" || var.job_definitions[item.job_definition].architecture == null ? true : local.server_processors[var.job_queues[item.job_queue].compute_environments[0]] == var.job_definitions[item.job_definition].architecture, true))])}."
+  }
+
+  validation {
     condition     = length([for label, item in var.schedules : label if !((length(item.command) == 0 && length(item.environment) == 0) || try(var.job_definitions[item.job_definition].runs_on != "eks" && var.job_definitions[item.job_definition].nodes == 1 && length(var.job_definitions[item.job_definition].sidecars) == 0, false))]) == 0
     error_message = "schedules command and environment need a job with one container and one node, not on eks. Use parameters. Invalid: ${join(", ", [for label, item in var.schedules : label if !((length(item.command) == 0 && length(item.environment) == 0) || try(var.job_definitions[item.job_definition].runs_on != "eks" && var.job_definitions[item.job_definition].nodes == 1 && length(var.job_definitions[item.job_definition].sidecars) == 0, false))])}."
   }
@@ -499,6 +519,11 @@ variable "events" {
   validation {
     condition     = length([for label, item in var.events : label if !(can(regex("^[a-z][a-z0-9-]{0,17}$", label)))]) == 0
     error_message = "events labels start with a lowercase letter and have at most 18 lowercase letters, digits and -. Invalid: ${join(", ", [for label, item in var.events : label if !(can(regex("^[a-z][a-z0-9-]{0,17}$", label)))])}."
+  }
+
+  validation {
+    condition     = length([for label, item in var.events : label if !(try(var.job_definitions[item.job_definition].runs_on == "fargate" || var.job_definitions[item.job_definition].architecture == null ? true : local.server_processors[var.job_queues[item.job_queue].compute_environments[0]] == var.job_definitions[item.job_definition].architecture, true))]) == 0
+    error_message = "events job_definition on ec2 or eks has another architecture than the servers of its job_queue. Set instance_types of the environment (left out: default_arm64), or leave architecture out. Invalid: ${join(", ", [for label, item in var.events : label if !(try(var.job_definitions[item.job_definition].runs_on == "fargate" || var.job_definitions[item.job_definition].architecture == null ? true : local.server_processors[var.job_queues[item.job_queue].compute_environments[0]] == var.job_definitions[item.job_definition].architecture, true))])}."
   }
 
   validation {

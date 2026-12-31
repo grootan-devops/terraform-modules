@@ -3,12 +3,12 @@
 Creates one Neptune cluster: a graph database that you ask with Gremlin, openCypher or SPARQL. The size is serverless or fixed. It also gives a
 private endpoint, IAM policies and alarms to graphs of Neptune Analytics, which you make with the AWS CLI.
 
-With only the required inputs you get two instances in two zones, one that writes and one that reads and takes over when the first one fails.
+With only the required inputs you get one instance, which writes and reads.
 The data is encrypted with your KMS key, every query needs an IAM identity, backups are kept for 7 days, and AWS refuses to delete the cluster.
 Logs, alarms, graphs for analysis and copies in other Regions are off.
 
 > **You pay for every instance and every hour, also when nobody sends a query.** A serverless instance goes down to `min_capacity`, never to
-> zero. For tests use `instances = { a = {} }` with `db.t4g.medium` or a small serverless range. See
+> zero. For tests use `db.t4g.medium` or a small serverless range, and the one instance of the default. See
 > [prices](https://aws.amazon.com/neptune/pricing/).
 
 **A graph for analysis needs a cluster here.** The module always makes the cluster, so a graph of Neptune Analytics alone is not possible with it.
@@ -19,7 +19,7 @@ Logs, alarms, graphs for analysis and copies in other Regions are off.
 | --- | --- |
 | Layer | `data` |
 | Create it | One for all apps that use the same graph |
-| Price while idle | Each instance by the hour, and the storage. Also serverless never pauses |
+| Price while idle | The one instance by the hour and the storage, and each further instance too. Also serverless never pauses. A graph of `analytics_graphs`, made outside the module, costs by the hour |
 
 ## Connects to
 
@@ -47,7 +47,7 @@ Logs, alarms, graphs for analysis and copies in other Regions are off.
 
 | Input | dev | uat | preprod | prod |
 | --- | --- | --- | --- | --- |
-| `instances` | `{ a = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` | `{ a = {}, b = {} }` |
+| `instances` | `{ a = {} }` | `{ a = {} }` | `{ a = {} }` | `{ a = {} }` |
 | `serverless.max_capacity` | `2.5` | `4` | `16` | `32` |
 | `backup_retention_days` | `1` | `7` | `14` | `35` |
 | `deletion_protection` | `false` | `true` | `true` | `true` |
@@ -56,7 +56,7 @@ Logs, alarms, graphs for analysis and copies in other Regions are off.
 | `logs.retention_days` | `3` | `14` | `30` | `90` |
 | `alarms.create` | `false` | `true` | `true` | `true` |
 
-`instance_class = "db.serverless"` in every environment, or a fixed size in preprod and prod when the load is even. IAM login and TLS are on everywhere.
+`instance_class = "db.serverless"` in every environment, or a fixed size in preprod and prod when the load is even. IAM login and TLS are on everywhere. If the only instance fails, the database is down until AWS has made a new one, which usually takes less than 10 minutes. The data stays: the storage has copies in several zones. Only when somebody asks for high availability: a second entry, `instances = { a = {}, b = {} }`.
 
 ## Architecture & Managed Resources
 
@@ -107,10 +107,11 @@ flowchart LR
 
 | You need | Use |
 | --- | --- |
-| Production with steady traffic | `instance_class = "db.r8g.large"` or larger, two or three instances |
+| Production with steady traffic | `instance_class = "db.r8g.large"` or larger |
+| High availability | A second entry in `instances`, such as `{ a = {}, b = {} }` |
 | Traffic that goes up and down, or that you do not know yet | `instance_class = "db.serverless"` with `serverless` |
-| A test | `instances = { a = {} }` with `db.t4g.medium`, or `serverless = { max_capacity = 2.5 }` |
-| More reads | More entries in `instances`, or `reader_auto_scaling` |
+| A test | `db.t4g.medium`, or `serverless = { max_capacity = 2.5 }`, one instance (the default) |
+| More reads | More entries in `instances`, or `reader_auto_scaling` with two or more of them |
 | More writes | A larger `instance_class`. Only one instance writes |
 | Reports that must not slow down the app | An own instance with `promotion_tier = 15` and an entry in `endpoints` |
 | Files from S3 in the graph | `associated_roles`, `loader_policy_json` and an S3 gateway endpoint in the VPC |
@@ -126,7 +127,7 @@ flowchart LR
   `aws neptune failover-db-cluster --db-cluster-identifier <name> --target-db-instance-identifier <instance>`. The next plan does not undo this.
 - **Zones:** the module puts the instances into the zones of `subnet_ids`, one after the other in the order of their labels. This happens only when an
   instance is made. A new subnet or label never moves an existing one.
-- **One instance is cheaper and riskier.** When it fails, AWS makes a new one, which usually takes less than 10 minutes. With a second one, it usually
+- **One instance is the default. It is cheaper and riskier.** When it fails, AWS makes a new one, which usually takes less than 10 minutes. With a second one, it usually
   takes less than 2 minutes. The data is safe in both cases: AWS keeps six copies in three zones.
 - **Removing a label deletes that instance**, also with `deletion_protection`. If it was the writer, another one takes over with a short outage.
 - Use the same size for all instances that may take over. A reader that is too small falls behind and restarts.
@@ -145,6 +146,7 @@ flowchart LR
 
 ### Auto scaling
 
+- It needs at least two entries in `instances`.
 - It adds a reader when the average CPU of all readers is above `cpu_percent`, and removes one when it is below, at most one step in 5 minutes. `max_readers` counts your
   own readers too.
 - `scale_in = false` keeps every reader that it added, for example while a long report runs. Set it back afterwards, or you pay for them on and on. `schedules` with a lower `max` still take readers away.
@@ -332,7 +334,8 @@ the provider only has the old size setting that AWS deprecated on 2026-11-27, an
 | Alarms | Always | Only while it runs. A stopped session sends no metrics, and no alarm fires |
 
 See [graph types](https://docs.aws.amazon.com/neptune-analytics/latest/userguide/gettingStarted-graph-types.html). **A standby copy costs as much as the graph itself:** with one you pay double, with two three times. It takes over
-from another zone when the graph fails. Without `--replica-count`, AWS makes one.
+from another zone when the graph fails. Without `--replica-count`, AWS makes one, so the commands below say `0`: when the graph fails, you wait
+until AWS has it back. For high availability say `--replica-count 1`, and decide at the start, because it cannot change later.
 
 #### 1. Make the graph
 
@@ -346,7 +349,7 @@ aws neptune-graph create-graph \
   --region eu-central-1 \
   --graph-name shop-prod-graph-similar \
   --compute-configuration '{"provisionedGraph":{"memory":32}}' \
-  --replica-count 1 \
+  --replica-count 0 \
   --vector-search-configuration '{"dimension":384}' \
   --kms-key-identifier arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111 \
   --deletion-protection \
@@ -431,7 +434,7 @@ aws neptune-graph create-graph-using-import-task \
   --source <arn of the cluster or snapshot> \
   --role-arn <ARN of your role> \
   --min-provisioned-memory 32 --max-provisioned-memory 32 \
-  --replica-count 1 \
+  --replica-count 0 \
   --vector-search-configuration '{"dimension":384}' \
   --kms-key-identifier arn:aws:kms:eu-central-1:111122223333:key/11111111-1111-4111-8111-111111111111 \
   --deletion-protection \
@@ -646,7 +649,7 @@ The Terraform provider has no argument for these settings (checked with 6.75.0 o
 | The private endpoint exists already: somebody made it by hand, or an apply stopped after AWS had started it | Error of the apply | `aws neptune-graph delete-private-graph-endpoint --graph-identifier <id> --vpc-id <vpc>`, then apply. An import into Terraform does not help: AWS does not return the security groups, so the next plan replaces it |
 | The first query to a stopped session is slow or times out | Timeout after a pause | Let the client wait at least 20 seconds, and try again in the app: AWS refuses the automatic retry of its SDK |
 | An import into a graph fails | `aws neptune-graph get-import-task`, and the log group `/aws/neptune/import-task-logs/` | AWS makes this log group without an end date and without your key. Set both by hand |
-| An instance fails | Alarms, `alerts` with `failover` | With a reader AWS switches over. Apps must connect again and look up the host name again |
+| An instance fails | Alarms, `alerts` with `failover` | With one instance (the default) AWS makes a new one, and the database is down until then. With a reader AWS switches over. Apps must connect again and look up the host name again |
 | Memory of a query runs out | `OutOfMemoryException` in the app | A larger instance, or a smaller query |
 | Replica lag | Alarm `replica_lag` | The same size for all instances. For serverless, a higher `min_capacity` or `promotion_tier` 0 or 1 |
 | The log group is there again after logs are off | Costs in CloudWatch | Neptune wrote once more before it stopped. Delete the group `/aws/neptune/<name>/<type>` |
@@ -713,7 +716,7 @@ See [Neptune limits](https://docs.aws.amazon.com/neptune/latest/userguide/limits
 | Alarms and alerts | `alarms` and `alerts`, off by default |
 | IAM | IAM login on by default, with policies for readers, writers and loads. The module makes a role only for `analytics_import` |
 | Public access | `public_access`, off by default. For a graph for analysis, the commands here have `--no-public-connectivity` |
-| High availability | Two instances in two zones by default. The storage is always in three zones. `global` for other Regions. A provisioned graph for analysis can have standby copies |
+| High availability | Off by default: one instance. A second entry in `instances` turns it on. The storage is always in three zones. `global` for other Regions. A provisioned graph for analysis can have standby copies |
 | Secrets | None: Neptune has no passwords |
 | Cost | Each instance costs money for each hour. Storage never gets smaller. Logs end after 3 days. A graph for analysis costs money until you delete it with the AWS CLI |
 
@@ -732,7 +735,7 @@ Off by default. `create = true` turns on every alarm with a default. Each one fi
 | --- | --- | --- | --- |
 | `cpu` | `CPUUtilization` | The busiest instance is above it, in percent | 80 |
 | `queued_requests` | `MainRequestQueuePendingRequests` | More requests wait | 100 |
-| `replica_lag` | `ClusterReplicaLagMaximum` | A reader is more milliseconds behind | 1000 |
+| `replica_lag` | `ClusterReplicaLagMaximum` | A reader is more milliseconds behind. By default only with two or more instances | 1000 |
 | `server_errors` | `TotalServerErrorsPerSec` | More errors inside Neptune in a second | 0 |
 | `storage_left` | `VolumeBytesLeftTotal` | **Fewer** bytes are left | 10 TiB |
 | `capacity` | `NCUUtilization` | More percent of `max_capacity`. Only with `db.serverless` | 90 |
@@ -826,7 +829,7 @@ These cannot be combined: `global.create` with `global.id`; `global.id` with `re
 | `engine_version` | Version of Neptune with all four parts, such as 1.5.0.1. 1.4.8.1 or newer: AWS ends all older ones by 2027-10-27. A higher version starts the upgrade with the apply, with an outage of up to some minutes. AWS installs patches by itself: raise this value to the running version then, see the README. | `string` | **Required** | Yes |
 | `updates` | immediately: change the instances at once, for example a new instance_class, with a short outage of each one; false waits for the maintenance window. Changes of the cluster itself always start at once. auto_minor: AWS installs new minor versions, such as from 1.4.8 to 1.4.9, in the maintenance window, and you raise engine_version after each one; not in a global database. Patches come in any case. allow_major: allows a step to a new major version, such as from 1.4 to 1.5, which AWS refuses without it. All off by default. | `object({...})` | `{}` | No |
 | `instance_class` | Size of the instances: db.serverless, or a fixed size such as db.r8g.large. db.t3.medium and db.t4g.medium are for tests. You pay for each instance and hour, also without traffic. Serverless is not in every Region. | `string` | **Required** | Yes |
-| `instances` | Instances of the cluster by your own label, 1 to 16. By default two, in two zones: one writes, the other reads and takes over when the first one fails. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance. | `map(object({...}))` | `{ a = {}, b = {} }` | No |
+| `instances` | Instances of the cluster by your own label, 1 to 16. By default one, which writes and reads: when it fails, the database is down until AWS has made a new one. For high availability add a second entry: it goes to another zone, reads, and takes over. AWS decides which one writes. instance_class: another size than the others. promotion_tier: 0 to 15, the lowest takes over first; serverless readers in 0 and 1 (default) keep the size of the writer. {} only with global.id: a copy of the data without any instance. | `map(object({...}))` | `{ a = {} }` | No |
 | `serverless` | Smallest and largest size of each serverless instance, in capacity units (NCU) of 2 GiB of memory: min_capacity 1 to 128, max_capacity 2.5 to 128. 1 and 16 when an instance is db.serverless and you set nothing. You pay at least min_capacity for each instance, all the time. When you change back to fixed sizes, leave it here. | `object({...})` | `null` | No |
 | `reader_auto_scaling` | AWS adds and removes readers by their CPU, off by default. max_readers counts all readers, also those in instances, which always stay. cpu_percent: the target for the average of all readers. scale_in = false only adds readers and never removes one by CPU. Needs two instances. Not with global.id. New readers are not in Terraform: delete them before you delete the cluster, see the README. schedules: another min and max number of readers at the time in expression, such as `cron(0 7 ? * MON-FRI *)`, in timezone, by a label of yours. | `object({...})` | `null` | No |
 | `endpoints` | More host names by your own label, at most 5, each for a part of the instances. type: reader (default) or any. instances: only these labels of instances. excluded_instances: all but these, also new ones and those of auto scaling. A change of the label or type makes a new one. | `map(object({...}))` | `{}` | No |

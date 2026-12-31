@@ -202,6 +202,7 @@ module "sessions_virginia" {
   engine_version     = local.sessions.engine_version
   node_type          = local.sessions.node_type
   shards             = local.sessions.shards
+  replicas           = 1
   subnet_ids         = module.vpc.subnet_ids["db"]
   security_group_ids = [module.db_security_group.id]
   kms_key_arn        = module.kms.arn
