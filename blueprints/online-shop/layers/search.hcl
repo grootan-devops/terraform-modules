@@ -43,6 +43,7 @@ inputs = {
   tables                = dependency.data.outputs.tables
   files_bucket          = dependency.data.outputs.files_bucket
   embedding_model       = local.project.embedding_model
+  endpoint_zones        = local.env.network.endpoint_zones
   search                = local.env.search
   alarms                = local.env.alarms
   log_retention_in_days = local.env.log_retention_in_days

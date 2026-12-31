@@ -117,7 +117,7 @@ module "endpoints" {
   environment      = var.environment
   name             = "aws"
   vpc_id           = module.vpc.id
-  subnet_ids       = module.vpc.subnet_ids["app"]
+  subnet_ids       = slice(module.vpc.subnet_ids["app"], 0, var.network.endpoint_zones)
   organization_ids = [var.organization.id]
   security_group   = { allowed_cidr_blocks = { company = var.address_plan["home"] } }
   endpoints        = { for service in var.shared_endpoints : replace(service, ".", "-") => { service = service } }

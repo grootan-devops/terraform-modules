@@ -17,7 +17,7 @@ variable "cidr_block" {
 }
 
 variable "zones" {
-  description = "Zones of the network, two or three. The private door to the database is paid for each."
+  description = "Zones of the network, two or three. The private door to the database is paid for each zone that endpoint_zones of the layer data names."
   type        = list(string)
   nullable    = false
 }

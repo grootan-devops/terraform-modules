@@ -90,12 +90,12 @@ module "resolver" {
   endpoints = local.warehouse == null ? {} : {
     inbound = {
       direction          = "INBOUND"
-      subnet_ids         = var.subnet_ids["app"]
+      subnet_ids         = slice(var.subnet_ids["app"], 0, max(2, var.endpoint_zones))
       security_group_ids = [module.names_in_group[0].id]
     }
     outbound = {
       direction          = "OUTBOUND"
-      subnet_ids         = var.subnet_ids["app"]
+      subnet_ids         = slice(var.subnet_ids["app"], 0, max(2, var.endpoint_zones))
       security_group_ids = [module.names_out_group[0].id]
     }
   }

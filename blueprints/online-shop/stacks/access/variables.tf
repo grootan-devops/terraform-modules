@@ -94,6 +94,12 @@ variable "route_table_ids" {
   nullable    = false
 }
 
+variable "endpoint_zones" {
+  description = "Zones in which the VPN for the team waits, each paid by the hour. 1 is the cheapest: when that zone fails, nobody can connect."
+  type        = number
+  nullable    = false
+}
+
 variable "team_vpn" {
   description = "Client VPN for the team, paid by the hour. Without it people reach the network with Session Manager over a node."
   type        = bool

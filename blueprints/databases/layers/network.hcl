@@ -12,6 +12,7 @@ inputs = {
   private_endpoints     = local.project.private_endpoints
   cidr_block            = local.env.network.cidr_block
   zones                 = local.env.network.zones
+  endpoint_zones        = local.env.network.endpoint_zones
   alarm_email           = local.env.alarm_email
   alarms                = local.env.alarms
   log_retention_in_days = local.env.log_retention_in_days

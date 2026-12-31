@@ -22,6 +22,12 @@ variable "vpc_id" {
   nullable    = false
 }
 
+variable "endpoint_zones" {
+  description = "Zones with a paid address for DNS to and from the warehouse. AWS wants at least 2 addresses."
+  type        = number
+  nullable    = false
+}
+
 variable "subnet_ids" {
   description = "Tier to its subnets: public, app and database."
   type        = map(list(string))

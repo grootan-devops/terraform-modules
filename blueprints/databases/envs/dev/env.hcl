@@ -15,8 +15,9 @@ locals {
   search_admin_arns = ["arn:aws:iam::111122223333:role/platform-engineer"]
 
   network = {
-    cidr_block = "10.10.0.0/16"
-    zones      = ["eu-west-1a", "eu-west-1b"]
+    cidr_block     = "10.10.0.0/16"
+    zones          = ["eu-west-1a", "eu-west-1b"]
+    endpoint_zones = 1
   }
 
   postgres = {
@@ -51,7 +52,7 @@ locals {
   }
 
   search = {
-    node_type  = "t3.small.search"
+    node_type  = "m7g.medium.search"
     zones      = 1
     disk_gib   = 10
     own_leader = false

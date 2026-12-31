@@ -17,5 +17,5 @@ locals {
   incoming_files_days    = 30
   old_file_versions_days = 30
 
-  worker = { runtime = "python3.14", memory_size = 1024, max_copies = 20 }
+  worker = { runtime = "python3.14", memory_size = 512, max_copies = 20 }
 }

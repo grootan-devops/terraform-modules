@@ -22,13 +22,14 @@ locals {
   log_retention_in_days = 30
 
   network = {
-    cidr_block = "10.30.0.0/16"
-    zones      = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    cidr_block     = "10.30.0.0/16"
+    zones          = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    endpoint_zones = 1
   }
 
   # at is the time in UTC. AWS cannot back up a database that sleeps, so choose a time when somebody works.
   backup = { at = "12:00", keep_days = 14 }
 
-  function = { runtime = "nodejs24.x", memory_size = 1024, max_copies = null }
+  function = { runtime = "nodejs24.x", memory_size = 512, max_copies = null }
   admin    = { runtime = "nodejs24.x", max_copies = 5, requests_per_second = 200 }
 }

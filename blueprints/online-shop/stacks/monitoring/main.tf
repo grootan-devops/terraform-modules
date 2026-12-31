@@ -151,7 +151,7 @@ module "website" {
       s3_bucket             = var.files_bucket.name
       s3_key                = "code/canaries/home.zip"
       handler               = "home.handler"
-      schedule              = "rate(5 minutes)"
+      schedule              = "rate(15 minutes)"
       environment_variables = { SHOP_URL = var.site_url }
     }
   }

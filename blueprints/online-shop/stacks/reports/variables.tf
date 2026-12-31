@@ -156,6 +156,6 @@ variable "analyst_role_arns" {
 
 variable "finance" {
   description = "Data warehouse for finance: create, the most units at the same time, and the unit hours after which it stops for the day. It is paid only while queries run, and needs three zones."
-  type        = object({ create = bool, max_capacity = number, unit_hours_per_day = number })
+  type        = object({ create = bool, base_capacity = number, max_capacity = number, unit_hours_per_day = number })
   nullable    = false
 }

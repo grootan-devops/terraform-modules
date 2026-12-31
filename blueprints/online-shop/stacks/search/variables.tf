@@ -70,6 +70,12 @@ variable "files_bucket" {
   nullable    = false
 }
 
+variable "endpoint_zones" {
+  description = "Zones with a paid private endpoint of the search. 1 is the cheapest: when that zone fails, the apps reach no search."
+  type        = number
+  nullable    = false
+}
+
 variable "search" {
   description = "Size of the search: always_ready keeps units running all day for quick answers, max_units is the limit, 2 or more. follow_changes brings each change of a product into the search within seconds, and is paid by the hour."
   type        = object({ always_ready = bool, max_units = number, follow_changes = bool })

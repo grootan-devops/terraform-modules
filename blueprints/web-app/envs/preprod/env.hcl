@@ -17,26 +17,26 @@ locals {
   alarm_email            = "ops@example.com"
   log_retention_in_days  = 30
   old_file_versions_days = 30
-  container_insights     = "enhanced"
+  container_insights     = "basic"
 
   network = {
     cidr_block = "10.30.0.0/16"
     zones      = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
-    nat_mode   = "regional"
+    nat_mode   = "single_zone"
   }
 
   database = {
-    copies                = 2
-    min_capacity          = 0.5
+    copies                = 1
+    min_capacity          = 0
     max_capacity          = 8
     backup_retention_days = 14
-    insights              = "advanced"
+    insights              = "standard"
   }
 
   service = {
-    vcpus      = 1
-    memory_mib = 2048
-    min_copies = 2
+    vcpus      = 0.25
+    memory_mib = 512
+    min_copies = 1
     max_copies = 6
     spot       = false
   }

@@ -22,6 +22,12 @@ variable "vpc_id" {
   nullable    = false
 }
 
+variable "endpoint_zones" {
+  description = "Zones with a paid private door to the database. 1 is the cheapest: when that zone fails, nothing reaches the database."
+  type        = number
+  nullable    = false
+}
+
 variable "subnet_ids" {
   description = "Subnets for the private door to the database."
   type        = list(string)

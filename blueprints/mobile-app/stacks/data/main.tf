@@ -55,7 +55,7 @@ module "database_door" {
   environment = var.environment
   name        = "database"
   vpc_id      = var.vpc_id
-  subnet_ids  = var.subnet_ids
+  subnet_ids  = slice(var.subnet_ids, 0, var.endpoint_zones)
 
   endpoints = {
     database = {

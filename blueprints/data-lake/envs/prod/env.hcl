@@ -15,5 +15,5 @@ locals {
   run_triggers          = true
   max_scan_gb           = 100
 
-  jobs = { workers = 10, flex = false }
+  jobs = { workers = 2, flex = false }
 }

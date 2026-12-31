@@ -461,9 +461,10 @@ module "cluster" {
   alerts = { problems = { sns_topic_arn = var.alarm_topic_arn } }
 }
 
+# With one server there is no other zone to go to, and the weekly practice would take the shop down.
 module "leave_broken_zone" {
   source = "git::https://github.com/grootan-devops/terraform-modules.git//modules/aws/network/arc?ref=<version>"
-  count  = var.alarms ? 1 : 0
+  count  = var.alarms && var.nodes.min > 1 ? 1 : 0
 
   application = var.application
   environment = var.environment

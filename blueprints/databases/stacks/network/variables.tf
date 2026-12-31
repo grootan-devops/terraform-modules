@@ -37,6 +37,12 @@ variable "private_endpoints" {
   }
 }
 
+variable "endpoint_zones" {
+  description = "Zones with a paid private endpoint. 1 is the cheapest: when that zone fails, the endpoints are gone."
+  type        = number
+  nullable    = false
+}
+
 variable "cidr_block" {
   description = "Address range of the network, a /16. Each environment needs its own."
   type        = string

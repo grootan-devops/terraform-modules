@@ -48,7 +48,7 @@ module "door" {
   environment    = var.environment
   name           = "search"
   vpc_id         = var.vpc_id
-  subnet_ids     = var.subnet_ids["app"]
+  subnet_ids     = slice(var.subnet_ids["app"], 0, var.endpoint_zones)
   security_group = { allowed_security_group_ids = { app = var.security_group_ids["app"] } }
   endpoints      = { search = { service = "aoss-data" } }
 }

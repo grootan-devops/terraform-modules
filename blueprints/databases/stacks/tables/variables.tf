@@ -52,7 +52,7 @@ variable "alarm_topic_arn" {
 }
 
 variable "items_cache" {
-  description = "Size of DAX, the cache in front of the table items. AWS wants 3 nodes for real users."
+  description = "Size of DAX, the cache in front of the table items. AWS wants 3 nodes when the cache must survive a failed node or zone."
   type        = object({ node_type = string, nodes = number })
   nullable    = false
 }

@@ -17,5 +17,6 @@ locals {
   incoming_files_days    = 30
   old_file_versions_days = 90
 
-  worker = { runtime = "python3.14", memory_size = 1024, max_copies = 50 }
+  # memory_size also gives CPU: raise it, such as to 1024, when a job takes too long or runs out of memory.
+  worker = { runtime = "python3.14", memory_size = 512, max_copies = 50 }
 }

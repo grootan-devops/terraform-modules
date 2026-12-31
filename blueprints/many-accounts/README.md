@@ -140,13 +140,26 @@ To work on a Region, set `home_traffic = 0` or `second_traffic = 0` in `envs/pro
 
 By the hour, the big ones first. Prices: [calculator](https://calculator.aws/).
 
-- Four databases in prod, and one in dev that pauses.
+- One small database in each Region of prod, and one in dev that pauses.
 - The hubs: each connected network and the connection of both hubs, six in all.
-- NAT gateways in four networks, shared private ways to AWS in three zones, load balancers, copies of the app, the accelerator, the shared app.
+- NAT gateways in four networks, shared private ways to AWS in one zone, load balancers, copies of the app, the accelerator, the shared app.
 - `ipam` for each address in use, in all accounts. Security Lake and the shared logs by size.
 
 **To save:** begin with `dev` and `prod` in one Region. Delete the folder `envs/prod-us-east-1` and the layer `entrance` everywhere, with its two settings in `envs/prod/env.hcl`. There set also
 `two_regions = false`, `global_database = "none"` and `behind_accelerator = false`. Everything else stays as it is.
+
+## High availability and speed
+
+The two Regions are what this blueprint is for, so they stay. Inside a Region prod starts small: nothing of this is on until somebody
+asks for it. All of it costs more.
+
+| prod lacks by default | Turn it on |
+| --- | --- |
+| A second database instance in a Region: a failed one is down until AWS replaces it | `database.copies = 2` in `envs/prod` and `envs/prod-us-east-1` |
+| A second copy of the shop in a Region | `service.min_copies = 2` or more, in both |
+| A bigger copy | `service.vcpus` and `service.memory_mib`, in both |
+| A NAT gateway in each zone | `network.nat_mode = "regional"`, in both |
+| Shared private endpoints in more than one zone | `network.endpoint_zones = 2` or 3 in `envs/network` |
 
 ## Good to know
 

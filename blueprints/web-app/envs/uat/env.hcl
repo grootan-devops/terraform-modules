@@ -26,7 +26,7 @@ locals {
   }
 
   database = {
-    copies                = 2
+    copies                = 1
     min_capacity          = 0
     max_capacity          = 4
     backup_retention_days = 7
@@ -34,9 +34,9 @@ locals {
   }
 
   service = {
-    vcpus      = 0.5
-    memory_mib = 1024
-    min_copies = 2
+    vcpus      = 0.25
+    memory_mib = 512
+    min_copies = 1
     max_copies = 4
     spot       = true
   }

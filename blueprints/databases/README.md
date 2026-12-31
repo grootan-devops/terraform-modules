@@ -131,7 +131,7 @@ the group `apps`, as [`web-app`](../web-app/README.md) has them. The databases s
 ## What differs
 
 Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl),
-[prod](envs/prod/env.hcl). That is the number of zones, the size and copies of each database, how long logs and backups stay, alarms, and
+[prod](envs/prod/env.hcl). That is the number of zones, how far each database may grow, its disk, how long logs and backups stay, alarms, and
 `protect` (only dev can be destroyed).
 
 **The same everywhere:** encryption with your keys, TLS, IAM login, security groups, isolated subnets, logs of the databases, audit logs and flow logs. **Point-in-time recovery is on everywhere**
@@ -142,6 +142,22 @@ for `postgres`, `documents`, `graph`, `items` and `wide-tables`; dev only keeps 
 - The slow logs and the audit log of `search` stay empty until the admin also turns them on inside OpenSearch.
 - `application` has at most 8 letters with the environment `preprod`, 11 with `prod`: AWS allows 20 characters for the name of the cache. Without `items` it can be longer.
 - **In `us-east-1`** the proxy and `memory` do not run in the zone `use1-az3`, and its letter differs in every account. Take other letters in `zones`.
+
+## High availability and speed
+
+Every environment, also prod, runs one small server or node of each: when it or its zone fails, that database is down until AWS has a new one.
+Backups and point-in-time recovery stay as they are. Turn on only what somebody asks for, all of it costs more. Set it in `env.hcl`, if not said else.
+
+| prod lacks by default | Turn it on |
+| --- | --- |
+| A second PostgreSQL server that takes over | `postgres.standby = true` |
+| A faster PostgreSQL | `postgres.instance_class`, such as `db.r8g.large` |
+| A second instance of `documents` and `graph` | `copies = 2` |
+| Answers without a slow start after quiet times | A higher `min_capacity` of `documents` and `graph` |
+| Replicas of `memory` | `memory.replicas = 1` or 2, and a `node_type` such as `db.r7g.large` |
+| A cache of `items` that survives a failed node | `items_cache.nodes = 3`, and a `node_type` such as `dax.r7i.large` |
+| A search that lives without a zone | `search.zones = 3`, `own_leader = true`, `standby = true`, and a `node_type` such as `r7g.large.search` |
+| Private endpoints in more than one zone | `network.endpoint_zones = 2` or 3 |
 
 ## To save money in dev
 

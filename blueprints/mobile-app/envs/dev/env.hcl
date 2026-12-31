@@ -22,8 +22,9 @@ locals {
   log_retention_in_days = 3
 
   network = {
-    cidr_block = "10.10.0.0/16"
-    zones      = ["eu-west-1a", "eu-west-1b"]
+    cidr_block     = "10.10.0.0/16"
+    zones          = ["eu-west-1a", "eu-west-1b"]
+    endpoint_zones = 1
   }
 
   # at is the time in UTC. AWS cannot back up a database that sleeps, so choose a time when somebody works.

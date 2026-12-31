@@ -29,8 +29,8 @@ variable "second_region" {
 }
 
 variable "network" {
-  description = "Range of the network for shared services, a /16, and its zones."
-  type        = object({ cidr_block = string, zones = list(string) })
+  description = "Range of the network for shared services, a /16, its zones, and in how many of them the shared private endpoints are, which are paid for each zone."
+  type        = object({ cidr_block = string, zones = list(string), endpoint_zones = number })
   nullable    = false
 }
 

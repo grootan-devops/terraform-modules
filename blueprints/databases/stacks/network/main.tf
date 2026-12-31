@@ -96,7 +96,7 @@ module "private_endpoints" {
   environment    = var.environment
   name           = "aws"
   vpc_id         = module.vpc.id
-  subnet_ids     = module.vpc.subnet_ids["app"]
+  subnet_ids     = slice(module.vpc.subnet_ids["app"], 0, var.endpoint_zones)
   security_group = { ids = { endpoints = module.endpoints_group.id } }
   alarms         = { create = var.alarms, sns_topic_arn = module.alarm_topic.arn }
 

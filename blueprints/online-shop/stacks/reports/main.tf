@@ -246,7 +246,7 @@ module "finance" {
   name               = "finance"
   kms_key_arn        = module.key.arn
   master_user        = { name = "dbadmin", secret_arn = var.secret_arns["finance"] }
-  serverless         = { base_capacity = 8, max_capacity = var.finance.max_capacity }
+  serverless         = { base_capacity = var.finance.base_capacity, max_capacity = var.finance.max_capacity }
   usage_limits       = { day = { type = "compute", amount = var.finance.unit_hours_per_day, period = "daily", action = "stop" } }
   subnet_ids         = var.subnet_ids["app"]
   security_group_ids = [var.security_group_ids["reports"]]

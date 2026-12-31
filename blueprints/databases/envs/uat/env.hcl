@@ -15,26 +15,27 @@ locals {
   search_admin_arns = ["arn:aws:iam::111122223333:role/platform-engineer"]
 
   network = {
-    cidr_block = "10.20.0.0/16"
-    zones      = ["eu-west-1a", "eu-west-1b"]
+    cidr_block     = "10.20.0.0/16"
+    zones          = ["eu-west-1a", "eu-west-1b"]
+    endpoint_zones = 1
   }
 
   postgres = {
-    instance_class = "db.t4g.medium"
+    instance_class = "db.t4g.micro"
     standby        = false
-    storage_gb     = 50
+    storage_gb     = 20
     insights       = "standard"
   }
 
   documents = {
-    copies       = 2
+    copies       = 1
     min_capacity = 0.5
     max_capacity = 4
     insights     = false
   }
 
   graph = {
-    copies       = 2
+    copies       = 1
     min_capacity = 1
     max_capacity = 4
   }
@@ -42,7 +43,7 @@ locals {
   memory = {
     node_type = "db.t4g.small"
     shards    = 1
-    replicas  = 1
+    replicas  = 0
   }
 
   items_cache = {
@@ -53,7 +54,7 @@ locals {
   search = {
     node_type  = "m7g.medium.search"
     zones      = 1
-    disk_gib   = 20
+    disk_gib   = 10
     own_leader = false
     standby    = false
   }

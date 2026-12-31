@@ -34,6 +34,7 @@ inputs = {
   warehouse              = local.project.warehouse
   connect_warehouse      = local.env.connect_warehouse
   team_vpn               = local.env.team_vpn
+  endpoint_zones         = local.env.network.endpoint_zones
   team_cidr_block        = local.project.team_cidr_block
   team_groups            = local.project.team_groups
   company_login          = local.project.company_login

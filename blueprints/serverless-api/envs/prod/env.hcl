@@ -20,7 +20,8 @@ locals {
   tracing               = true
   log_retention_in_days = 90
 
-  table      = { max_read_units = null, max_write_units = null, recovery_days = 35 }
-  function   = { runtime = "nodejs24.x", memory_size = 1024, max_copies = null }
+  table = { max_read_units = null, max_write_units = null, recovery_days = 35 }
+  # memory_size also gives CPU: raise it, such as to 1024, when the API answers slowly.
+  function   = { runtime = "nodejs24.x", memory_size = 512, max_copies = null }
   throttling = { rate = 500, burst = 1000 }
 }

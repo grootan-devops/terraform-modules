@@ -53,7 +53,7 @@ module "search" {
   kms_key_arn = module.key.arn
 
   engine_version     = var.engine_version
-  data_nodes         = { type = var.search.node_type, disk_gib = var.search.disk_gib }
+  data_nodes         = { type = var.search.node_type, count = var.search.zones, disk_gib = var.search.disk_gib }
   master_nodes       = var.search.own_leader ? {} : null
   standby            = var.search.standby
   subnets            = { for zone in local.zones : zone => var.subnet_ids_by_zone[zone] }

@@ -21,6 +21,6 @@ locals {
   log_retention_in_days = 14
 
   table      = { max_read_units = 500, max_write_units = 500, recovery_days = 7 }
-  function   = { runtime = "nodejs24.x", memory_size = 1024, max_copies = null }
+  function   = { runtime = "nodejs24.x", memory_size = 512, max_copies = null }
   throttling = { rate = 100, burst = 200 }
 }

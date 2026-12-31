@@ -15,6 +15,7 @@ inputs = {
   cidr_block            = local.env.network.cidr_block
   zones                 = local.env.network.zones
   nat_mode              = local.env.network.nat_mode
+  endpoint_zones        = local.env.network.endpoint_zones
   private_endpoints     = local.env.network.private_endpoints
   alarm_email           = local.env.alarm_email
   alarms                = local.env.alarms

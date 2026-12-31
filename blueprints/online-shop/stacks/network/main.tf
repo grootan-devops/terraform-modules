@@ -90,7 +90,7 @@ module "private_endpoints" {
   environment    = var.environment
   name           = "aws"
   vpc_id         = module.vpc.id
-  subnet_ids     = module.vpc.subnet_ids["app"]
+  subnet_ids     = slice(module.vpc.subnet_ids["app"], 0, var.endpoint_zones)
   security_group = { allowed_cidr_blocks = { network = var.cidr_block } }
   endpoints      = { for service in var.private_endpoints : replace(service, ".", "-") => { service = service } }
 }

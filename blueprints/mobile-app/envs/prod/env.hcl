@@ -24,11 +24,14 @@ locals {
   network = {
     cidr_block = "10.40.0.0/16"
     zones      = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    # Zones with a paid private door to the database. 1: when that zone fails, the API reaches no database. HA: 2 or 3.
+    endpoint_zones = 1
   }
 
   # at is the time in UTC. AWS cannot back up a database that sleeps, so choose a time when somebody works.
   backup = { at = "12:00", keep_days = 35 }
 
-  function = { runtime = "nodejs24.x", memory_size = 1024, max_copies = null }
+  # memory_size also gives CPU: raise it, such as to 1024, when the API answers slowly.
+  function = { runtime = "nodejs24.x", memory_size = 512, max_copies = null }
   admin    = { runtime = "nodejs24.x", max_copies = 10, requests_per_second = 500 }
 }

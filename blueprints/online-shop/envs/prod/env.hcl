@@ -40,37 +40,46 @@ locals {
 
   # What costs money by the hour.
   network = {
-    cidr_block        = "10.40.0.0/16"
-    zones             = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
-    nat_mode          = "regional"
+    cidr_block = "10.40.0.0/16"
+    zones      = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    # Zones with paid private ways: endpoints, the VPN for the team, DNS to the warehouse (always 2). 1: when that zone fails, they are gone.
+    # HA: 2 or 3.
+    endpoint_zones = 1
+    # One NAT gateway: when its zone fails, nothing in the network calls the internet. HA: "regional", one for each zone.
+    nat_mode          = "single_zone"
     private_endpoints = ["ecr.api", "ecr.dkr", "logs", "secretsmanager", "sts"]
   }
 
   team_vpn = true
   spot     = false
-  nodes    = { instance_types = ["m8g.xlarge"], min = 3, max = 30 }
+  # One server: the shop is down while AWS replaces it or its zone is down. HA: min = 3, one in each zone. Faster: such as m8g.xlarge.
+  nodes = { instance_types = ["t4g.large", "m7g.large", "m8g.large"], min = 1, max = 30 }
 
   database = {
-    copies       = 3
-    min_capacity = 2
+    # 1: no database while AWS replaces the instance or its zone is down. HA: 2 or 3, others in other zones take over.
+    copies = 1
+    # 0.5 is the least with the proxy, which keeps the database awake. Faster: 2 or more.
+    min_capacity = 0.5
     max_capacity = 32
-    insights     = "advanced"
+    insights     = "standard"
     proxy        = true
   }
 
-  search            = { always_ready = true, max_units = 16, follow_changes = true }
-  label_server_type = "t4g.small"
+  # always_ready false: the first search after a quiet time waits. Faster: true, which pays for 2 units all the time.
+  search            = { always_ready = false, max_units = 16, follow_changes = true }
+  label_server_type = "t4g.micro"
 
   # Limits of what grows by itself, and is paid by use.
   cache            = { max_storage_gb = 100, max_ecpu = 100000 }
   table_limits     = { read = 10000, write = 10000 }
-  functions        = { runtime = "python3.14", memory_size = 512, max_copies = 50 }
+  functions        = { runtime = "python3.14", memory_size = 256, max_copies = 50 }
   api_limits       = { requests_per_second = 1000, at_once = 2000 }
   assistant_limits = { steps = 30, tokens = 50000 }
-  jobs             = { workers = 10, flex = false }
+  jobs             = { workers = 2, flex = false }
   max_scan_gb      = 100
-  finance          = { create = true, max_capacity = 64, unit_hours_per_day = 40 }
-  edge_locations   = "most"
+  finance          = { create = true, base_capacity = 4, max_capacity = 64, unit_hours_per_day = 40 }
+  # "cheapest": users far from Europe and North America wait longer. Faster for them: "most".
+  edge_locations = "cheapest"
 
   # Versions. Raise them one environment after the other.
   kubernetes_version = "1.36"

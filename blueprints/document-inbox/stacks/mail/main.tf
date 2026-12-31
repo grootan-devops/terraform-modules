@@ -42,6 +42,7 @@ module "inbox" {
   environment        = var.environment
   name               = "inbox"
   kms_key_arn        = module.key.arn
+  connection         = { type = "open" } # mail from the internet
   allowed_recipients = [for mailbox in var.mailboxes : "${mailbox}@${var.domain_name}"]
 
   rules = [

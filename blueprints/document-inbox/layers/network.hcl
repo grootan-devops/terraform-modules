@@ -10,6 +10,7 @@ terraform {
 inputs = {
   cidr_block            = local.env.network.cidr_block
   zones                 = local.env.network.zones
+  endpoint_zones        = local.env.network.endpoint_zones
   alarm_email           = local.env.alarm_email
   log_retention_in_days = local.env.log_retention_in_days
   protect               = local.env.protect

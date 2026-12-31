@@ -31,6 +31,8 @@ locals {
   network = {
     cidr_block = "10.40.0.0/16"
     zones      = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    # Zones with a paid private endpoint. 1: when that zone fails, the functions cannot send to SQS. HA: 2 or 3.
+    endpoint_zones = 1
   }
 
   # ID, not name, of the zone with the scratch files. S3 Express exists only in some zones.
@@ -38,9 +40,10 @@ locals {
     id = "euw1-az1"
   }
 
+  # More memory_size also gives more CPU: raise it when a mail takes too long or a function runs out of memory.
   functions = {
-    opener   = { memory_size = 1024, max_copies = 5 }
-    splitter = { memory_size = 2048, max_copies = 10 }
-    reader   = { memory_size = 2048, max_copies = 50 }
+    opener   = { memory_size = 512, max_copies = 5 }
+    splitter = { memory_size = 1024, max_copies = 10 }
+    reader   = { memory_size = 1024, max_copies = 50 }
   }
 }

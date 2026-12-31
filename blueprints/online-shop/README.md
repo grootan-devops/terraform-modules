@@ -168,8 +168,8 @@ file in `layers/`, and their settings in `project.hcl` and `env.hcl`.
 
 ## What differs
 
-Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl), [prod](envs/prod/env.hcl). dev has two zones, spare servers, one NAT gateway, a
-database that pauses, no VPN for the team, no data warehouse, and no alarms. prod has three zones, a proxy and copies of the database, ways to AWS inside the network, and checks from outside.
+Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl), [prod](envs/prod/env.hcl). Every environment runs one server, one database instance
+and one NAT gateway. dev has two zones, no VPN for the team, no data warehouse, and no alarms. prod has three zones, higher limits, ways to AWS inside the network, and checks from outside.
 
 **The same everywhere:** encryption with your keys, private networks, the three filters (web firewall, names, security groups), login and rights for each
 request, HTTPS, and logs.
@@ -180,15 +180,30 @@ By the hour, the big ones first. Look up the prices of your Region in the [calcu
 
 | What | To save |
 | --- | --- |
-| Servers of the cluster, and the cluster itself | `spot = true`, a smaller `nodes.min`. Or ECS |
+| One server of the cluster, and the cluster itself | `spot = true`. `nodes.min` is already 1. Or ECS |
 | Aurora instances that do not pause, and the proxy | `min_capacity = 0`, `proxy = false` |
-| Units of the search, and the way that follows each change | `always_ready = false`, `follow_changes = false`: the products then come into the search with a script of yours |
-| VPN for the team, for each zone | `team_vpn = false` |
-| NAT gateways, private ways to AWS (`private_endpoints`), the load balancer | `nat_mode = "single_zone"`, `private_endpoints = []` |
+| The way that brings each change of a product into the search | `follow_changes = false`: the products then come into the search with a script of yours |
+| VPN for the team, in one zone | `team_vpn = false` |
+| The NAT gateway, private ways to AWS (`private_endpoints`), the load balancer | `private_endpoints = []` |
 | The warehouse: VPN, four or six addresses for DNS, the label server | `connect_warehouse = false` |
 | Resilience Hub, the website check, the monitor for the internet | `check_resilience = false`, `alarms = false` |
 
 13 keys and the alarms cost by the month. All else is paid by use.
+
+## High availability and speed
+
+Every environment, also prod, starts small: nothing of this is on until somebody asks for it. All of it costs more.
+
+| prod lacks by default | Turn it on |
+| --- | --- |
+| A second server: the shop is down while AWS replaces the only one | `nodes.min = 2` or 3, and `replicas` of the app in Kubernetes |
+| A second database instance that takes over | `database.copies = 2` or 3 |
+| A database that answers quicker under load | A higher `database.min_capacity` |
+| A search that answers at once after quiet times | `search.always_ready = true` |
+| A NAT gateway in each zone | `network.nat_mode = "regional"` |
+| Private endpoints, the VPN for the team and DNS to the warehouse in more than one zone | `network.endpoint_zones = 2` or 3 |
+| Faster servers, functions, jobs and finance queries | `nodes.instance_types`, `functions.memory_size`, `finance.base_capacity` |
+| Fast pages far from Europe and North America | `edge_locations = "most"` |
 
 ## Good to know
 
@@ -199,7 +214,9 @@ By the hour, the big ones first. Look up the prices of your Region in the [calcu
 - **Security groups let apps talk to every address on port 443** (`trivy:ignore` `AWS-0104` in `network`), for partners and AWS. The filter for names stops the bad ones.
 - **Lake Formation decides who sees a table**, also for jobs: a new job needs a grant in `reports`. `personal_columns` in `project.hcl` is what analysts do not see.
 - **The assistant asks for the postcode** before it says where an order is, because a model must never decide who may see something.
-- `lose-a-zone` in `monitoring` takes one zone away for 30 minutes. **Only a person starts it.** It ends by itself when customers feel it.
+- `lose-a-zone` in `monitoring` takes one zone away for 30 minutes. **Only a person starts it.** It ends by itself when customers feel it. With one
+  server the shop can go down in this test, and the zonal autoshift with its weekly practice is off. The check of Resilience Hub names the single zone as a weak point. That is expected until you turn
+  [high availability](#high-availability-and-speed) on.
 - The VPN needs one free address range: `network.cidr_block`, `team_cidr_block` and the warehouse must not overlap.
 
 ## Try it with the skill

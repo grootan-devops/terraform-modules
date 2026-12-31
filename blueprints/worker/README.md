@@ -50,8 +50,11 @@ You need an AWS account.
 ## What differs
 
 Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl),
-[prod](envs/prod/env.hcl). That is the size of the worker and how many run at once, days that files and logs stay, alarms, traces, and
+[prod](envs/prod/env.hcl). That is how many jobs run at once, days that files and logs stay, alarms, traces, and
 whether schedules run. **The same everywhere:** encryption with your keys, private buckets, rights, retries, and logs.
+
+AWS runs all of it in several zones at no extra price. The function is small in every environment: when a job takes too long or runs out of memory,
+raise `memory_size` in `worker` of `env.hcl`, such as to 1024.
 
 ## When it does not fit
 

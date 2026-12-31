@@ -21,6 +21,12 @@ variable "cidr_block" {
   }
 }
 
+variable "endpoint_zones" {
+  description = "Zones with a paid private endpoint. 1 is the cheapest: when that zone fails, the endpoints are gone."
+  type        = number
+  nullable    = false
+}
+
 variable "zones" {
   description = "Zones to run in, two or three."
   type        = list(string)

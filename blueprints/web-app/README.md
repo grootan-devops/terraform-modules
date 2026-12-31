@@ -84,7 +84,7 @@ Three things in `project.hcl` and `env.hcl` that belong to your code:
 ## What differs
 
 Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl),
-[prod](envs/prod/env.hcl). That is the number of zones and NAT gateways, the size and copies of the database and the app, Spot, how long logs
+[prod](envs/prod/env.hcl). That is the number of zones, how far the database and the app may grow, Spot, how long logs
 and backups stay, alarms, and `protect` (only dev can be destroyed).
 
 **The same everywhere:** the web firewall and its rules, HTTPS and its TLS policy, encryption with your keys, security groups, private and
@@ -92,10 +92,22 @@ isolated subnets, IAM login, roles, flow logs, access logs and versions of files
 
 ## What costs money while nobody uses it
 
-The load balancer, the web firewall, NAT for each zone, one copy of the app, the keys and the secrets. The database pauses when
+The load balancer, the web firewall, one NAT gateway, one copy of the app, the keys and the secrets. The database pauses when
 nobody is connected and its `min_capacity` is 0: **an app that keeps a connection open keeps it awake.** Let the pool of the app close idle connections.
 
 To save more in dev, destroy the `app` layer when you do not need it: the data stays.
+
+## High availability and speed
+
+Every environment, also prod, starts small: nothing of this is on until somebody asks for it. All of it costs more.
+
+| prod lacks by default | Turn it on |
+| --- | --- |
+| A second database instance that takes over | `database.copies = 2` |
+| A database that answers at once after quiet times | `database.min_capacity = 0.5` or more |
+| A second copy of the app: it is down while a failed copy starts again | `service.min_copies = 2` or more |
+| A bigger copy | `service.vcpus` and `service.memory_mib`, such as 1 and 2048 |
+| A NAT gateway in each zone | `network.nat_mode = "regional"` |
 
 ## What is not here
 

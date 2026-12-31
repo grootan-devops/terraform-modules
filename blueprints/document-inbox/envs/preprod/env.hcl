@@ -29,8 +29,9 @@ locals {
   file_cache_days        = 30
 
   network = {
-    cidr_block = "10.30.0.0/16"
-    zones      = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    cidr_block     = "10.30.0.0/16"
+    zones          = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    endpoint_zones = 1
   }
 
   # ID, not name, of the zone with the scratch files. S3 Express exists only in some zones.
@@ -39,8 +40,8 @@ locals {
   }
 
   functions = {
-    opener   = { memory_size = 1024, max_copies = 5 }
-    splitter = { memory_size = 2048, max_copies = 5 }
-    reader   = { memory_size = 2048, max_copies = 20 }
+    opener   = { memory_size = 512, max_copies = 5 }
+    splitter = { memory_size = 1024, max_copies = 5 }
+    reader   = { memory_size = 1024, max_copies = 20 }
   }
 }

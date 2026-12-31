@@ -56,10 +56,13 @@ Every route needs a login, except `GET /health`. Change `routes` and `public_rou
 ## What differs
 
 Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl),
-[prod](envs/prod/env.hcl). That is the size of the function, limits for reading, writing and requests, days of backups, how long logs stay,
+[prod](envs/prod/env.hcl). That is limits for reading, writing and requests, days of backups, how long logs stay,
 alarms, traces, and `protect` (only dev can be destroyed). Low limits in the lower environments stop a loop in the code from becoming expensive.
 
 **The same everywhere:** login for each route, HTTPS, encryption with your keys, roles with only the rights they need, and logs.
+
+AWS runs all of it in several zones at no extra price. The function is the smallest that runs well in every environment: for quicker answers raise
+`memory_size` in `function` of `env.hcl`, such as to 1024.
 
 ## What costs money while nobody uses it
 

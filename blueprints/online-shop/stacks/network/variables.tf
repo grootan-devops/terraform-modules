@@ -79,6 +79,12 @@ variable "nat_mode" {
   }
 }
 
+variable "endpoint_zones" {
+  description = "Zones with a paid private endpoint. 1 is the cheapest: when that zone fails, the endpoints are gone."
+  type        = number
+  nullable    = false
+}
+
 variable "private_endpoints" {
   description = "AWS services that get a private address in the network, such as ecr.dkr. Each one costs money by the hour in each zone. Without it the traffic takes the NAT gateway."
   type        = list(string)

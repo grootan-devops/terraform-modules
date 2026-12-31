@@ -146,15 +146,24 @@ schema that one of them still uses.
 ## What differs
 
 Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl),
-[prod](envs/prod/env.hcl). That is the number of zones, the size of the function and the admin page, how long backups and logs stay, alarms, traces,
+[prod](envs/prod/env.hcl). That is the number of zones, the limits of the admin page, how long backups and logs stay, alarms, traces,
 and `protect` (only dev can be destroyed).
 
 **The same everywhere:** login, the web firewall and its rules, HTTPS, encryption with your keys, a network without internet, a database that
 only this network reaches, and logs.
 
+## High availability and speed
+
+Every environment, also prod, starts small: nothing of this is on until somebody asks for it. All of it costs more.
+
+| prod lacks by default | Turn it on |
+| --- | --- |
+| The private door to the database in a second zone: when its zone fails, the API reaches no database | `network.endpoint_zones = 2` or 3 |
+| A faster function of the API | A higher `memory_size` in `function`, such as 1024 |
+
 ## What costs money while nobody uses it
 
-The private door to the database by the hour, for each zone. The web firewall, the keys and the alarms by the month. All else is paid by use.
+The private door to the database by the hour, in one zone. The web firewall, the keys and the alarms by the month. All else is paid by use.
 
 ## What to know
 

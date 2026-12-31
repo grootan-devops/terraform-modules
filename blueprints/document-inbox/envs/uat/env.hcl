@@ -29,8 +29,9 @@ locals {
   file_cache_days        = 7
 
   network = {
-    cidr_block = "10.20.0.0/16"
-    zones      = ["eu-west-1a", "eu-west-1b"]
+    cidr_block     = "10.20.0.0/16"
+    zones          = ["eu-west-1a", "eu-west-1b"]
+    endpoint_zones = 1
   }
 
   # ID, not name, of the zone with the scratch files. S3 Express exists only in some zones.

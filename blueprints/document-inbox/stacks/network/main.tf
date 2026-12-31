@@ -76,7 +76,7 @@ module "endpoints" {
   environment    = var.environment
   name           = "aws"
   vpc_id         = module.vpc.id
-  subnet_ids     = module.vpc.subnet_ids["work"]
+  subnet_ids     = slice(module.vpc.subnet_ids["work"], 0, var.endpoint_zones)
   security_group = { allowed_security_group_ids = { functions = module.functions_group.id } }
   endpoints      = { sqs = { service = "sqs" } }
 }

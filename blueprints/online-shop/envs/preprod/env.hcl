@@ -42,35 +42,36 @@ locals {
   network = {
     cidr_block        = "10.30.0.0/16"
     zones             = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
-    nat_mode          = "regional"
+    endpoint_zones    = 1
+    nat_mode          = "single_zone"
     private_endpoints = ["ecr.api", "ecr.dkr", "logs", "secretsmanager", "sts"]
   }
 
   team_vpn = true
   spot     = false
-  nodes    = { instance_types = ["m8g.large"], min = 3, max = 6 }
+  nodes    = { instance_types = ["t4g.large", "m7g.large", "m8g.large"], min = 1, max = 6 }
 
   database = {
-    copies       = 2
-    min_capacity = 1
+    copies       = 1
+    min_capacity = 0.5
     max_capacity = 8
     insights     = "standard"
     proxy        = true
   }
 
-  search            = { always_ready = true, max_units = 4, follow_changes = true }
-  label_server_type = "t4g.small"
+  search            = { always_ready = false, max_units = 4, follow_changes = true }
+  label_server_type = "t4g.micro"
 
   # Limits of what grows by itself, and is paid by use.
   cache            = { max_storage_gb = 20, max_ecpu = 20000 }
   table_limits     = { read = 2000, write = 2000 }
-  functions        = { runtime = "python3.14", memory_size = 512, max_copies = 20 }
+  functions        = { runtime = "python3.14", memory_size = 256, max_copies = 20 }
   api_limits       = { requests_per_second = 200, at_once = 400 }
   assistant_limits = { steps = 30, tokens = 50000 }
-  jobs             = { workers = 5, flex = false }
+  jobs             = { workers = 2, flex = false }
   max_scan_gb      = 100
-  finance          = { create = true, max_capacity = 32, unit_hours_per_day = 20 }
-  edge_locations   = "most"
+  finance          = { create = true, base_capacity = 4, max_capacity = 32, unit_hours_per_day = 20 }
+  edge_locations   = "cheapest"
 
   # Versions. Raise them one environment after the other.
   kubernetes_version = "1.36"

@@ -20,13 +20,16 @@ locals {
 
   # The range comes from this pool of the network account.
   address_pool = "second-prod"
-  network      = { cidr_block = "10.40.0.0/16", zones = ["us-east-1a", "us-east-1b", "us-east-1c"], nat_mode = "regional" }
+  # nat_mode single_zone: one NAT gateway, and when its zone fails the shop cannot call the internet. HA: "regional", one for each zone.
+  network = { cidr_block = "10.40.0.0/16", zones = ["us-east-1a", "us-east-1b", "us-east-1c"], nat_mode = "single_zone" }
 
   # none: one database. first: the main one of two Regions. second: the copy of it.
   global_database = "second"
-  database        = { copies = 2, min_capacity = 1, max_capacity = 16 }
+  # One instance in each Region, small: it is down while AWS replaces it. HA: copies = 2. Faster: a higher min_capacity.
+  database = { copies = 1, min_capacity = 0.5, max_capacity = 16 }
 
-  image_tag          = "1.4.0"
-  service            = { vcpus = 1, memory_mib = 2048, min_copies = 2, max_copies = 20, spot = false }
+  image_tag = "1.4.0"
+  # One small copy: the shop of this Region is down while a failed copy starts again. HA: min_copies = 2 or more.
+  service            = { vcpus = 0.25, memory_mib = 512, min_copies = 1, max_copies = 20, spot = false }
   behind_accelerator = true
 }

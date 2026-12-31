@@ -121,7 +121,7 @@ module "team_vpn" {
 
   vpc = {
     id                 = var.vpc_id
-    subnet_ids         = var.app_subnet_ids_by_zone
+    subnet_ids         = { for zone in slice(sort(keys(var.app_subnet_ids_by_zone)), 0, var.endpoint_zones) : zone => var.app_subnet_ids_by_zone[zone] }
     security_group_ids = [var.security_group_ids["team"]]
   }
 

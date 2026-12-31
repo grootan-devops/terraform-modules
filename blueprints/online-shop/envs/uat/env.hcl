@@ -42,16 +42,17 @@ locals {
   network = {
     cidr_block        = "10.20.0.0/16"
     zones             = ["eu-west-1a", "eu-west-1b"]
+    endpoint_zones    = 1
     nat_mode          = "single_zone"
     private_endpoints = []
   }
 
   team_vpn = true
   spot     = true
-  nodes    = { instance_types = ["m7g.large", "m8g.large", "m6g.large"], min = 2, max = 4 }
+  nodes    = { instance_types = ["t4g.large", "m7g.large", "m8g.large"], min = 1, max = 4 }
 
   database = {
-    copies       = 2
+    copies       = 1
     min_capacity = 0
     max_capacity = 4
     insights     = "standard"
@@ -59,7 +60,7 @@ locals {
   }
 
   search            = { always_ready = false, max_units = 2, follow_changes = true }
-  label_server_type = "t4g.small"
+  label_server_type = "t4g.micro"
 
   # Limits of what grows by itself, and is paid by use.
   cache            = { max_storage_gb = 5, max_ecpu = 5000 }
@@ -69,7 +70,7 @@ locals {
   assistant_limits = { steps = 20, tokens = 50000 }
   jobs             = { workers = 2, flex = true }
   max_scan_gb      = 50
-  finance          = { create = false, max_capacity = 16, unit_hours_per_day = 8 }
+  finance          = { create = false, base_capacity = 4, max_capacity = 16, unit_hours_per_day = 8 }
   edge_locations   = "cheapest"
 
   # Versions. Raise them one environment after the other.

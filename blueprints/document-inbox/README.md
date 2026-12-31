@@ -112,7 +112,7 @@ You also get a message when something in the network asks for a name outside of 
 ## What differs
 
 Only what is in `env.hcl`: [dev](envs/dev/env.hcl), [uat](envs/uat/env.hcl), [preprod](envs/preprod/env.hcl),
-[prod](envs/prod/env.hcl). That is the number of zones, the size of the functions and how many run at once, how long mails, logs and old versions stay,
+[prod](envs/prod/env.hcl). That is the number of zones, how many functions run at once, how long mails, logs and old versions stay,
 alarms, traces, and `protect` (only dev can be destroyed).
 
 **The same everywhere:** encryption with your keys, TLS for mail, private buckets, a network without internet, the checker without rights, and all logs.
@@ -121,9 +121,18 @@ alarms, traces, and `protect` (only dev can be destroyed).
 
 - **The mail server, the biggest part.** AWS takes a fixed price by the month for each environment, also while it gets no mail. In dev destroy the `mail` layer when
   you do not test: `cd envs/dev/mail && terragrunt destroy`.
-- The endpoint for SQS, by the hour for each zone.
+- The endpoint for SQS, by the hour, in one zone.
 - The keys, the two lists of the DNS filter, the image of the checker and the alarms.
 - The stored files. **Scratch files cost much more for each GB** than the others, so they stay one day.
+
+## High availability and speed
+
+Every environment, also prod, starts small: nothing of this is on until somebody asks for it. All of it costs more.
+
+| prod lacks by default | Turn it on |
+| --- | --- |
+| The endpoint for SQS in a second zone: when its zone fails, the functions cannot send messages | `network.endpoint_zones = 2` or 3 |
+| Faster functions | A higher `memory_size` in `functions`, such as 2048 for `splitter` and `reader` |
 
 ## When it does not fit
 

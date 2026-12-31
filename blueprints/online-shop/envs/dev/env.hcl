@@ -42,6 +42,7 @@ locals {
   network = {
     cidr_block        = "10.10.0.0/16"
     zones             = ["eu-west-1a", "eu-west-1b"]
+    endpoint_zones    = 1
     nat_mode          = "single_zone"
     private_endpoints = []
   }
@@ -69,7 +70,7 @@ locals {
   assistant_limits = { steps = 10, tokens = 20000 }
   jobs             = { workers = 2, flex = true }
   max_scan_gb      = 10
-  finance          = { create = false, max_capacity = 16, unit_hours_per_day = 8 }
+  finance          = { create = false, base_capacity = 4, max_capacity = 16, unit_hours_per_day = 8 }
   edge_locations   = "cheapest"
 
   # Versions. Raise them one environment after the other.

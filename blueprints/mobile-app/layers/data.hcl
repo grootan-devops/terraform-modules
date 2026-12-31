@@ -22,6 +22,7 @@ dependency "network" {
 inputs = {
   vpc_id                     = dependency.network.outputs.vpc_id
   subnet_ids                 = dependency.network.outputs.subnet_ids
+  endpoint_zones             = local.env.network.endpoint_zones
   database_security_group_id = dependency.network.outputs.database_security_group_id
   alarm_topic_arn            = dependency.network.outputs.alarm_topic_arn
   domain_name                = local.env.domain_name
