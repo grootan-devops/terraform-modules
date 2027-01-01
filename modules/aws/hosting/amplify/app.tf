@@ -1,8 +1,24 @@
+# Amplify takes the headers only as a map that starts with customHeaders, but gives back the list inside it. The run that changes them sends the
+# map. Every later run sends the list, so that a plan shows no change.
+resource "terraform_data" "headers" {
+  count = var.custom_headers == null ? 0 : 1
+
+  input            = plantimestamp()
+  triggers_replace = sha256(jsonencode(yamldecode(var.custom_headers).customHeaders))
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}
+
 resource "aws_amplify_app" "this" {
-  name           = local.rendered_name
-  description    = var.description
-  platform       = "WEB"
-  custom_headers = var.custom_headers == null ? null : jsonencode(yamldecode(var.custom_headers).customHeaders)
+  name        = local.rendered_name
+  description = var.description
+  platform    = "WEB"
+  custom_headers = one([
+    for changed in terraform_data.headers[*].output : changed == plantimestamp() ?
+    jsonencode({ customHeaders = yamldecode(var.custom_headers).customHeaders }) : jsonencode(yamldecode(var.custom_headers).customHeaders)
+  ])
 
   cache_config {
     type = var.cache_by_cookies ? "AMPLIFY_MANAGED" : "AMPLIFY_MANAGED_NO_COOKIES"

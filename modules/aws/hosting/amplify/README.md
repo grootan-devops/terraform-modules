@@ -52,6 +52,7 @@ flowchart LR
 | Resource | Created | Controlled by |
 | --- | --- | --- |
 | `aws_amplify_app.this` | Always | `description`, `redirects`, `custom_headers`, `cache_by_cookies` |
+| `terraform_data.headers` | With `custom_headers` | `custom_headers` |
 | `aws_amplify_branch.this["<name>"]` | One per entry | `branches` |
 | `aws_amplify_domain_association.this["<domain>"]` | One per entry | `domains` |
 | `module.alarms`: `aws_cloudwatch_metric_alarm` | When asked | `alarms` |
@@ -97,6 +98,17 @@ The first rule that fits wins, so order matters. `<*>` stands for the rest of th
 | A single-page app | `/<*>` | `/index.html` | `404-200` |
 
 A `source` with a domain takes no path. `301` is for ever: browsers remember it. Try a new rule with `302` first.
+
+### Headers
+
+Amplify takes the headers as a map that starts with `customHeaders`, but gives back only the list inside it. So the run that changes them sends the map,
+and `terraform_data.headers` keeps the time of that run. Every later plan is empty.
+
+When such a run fails after `terraform_data.headers` and before the app, the next one says `top level must be key value pairs`. Send them again:
+
+```bash
+terraform apply -replace='module.<name>.terraform_data.headers[0]'
+```
 
 ### Deploy from your CI/CD
 

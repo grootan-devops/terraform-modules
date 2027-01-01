@@ -24,3 +24,14 @@ run "website" {
     error_message = "AWS must create the app, both branches and every alarm."
   }
 }
+
+run "headers_can_change" {
+  variables {
+    custom_headers = yamlencode({ customHeaders = [{ pattern = "**", headers = [{ key = "X-Frame-Options", value = "SAMEORIGIN" }] }] })
+  }
+
+  assert {
+    condition     = strcontains(aws_amplify_app.this.custom_headers, "SAMEORIGIN")
+    error_message = "AWS must take a change of the headers."
+  }
+}
