@@ -8,6 +8,11 @@ To upgrade, apply every section after your pinned version up to the target, olde
 Newer sections are split into **Required** (the upgrade breaks or misbehaves without it),
 **Recommended** (aligns an existing stack with the current standards) and **Verify**.
 
+## 4.0.1
+
+Nothing to change in your code. With `custom_headers` in `hosting/amplify`, the first plan shows 1 to add and 1 to change: the module sends the headers of
+the app once more. After that the plan is empty.
+
 ## 4.0.0
 
 All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has a new name, and

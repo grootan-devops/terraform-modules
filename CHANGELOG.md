@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.1] - 2027-01-01
+
+### Fixed
+
+- `hosting/amplify`: an app with `custom_headers` could not be created, and its headers could not be changed: `Invalid spec, top level must be key value
+  pairs`. The module sends them with `customHeaders` at the top again, and a plan without a change stays empty. The first apply after the update sends the
+  headers of an existing app once more.
+
 ## [4.0.0] - 2026-12-31
 
 All AWS modules are written again to the [module standard](docs/module-standard/README.md). **Almost every input and output has

@@ -48,7 +48,7 @@ run "defaults" {
 }
 
 run "app_every_field" {
-  command = plan
+  command = apply
 
   variables {
     tags             = { Team = "web", Name = "x" }
@@ -59,13 +59,35 @@ run "app_every_field" {
   }
 
   assert {
-    condition     = aws_amplify_app.this.description == "Shop" && aws_amplify_app.this.custom_headers == "[]" && aws_amplify_app.this.cache_config[0].type == "AMPLIFY_MANAGED_NO_COOKIES" && aws_amplify_app.this.tags["Team"] == "web" && aws_amplify_app.this.tags["Name"] == "shop-dev-web"
+    condition     = aws_amplify_app.this.description == "Shop" && aws_amplify_app.this.custom_headers == "{\"customHeaders\":[]}" && aws_amplify_app.this.cache_config[0].type == "AMPLIFY_MANAGED_NO_COOKIES" && aws_amplify_app.this.tags["Team"] == "web" && aws_amplify_app.this.tags["Name"] == "shop-dev-web"
     error_message = "Every field must be passed."
   }
 
   assert {
     condition     = aws_amplify_app.this.custom_rule[0].source == "https://example.com" && aws_amplify_app.this.custom_rule[0].target == "https://www.example.com" && aws_amplify_app.this.custom_rule[0].status == "302" && aws_amplify_app.this.custom_rule[0].condition == null && aws_amplify_app.this.custom_rule[1].source == "/<*>" && aws_amplify_app.this.custom_rule[1].status == "404-200" && aws_amplify_app.this.custom_rule[1].condition == "<DE>"
     error_message = "Redirects must keep their order."
+  }
+}
+
+run "headers_are_sent_as_a_map" {
+  command = apply
+
+  variables {
+    custom_headers = "customHeaders: [{ pattern: '**', headers: [{ key: X-Frame-Options, value: DENY }] }]"
+  }
+
+  assert {
+    condition     = jsondecode(aws_amplify_app.this.custom_headers) == { customHeaders = [{ pattern = "**", headers = [{ key = "X-Frame-Options", value = "DENY" }] }] }
+    error_message = "Amplify refuses headers without customHeaders at the top."
+  }
+}
+
+run "no_headers" {
+  command = plan
+
+  assert {
+    condition     = length(terraform_data.headers) == 0
+    error_message = "Without headers nothing may be kept about them."
   }
 }
 
