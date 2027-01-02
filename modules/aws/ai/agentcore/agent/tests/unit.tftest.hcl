@@ -186,6 +186,11 @@ run "defaults" {
   }
 
   assert {
+    condition     = one([for s in local.role_statements : s if s.Sid == "LetTracesIn"]).Resource == ["arn:aws:logs:us-east-1:111122223333:log-group:/aws/bedrock-agentcore/runtimes/harness_shop_prod_support-*"]
+    error_message = "The role may let traces into the log group of this agent only."
+  }
+
+  assert {
     condition     = jsonencode(one([for s in local.role_statements : s if s.Sid == "CallModel"]).Resource) == jsonencode(["arn:aws:bedrock:us-east-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5", "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5"]) && jsonencode(one([for s in local.role_statements : s if s.Sid == "CallModel"]).Action) == jsonencode(["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"])
     error_message = "The role may call this profile and its model only."
   }

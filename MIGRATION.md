@@ -8,6 +8,10 @@ To upgrade, apply every section after your pinned version up to the target, olde
 Newer sections are split into **Required** (the upgrade breaks or misbehaves without it),
 **Recommended** (aligns an existing stack with the current standards) and **Verify**.
 
+## 4.0.2
+
+Nothing to change in your code. With a harness of `ai/agentcore/agent`, the plan shows one change for each agent: the policy of its role.
+
 ## 4.0.1
 
 Nothing to change in your code. With `custom_headers` in `hosting/amplify`, the first plan shows 1 to add and 1 to change: the module sends the headers of

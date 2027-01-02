@@ -43,7 +43,7 @@ locals {
       Sid      = "LetTracesIn"
       Effect   = "Allow"
       Action   = ["logs:PutResourcePolicy"]
-      Resource = local.is_harness ? ["*"] : [local.log_group_arn, "${local.log_group_arn}:log-stream:*"]
+      Resource = [local.log_group_arn]
     },
     {
       Sid      = "WriteTraces"

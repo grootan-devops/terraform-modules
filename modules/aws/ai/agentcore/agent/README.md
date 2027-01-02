@@ -578,8 +578,8 @@ See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devg
 - **Nobody may call the agent without a policy.** `invoke_policy_json` allows only calls, no commands and no changes.
 - **Only ARNs of secrets.** The module never reads a key and saves only a pointer to your secret. **The prompt, `environment_variables` and addresses are in the Terraform state**: no secrets there.
 - `*` is used only where AWS has no other way: `xray`, `cloudwatch:PutMetricData` (only for the namespace `bedrock-agentcore`), the login to ECR and to the OpenAI-like endpoint, and
-  `logs:DescribeLogGroups` and `logs:GetQueryResults` for scores. A harness also has `logs:PutResourcePolicy` on `*`, which lets its traces into its log group: the harness guide of AWS shows it so, the guide
-  for traces says that its own log group is enough. That is not confirmed. The browser and code interpreter of AWS are named with `*` inside the account of AWS, as in its docs. The model behind a profile is allowed
+  `logs:DescribeLogGroups` and `logs:GetQueryResults` for scores. `logs:PutResourcePolicy`, which lets its traces into its log group, is only for the log group of the agent. The
+  harness guide of AWS shows `*`, but CloudTrail shows that AgentCore calls it for that group only. The browser and code interpreter of AWS are named with `*` inside the account of AWS, as in its docs. The model behind a profile is allowed
   in all Regions, because AWS picks one. So are the guardrail profiles of AWS (`guardrail-profile/*` in the account of the guardrail): a guardrail with the Standard tier needs them in every Region of
   its profile, and they do nothing without the guardrail.
 - The role of a runtime trusts AgentCore only for your account and Region. For a harness only for your account, because AWS documents no source ARN for it.

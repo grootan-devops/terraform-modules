@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.2] - 2027-01-02
+
+### Security
+
+- `ai/agentcore/agent`: the role of a harness had `logs:PutResourcePolicy` on `*`, so it could change who writes into any log group of the account. Now it has
+  it for its own log group only, as the role of a runtime. The next plan changes only the policy of the role.
+
 ## [4.0.1] - 2027-01-01
 
 ### Fixed
